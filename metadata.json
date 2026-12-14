@@ -1,0 +1,6 @@
+{
+  "name": "ANGELRYN",
+  "description": "A social platform for poetry, literature, quote art, books, spoken-word videos, creative challenges, and AI writing assistance — Where Words Find Their Way.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

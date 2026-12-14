@@ -1,0 +1,444 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public writer and reader portfolio profile on ANGELRYN (excludes PII).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Authenticated Firebase UID" },
+        "username": { "type": "string", "description": "Unique handle without spaces" },
+        "displayName": { "type": "string", "description": "Writer display name" },
+        "bio": { "type": "string", "description": "Personal literary biography" },
+        "favoriteCategory": { "type": "string", "description": "Preferred poetry category" },
+        "avatarKey": { "type": "string", "description": "Selected avatar preset key" },
+        "avatarData": { "type": "string", "description": "Optional compressed avatar JPEG base64" },
+        "coverTheme": { "type": "string", "description": "Profile cover gradient/illustration key" },
+        "publicAccount": { "type": "boolean", "description": "True if discoverable publicly" },
+        "followersCount": { "type": "integer" },
+        "followingCount": { "type": "integer" },
+        "likesReceivedCount": { "type": "integer" },
+        "poemsCount": { "type": "integer" },
+        "booksCount": { "type": "integer" },
+        "points": { "type": "integer" },
+        "badges": { "type": "array", "description": "Earned writer achievement badge IDs" },
+        "suspended": { "type": "boolean" },
+        "online": { "type": "boolean", "description": "True when the writer is actively online" },
+        "activityStatus": { "type": "string", "description": "Short live writing mood or status" },
+        "lastActiveAt": { "type": "string", "format": "date-time", "description": "Last heartbeat timestamp" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": [
+        "userId", "username", "displayName", "bio", "favoriteCategory",
+        "avatarKey", "coverTheme", "publicAccount", "followersCount",
+        "followingCount", "likesReceivedCount", "poemsCount", "booksCount",
+        "points", "badges", "suspended", "createdAt", "updatedAt"
+      ]
+    },
+    "PrivateAccount": {
+      "title": "PrivateAccount",
+      "description": "Private PII and safety settings owned strictly by the user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "email": { "type": "string" },
+        "blockedUserIds": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "email", "blockedUserIds", "updatedAt"]
+    },
+    "Post": {
+      "title": "Post",
+      "description": "Poem, quote, quote card, short story, book recommendation, video clip, or challenge entry.",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorUsername": { "type": "string" },
+        "authorAvatarKey": { "type": "string" },
+        "postType": {
+          "type": "string",
+          "enum": ["POEM", "QUOTE", "QUOTE_CARD", "SHORT_STORY", "BOOK_REC", "THOUGHT", "VIDEO", "CHALLENGE_ENTRY"]
+        },
+        "category": { "type": "string" },
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "quoteBackground": { "type": "string" },
+        "quoteFontStyle": { "type": "string" },
+        "mediaType": { "type": "string", "enum": ["NONE", "IMAGE", "VIDEO"] },
+        "mediaData": { "type": "string" },
+        "mediaUri": { "type": "string" },
+        "videoDurationSec": { "type": "integer" },
+        "hashtags": { "type": "array" },
+        "challengeId": { "type": "string" },
+        "bookId": { "type": "string" },
+        "bookTitle": { "type": "string" },
+        "aiAssisted": { "type": "boolean" },
+        "visibility": { "type": "string", "enum": ["PUBLIC", "FOLLOWERS", "HIDDEN"] },
+        "featured": { "type": "boolean" },
+        "likesCount": { "type": "integer" },
+        "commentsCount": { "type": "integer" },
+        "sharesCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "authorId", "authorName", "authorUsername", "authorAvatarKey",
+        "postType", "category", "title", "body", "quoteBackground",
+        "quoteFontStyle", "mediaType", "videoDurationSec", "hashtags",
+        "aiAssisted", "visibility", "featured", "likesCount",
+        "commentsCount", "sharesCount", "createdAt", "updatedAt"
+      ]
+    },
+    "Comment": {
+      "title": "Comment",
+      "description": "Comment or reply on a literary post.",
+      "type": "object",
+      "properties": {
+        "postId": { "type": "string" },
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorUsername": { "type": "string" },
+        "parentCommentId": { "type": "string" },
+        "body": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["postId", "authorId", "authorName", "authorUsername", "body", "createdAt"]
+    },
+    "Bookmark": {
+      "title": "Bookmark",
+      "description": "User-saved poem or post bookmark.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "postId": { "type": "string" },
+        "postTitle": { "type": "string" },
+        "authorName": { "type": "string" },
+        "category": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "postId", "postTitle", "authorName", "category", "createdAt"]
+    },
+    "LikedPost": {
+      "title": "LikedPost",
+      "description": "User reaction record for a post.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "postId": { "type": "string" },
+        "reactionType": { "type": "string", "enum": ["HEART", "INSPIRED", "TEARS", "APPLAUSE"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "postId", "reactionType", "createdAt"]
+    },
+    "Follow": {
+      "title": "Follow",
+      "description": "Follow relationship between follower and target writer.",
+      "type": "object",
+      "properties": {
+        "followerId": { "type": "string" },
+        "targetUserId": { "type": "string" },
+        "followerName": { "type": "string" },
+        "targetName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["followerId", "targetUserId", "followerName", "targetName", "createdAt"]
+    },
+    "Book": {
+      "title": "Book",
+      "description": "Digital poetry book or serialized collection.",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorUsername": { "type": "string" },
+        "title": { "type": "string" },
+        "synopsis": { "type": "string" },
+        "category": { "type": "string" },
+        "coverKey": { "type": "string" },
+        "chapterCount": { "type": "integer" },
+        "averageRating": { "type": "number" },
+        "reviewsCount": { "type": "integer" },
+        "featured": { "type": "boolean" },
+        "visibility": { "type": "string", "enum": ["PUBLIC", "HIDDEN"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "authorId", "authorName", "authorUsername", "title", "synopsis",
+        "category", "coverKey", "chapterCount", "averageRating",
+        "reviewsCount", "featured", "visibility", "createdAt", "updatedAt"
+      ]
+    },
+    "Chapter": {
+      "title": "Chapter",
+      "description": "Serialized chapter of a poetry book.",
+      "type": "object",
+      "properties": {
+        "bookId": { "type": "string" },
+        "authorId": { "type": "string" },
+        "chapterNumber": { "type": "integer" },
+        "title": { "type": "string" },
+        "content": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["bookId", "authorId", "chapterNumber", "title", "content", "createdAt", "updatedAt"]
+    },
+    "BookReview": {
+      "title": "BookReview",
+      "description": "Reader rating and review on a poetry book.",
+      "type": "object",
+      "properties": {
+        "bookId": { "type": "string" },
+        "userId": { "type": "string" },
+        "reviewerName": { "type": "string" },
+        "rating": { "type": "integer" },
+        "comment": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["bookId", "userId", "reviewerName", "rating", "comment", "createdAt", "updatedAt"]
+    },
+    "ReadingProgress": {
+      "title": "ReadingProgress",
+      "description": "User reading list entry and chapter progress.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "bookId": { "type": "string" },
+        "bookTitle": { "type": "string" },
+        "authorName": { "type": "string" },
+        "listName": { "type": "string" },
+        "currentChapterIndex": { "type": "integer" },
+        "progressPercent": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "bookId", "bookTitle", "authorName", "listName", "currentChapterIndex", "progressPercent", "updatedAt"]
+    },
+    "Challenge": {
+      "title": "Challenge",
+      "description": "Daily or weekly creative writing challenge.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "promptText": { "type": "string" },
+        "challengeType": { "type": "string", "enum": ["DAILY", "WEEKLY"] },
+        "requiredWords": { "type": "array" },
+        "status": { "type": "string", "enum": ["ACTIVE", "CLOSED"] },
+        "entriesCount": { "type": "integer" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "promptText", "challengeType", "requiredWords", "status", "entriesCount", "createdBy", "createdAt", "updatedAt"]
+    },
+    "NotificationItem": {
+      "title": "NotificationItem",
+      "description": "In-app notification for follows, likes, comments, reviews, and challenges.",
+      "type": "object",
+      "properties": {
+        "recipientId": { "type": "string" },
+        "actorId": { "type": "string" },
+        "actorName": { "type": "string" },
+        "type": { "type": "string", "enum": ["FOLLOW", "LIKE", "COMMENT", "REPLY", "BOOK_REVIEW", "MENTION", "CHALLENGE", "FRIEND_REQUEST", "FRIEND_ACCEPT", "MESSAGE"] },
+        "message": { "type": "string" },
+        "targetId": { "type": "string" },
+        "readStatus": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["recipientId", "actorId", "actorName", "type", "message", "targetId", "readStatus", "createdAt", "updatedAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "Private 1-to-1 messaging thread between two users.",
+      "type": "object",
+      "properties": {
+        "participantIds": { "type": "array" },
+        "participantNames": { "type": "object" },
+        "lastMessageText": { "type": "string" },
+        "lastSenderId": { "type": "string" },
+        "blockedBy": { "type": "array" },
+        "unreadBy": { "type": "array" },
+        "typingBy": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["participantIds", "participantNames", "lastMessageText", "lastSenderId", "blockedBy", "createdAt", "updatedAt"]
+    },
+    "DirectMessage": {
+      "title": "DirectMessage",
+      "description": "Private message within a conversation.",
+      "type": "object",
+      "properties": {
+        "conversationId": { "type": "string" },
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "participantIds": { "type": "array" },
+        "text": { "type": "string" },
+        "sharedPostId": { "type": "string" },
+        "sharedPostTitle": { "type": "string" },
+        "sharedPostExcerpt": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["conversationId", "senderId", "senderName", "participantIds", "text", "createdAt"]
+    },
+    "FriendRequest": {
+      "title": "FriendRequest",
+      "description": "Pending, accepted, or declined friend request between two users.",
+      "type": "object",
+      "properties": {
+        "fromUserId": { "type": "string" },
+        "fromName": { "type": "string" },
+        "fromUsername": { "type": "string" },
+        "fromAvatarKey": { "type": "string" },
+        "toUserId": { "type": "string" },
+        "toName": { "type": "string" },
+        "toUsername": { "type": "string" },
+        "toAvatarKey": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "ACCEPTED", "DECLINED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "fromUserId", "fromName", "fromUsername", "fromAvatarKey",
+        "toUserId", "toName", "toUsername", "toAvatarKey",
+        "status", "createdAt", "updatedAt"
+      ]
+    },
+    "Friendship": {
+      "title": "Friendship",
+      "description": "Confirmed mutual friendship between two users.",
+      "type": "object",
+      "properties": {
+        "userIds": { "type": "array" },
+        "userNames": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userIds", "userNames", "createdAt"]
+    },
+    "Report": {
+      "title": "Report",
+      "description": "Community safety report for moderation queue.",
+      "type": "object",
+      "properties": {
+        "reporterId": { "type": "string" },
+        "targetType": { "type": "string", "enum": ["POST", "USER", "COMMENT", "MESSAGE"] },
+        "targetId": { "type": "string" },
+        "targetOwnerId": { "type": "string" },
+        "reason": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPEN", "RESOLVED", "DISMISSED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reporterId", "targetType", "targetId", "targetOwnerId", "reason", "status", "createdAt", "updatedAt"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Admin-managed poetry category.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "active", "createdAt"]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Publisher announcement banner from Jayson Angeles AKA JayBenta Digits.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "active": { "type": "boolean" },
+        "authorName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "body", "active", "authorName", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Public writer profiles"
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/PrivateAccount" },
+      "description": "Private user account PII and block list"
+    },
+    "/users/{userId}/bookmarks/{postId}": {
+      "schema": { "$ref": "#/entities/Bookmark" },
+      "description": "Bookmarked poems and posts"
+    },
+    "/users/{userId}/liked_posts/{postId}": {
+      "schema": { "$ref": "#/entities/LikedPost" },
+      "description": "User reactions to posts"
+    },
+    "/users/{userId}/reading_lists/{bookId}": {
+      "schema": { "$ref": "#/entities/ReadingProgress" },
+      "description": "Saved books and reading progress"
+    },
+    "/users/{userId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/NotificationItem" },
+      "description": "User activity notifications"
+    },
+    "/follows/{followId}": {
+      "schema": { "$ref": "#/entities/Follow" },
+      "description": "Writer follow relationships"
+    },
+    "/posts/{postId}": {
+      "schema": { "$ref": "#/entities/Post" },
+      "description": "Community feed, poetry library, quote cards, videos, and challenge entries"
+    },
+    "/posts/{postId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/Comment" },
+      "description": "Comments and replies on a post"
+    },
+    "/books/{bookId}": {
+      "schema": { "$ref": "#/entities/Book" },
+      "description": "Digital bookshelf poetry collections"
+    },
+    "/books/{bookId}/chapters/{chapterId}": {
+      "schema": { "$ref": "#/entities/Chapter" },
+      "description": "Serialized chapters of a poetry book"
+    },
+    "/books/{bookId}/reviews/{userId}": {
+      "schema": { "$ref": "#/entities/BookReview" },
+      "description": "Reader reviews and ratings"
+    },
+    "/challenges/{challengeId}": {
+      "schema": { "$ref": "#/entities/Challenge" },
+      "description": "Daily and weekly creative challenges"
+    },
+    "/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "Private 1-on-1 conversations"
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/DirectMessage" },
+      "description": "Private messages within a conversation"
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/Report" },
+      "description": "Safety reports for admin moderation"
+    },
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Admin-managed literary categories"
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "Official publisher announcements"
+    },
+    "/friend_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/FriendRequest" },
+      "description": "Friend requests between ANGELRYN users"
+    },
+    "/friendships/{friendshipId}": {
+      "schema": { "$ref": "#/entities/Friendship" },
+      "description": "Confirmed mutual friendships"
+    }
+  }
+}
