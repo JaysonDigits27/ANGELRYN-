@@ -936,6 +936,8 @@ private fun AngelrynAppShell(
                                 shareablePosts = allPosts.filter { it.authorId !in blockedIds },
                                 selectedConversation = selectedConversation,
                                 messages = directMessages,
+                                pendingOutgoingIds = pendingOutgoingIds,
+                                incomingRequestIds = incomingRequestIds,
                                 onSelectConversation = { conv ->
                                     selectedConversation = conv
                                     vm.selectConversation(conv?.id)
@@ -954,6 +956,8 @@ private fun AngelrynAppShell(
                                     }
                                 },
                                 onOpenFriendsHub = { currentRoute = ROUTE_FRIENDS },
+                                onAddFriend = vm::sendFriendRequest,
+                                onAuthorClick = openWriterProfile,
                                 onSendMessage = vm::sendMessage,
                                 onMarkConversationRead = vm::markConversationRead,
                                 onSetTypingStatus = vm::setTypingStatus,
@@ -1087,65 +1091,95 @@ private fun AngelrynAppShell(
     }
 
     inspectWriterId?.let { writerId ->
-        val writer = writers.firstOrNull { it.userId == writerId }
-        if (writer != null) {
-            val outgoingReq = sentFriendRequests.firstOrNull { it.toUserId == writer.userId }
-            val incomingReq = incomingFriendRequests.firstOrNull { it.fromUserId == writer.userId }
-            val friendStatus = when {
-                writer.userId in friendIds -> FriendStatus.FRIENDS
-                incomingReq != null -> FriendStatus.INCOMING_PENDING
-                outgoingReq != null -> FriendStatus.OUTGOING_PENDING
-                else -> FriendStatus.NONE
-            }
-            WriterPortfolioDialog(
-                writer = writer,
-                writerPosts = writerPosts,
-                isFollowing = writer.userId in followingIds,
-                isBlocked = writer.userId in blockedIds,
-                isOnline = writer.userId in onlineWriterIds,
-                friendStatus = friendStatus,
-                onDismiss = {
-                    inspectWriterId = null
-                    vm.selectWriter(null)
-                },
-                onToggleFollow = { vm.toggleFollow(writer) },
-                onFriendAction = {
-                    when (friendStatus) {
-                        FriendStatus.FRIENDS -> vm.unfriend(writer)
-                        FriendStatus.INCOMING_PENDING -> incomingReq?.let { vm.acceptFriendRequest(it) }
-                        FriendStatus.OUTGOING_PENDING -> outgoingReq?.let { vm.cancelFriendRequest(it.id) }
-                        FriendStatus.NONE -> vm.sendFriendRequest(writer)
-                    }
-                },
-                onMessageClick = {
-                    inspectWriterId = null
-                    vm.selectWriter(null)
-                    vm.startConversationWith(writer) { convId ->
-                        val existing = (conversationsState as? UiState.Success)?.data?.firstOrNull { it.id == convId }
-                        selectedConversation = existing ?: Conversation(
-                            id = convId,
-                            participantIds = listOf(vm.currentUserId, writer.userId).sorted(),
-                            participantNames = mapOf(
-                                vm.currentUserId to (currentUser?.displayName ?: "Me"),
-                                writer.userId to writer.displayName
-                            )
-                        )
-                        currentRoute = ROUTE_MESSAGES
-                    }
-                },
-                onToggleBlock = { vm.toggleBlockUser(writer.userId) },
-                onReportUser = {
-                    inspectWriterId = null
-                    reportTarget = ReportTarget(
-                        targetType = "USER",
-                        targetId = writer.userId,
-                        targetOwnerId = writer.userId,
-                        label = writer.displayName
-                    )
-                }
+        val writer = writersById[writerId] ?: run {
+            val fromPost = allPosts.firstOrNull { it.authorId == writerId }
+            val fromBook = allBooks.firstOrNull { it.authorId == writerId }
+            val fromIncoming = incomingFriendRequests.firstOrNull { it.fromUserId == writerId }
+            val fromOutgoing = sentFriendRequests.firstOrNull { it.toUserId == writerId }
+            val fallbackName = fromPost?.authorName
+                ?: fromBook?.authorName
+                ?: fromIncoming?.fromName
+                ?: fromOutgoing?.toName
+                ?: "ANGELRYN Writer"
+            val fallbackUsername = fromPost?.authorUsername
+                ?: fromBook?.authorUsername
+                ?: fromIncoming?.fromUsername
+                ?: fromOutgoing?.toUsername
+                ?: "writer"
+            val fallbackAvatar = fromPost?.authorAvatarKey
+                ?: fromIncoming?.fromAvatarKey
+                ?: fromOutgoing?.toAvatarKey
+                ?: "quill_navy"
+            com.example.data.UserProfile(
+                id = writerId,
+                userId = writerId,
+                username = fallbackUsername,
+                displayName = fallbackName,
+                bio = "Private portfolio or syncing writer details.",
+                avatarKey = fallbackAvatar,
+                publicAccount = false
             )
-        } else {
-            inspectWriterId = null
         }
+        val outgoingReq = sentFriendRequests.firstOrNull { it.toUserId == writer.userId }
+        val incomingReq = incomingFriendRequests.firstOrNull { it.fromUserId == writer.userId }
+        val friendStatus = when {
+            writer.userId in friendIds -> FriendStatus.FRIENDS
+            incomingReq != null -> FriendStatus.INCOMING_PENDING
+            outgoingReq != null -> FriendStatus.OUTGOING_PENDING
+            else -> FriendStatus.NONE
+        }
+        WriterPortfolioDialog(
+            writer = writer,
+            writerPosts = writerPosts,
+            writerBooks = allBooks.filter { it.authorId == writer.userId },
+            isFollowing = writer.userId in followingIds,
+            isBlocked = writer.userId in blockedIds,
+            isOnline = writer.userId in onlineWriterIds,
+            friendStatus = friendStatus,
+            onDismiss = {
+                inspectWriterId = null
+                vm.selectWriter(null)
+            },
+            onToggleFollow = { vm.toggleFollow(writer) },
+            onFriendAction = {
+                when (friendStatus) {
+                    FriendStatus.FRIENDS -> vm.unfriend(writer)
+                    FriendStatus.INCOMING_PENDING -> incomingReq?.let { vm.acceptFriendRequest(it) }
+                    FriendStatus.OUTGOING_PENDING -> outgoingReq?.let { vm.cancelFriendRequest(it.id) }
+                    FriendStatus.NONE -> vm.sendFriendRequest(writer)
+                }
+            },
+            onMessageClick = {
+                inspectWriterId = null
+                vm.selectWriter(null)
+                vm.startConversationWith(writer) { convId ->
+                    val existing = (conversationsState as? UiState.Success)?.data?.firstOrNull { it.id == convId }
+                    selectedConversation = existing ?: Conversation(
+                        id = convId,
+                        participantIds = listOf(vm.currentUserId, writer.userId).sorted(),
+                        participantNames = mapOf(
+                            vm.currentUserId to (currentUser?.displayName ?: "Me"),
+                            writer.userId to writer.displayName
+                        )
+                    )
+                    currentRoute = ROUTE_MESSAGES
+                }
+            },
+            onOpenBook = { book ->
+                inspectWriterId = null
+                vm.selectWriter(null)
+                openBookReader(book)
+            },
+            onToggleBlock = { vm.toggleBlockUser(writer.userId) },
+            onReportUser = {
+                inspectWriterId = null
+                reportTarget = ReportTarget(
+                    targetType = "USER",
+                    targetId = writer.userId,
+                    targetOwnerId = writer.userId,
+                    label = writer.displayName
+                )
+            }
+        )
     }
 }

@@ -243,9 +243,15 @@ class SocialFeedRepository(
 
     fun observeUserPosts(authorId: String): Flow<List<Post>> = flow {
         val uid = requireUserId()
-        emitAll(
+        val query = if (authorId == uid) {
+            db.collection("posts").whereEqualTo("authorId", authorId)
+        } else {
             db.collection("posts")
                 .whereEqualTo("authorId", authorId)
+                .whereEqualTo("visibility", "PUBLIC")
+        }
+        emitAll(
+            query
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(Post::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -641,8 +647,11 @@ class SocialFeedRepository(
         val followId = "${uid}_${targetUser.userId}".take(128)
         val followRef = db.collection("follows").document(followId)
         return try {
-            if (isCurrentlyFollowing) {
-                followRef.delete().await()
+            val snap = followRef.get().await()
+            if (isCurrentlyFollowing || snap.exists() && isCurrentlyFollowing) {
+                if (snap.exists()) {
+                    followRef.delete().await()
+                }
                 if (targetUser.followersCount > 0L) {
                     runCatching {
                         db.collection("users").document(targetUser.userId).update(
@@ -664,15 +673,17 @@ class SocialFeedRepository(
                     }
                 }
             } else {
-                followRef.set(
-                    mapOf(
-                        "followerId" to uid,
-                        "targetUserId" to targetUser.userId,
-                        "followerName" to currentUser.displayName.ifBlank { "Poet" }.take(80),
-                        "targetName" to targetUser.displayName.ifBlank { "Writer" }.take(80),
-                        "createdAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+                if (!snap.exists()) {
+                    followRef.set(
+                        mapOf(
+                            "followerId" to uid,
+                            "targetUserId" to targetUser.userId,
+                            "followerName" to currentUser.displayName.ifBlank { "Poet" }.take(80),
+                            "targetName" to targetUser.displayName.ifBlank { "Writer" }.take(80),
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
                 runCatching {
                     db.collection("users").document(targetUser.userId).update(
                         mapOf(

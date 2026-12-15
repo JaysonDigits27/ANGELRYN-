@@ -2,8 +2,10 @@ package com.example.ui.screens
 
 import android.content.Intent
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -15,7 +17,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChatBubbleOutline
@@ -81,6 +85,7 @@ fun FriendsScreen(
 ) {
     val context = LocalContext.current
     var search by remember { mutableStateOf("") }
+    var onlineOnly by remember { mutableStateOf(false) }
     var activeTab by remember(incomingRequests.size) {
         mutableStateOf(if (incomingRequests.isNotEmpty()) "Requests" else "Friends")
     }
@@ -93,9 +98,10 @@ fun FriendsScreen(
     val writersById = remember(writers) { writers.associateBy { it.userId } }
 
     val q = search.trim().lowercase()
-    val filteredFriends = remember(writers, friendIds, onlineWriterIds, q) {
+    val filteredFriends = remember(writers, friendIds, onlineWriterIds, q, onlineOnly) {
         writers
             .filter { it.userId in friendIds }
+            .filter { !onlineOnly || (it.userId in onlineWriterIds || it.isCurrentlyOnline()) }
             .filter {
                 q.isEmpty() || it.displayName.lowercase().contains(q) ||
                     it.username.lowercase().contains(q) ||
@@ -105,6 +111,9 @@ fun FriendsScreen(
                 compareByDescending<UserProfile> { it.userId in onlineWriterIds || it.isCurrentlyOnline() }
                     .thenByDescending { it.points }
             )
+    }
+    val onlineFriends = remember(writers, friendIds, onlineWriterIds) {
+        writers.filter { it.userId in friendIds && (it.userId in onlineWriterIds || it.isCurrentlyOnline()) }
     }
 
     val discoverCandidates = remember(writers, onlineWriterIds, q) {
@@ -316,13 +325,64 @@ fun FriendsScreen(
             }
 
             "Friends" -> {
+                if (onlineFriends.isNotEmpty()) {
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Online Friends (${onlineFriends.size})", style = MaterialTheme.typography.titleSmall)
+                                FilterChip(
+                                    selected = onlineOnly,
+                                    onClick = { onlineOnly = !onlineOnly },
+                                    label = { Text(if (onlineOnly) "Online Only ✓" else "Show Online") }
+                                )
+                            }
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                items(onlineFriends, key = { "on_fr_${it.userId}" }) { friend ->
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier
+                                            .width(68.dp)
+                                            .clickable { onMessageWriter(friend) }
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .border(2.dp, EmeraldSuccess, CircleShape)
+                                                .padding(3.dp)
+                                        ) {
+                                            WriterAvatar(
+                                                displayName = friend.displayName,
+                                                avatarKey = friend.avatarKey,
+                                                avatarData = friend.avatarData,
+                                                sizeDp = 46,
+                                                isOnline = true
+                                            )
+                                        }
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(
+                                            text = friend.displayName.substringBefore(" "),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 if (filteredFriends.isEmpty()) {
                     item {
                         EmptyLiteraryState(
-                            title = if (search.isBlank()) "No Friends Connected Yet" else "No Matching Friends",
+                            title = if (search.isBlank() && !onlineOnly) "No Friends Connected Yet" else "No Matching Friends",
                             subtitle = "Add fellow poets and readers as friends to see when they're online and message directly.",
-                            actionLabel = "Add Friends",
-                            onAction = { activeTab = "Find" }
+                            actionLabel = if (onlineOnly) "Show All Friends" else "Add Friends",
+                            onAction = {
+                                if (onlineOnly) onlineOnly = false else activeTab = "Find"
+                            }
                         )
                     }
                 } else {

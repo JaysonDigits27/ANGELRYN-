@@ -482,7 +482,8 @@ class LiteratureRepository(
 
     suspend fun getOrCreateConversation(currentUser: UserProfile, targetUser: UserProfile): Result<String> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
-        require(uid != targetUser.userId) { "Cannot message yourself." }
+        if (targetUser.userId.isBlank()) return Result.failure(IllegalArgumentException("Invalid recipient."))
+        if (uid == targetUser.userId) return Result.failure(IllegalArgumentException("Cannot message yourself."))
         val sortedIds = listOf(uid, targetUser.userId).sorted()
         val convId = "conv_${sortedIds[0].take(14)}_${sortedIds[1].take(14)}"
         val path = "conversations/$convId"

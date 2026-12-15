@@ -702,10 +702,12 @@ private fun EditProfileDialog(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun WriterPortfolioDialog(
     writer: UserProfile,
     writerPosts: List<Post>,
+    writerBooks: List<Book> = emptyList(),
     isFollowing: Boolean,
     isBlocked: Boolean,
     isOnline: Boolean = false,
@@ -714,36 +716,82 @@ fun WriterPortfolioDialog(
     onToggleFollow: () -> Unit,
     onFriendAction: () -> Unit = {},
     onMessageClick: () -> Unit,
+    onOpenBook: (Book) -> Unit = {},
     onToggleBlock: () -> Unit,
     onReportUser: () -> Unit
 ) {
+    val context = LocalContext.current
     val writerIsOnline = isOnline || writer.isCurrentlyOnline()
+    var activeSection by remember { mutableStateOf("Works") }
+    var expandedPost by remember { mutableStateOf<Post?>(null) }
+
+    val coverBrush = when (writer.coverTheme) {
+        "royal_navy" -> Brush.linearGradient(listOf(DeepNavy, Color(0xFF1F4280)))
+        "sampaguita_dawn" -> Brush.linearGradient(listOf(Color(0xFF282056), Color(0xFF8C6BB1)))
+        "botanical_ink" -> Brush.linearGradient(listOf(Color(0xFF102A3A), DeepNavy))
+        else -> Brush.linearGradient(listOf(DeepNavy, Color(0xFF3E2D7D)))
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                WriterAvatar(
-                    displayName = writer.displayName,
-                    avatarKey = writer.avatarKey,
-                    avatarData = writer.avatarData,
-                    sizeDp = 46,
-                    isOnline = writerIsOnline
-                )
-                Spacer(Modifier.width(10.dp))
-                Column {
-                    Text(writer.displayName, style = MaterialTheme.typography.titleLarge)
-                    Text(
-                        text = "@${writer.username} • ${writer.lastSeenLabel()}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (writerIsOnline) EmeraldSuccess else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(74.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(coverBrush)
+                        .padding(10.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0x44FFFFFF),
+                        modifier = Modifier.align(Alignment.TopEnd)
+                    ) {
+                        Text(
+                            text = if (writer.publicAccount) writer.favoriteCategory else "Private Profile",
+                            color = PureWhite,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.align(Alignment.BottomStart),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        WriterAvatar(
+                            displayName = writer.displayName,
+                            avatarKey = writer.avatarKey,
+                            avatarData = writer.avatarData,
+                            sizeDp = 48,
+                            isOnline = writerIsOnline
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = writer.displayName,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = PureWhite,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "@${writer.username} • ${writer.lastSeenLabel()}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (writerIsOnline) Color(0xFF9BF0B8) else Color(0xFFE0E5FF),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
             }
         },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 if (writer.activityStatus.isNotBlank()) {
                     Surface(
@@ -751,29 +799,53 @@ fun WriterPortfolioDialog(
                         color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
                     ) {
                         Text(
-                            text = writer.activityStatus,
+                            text = "✨ ${writer.activityStatus}",
                             style = MaterialTheme.typography.labelMedium,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                         )
                     }
                 }
-                Text(writer.bio, style = MaterialTheme.typography.bodyMedium)
+
                 Text(
-                    text = "${writer.followersCount} followers • ${writer.poemsCount} poems • ${writer.points} pts",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = LavenderAccent
+                    text = writer.bio.ifBlank { "Sharing words and poetry on ANGELRYN." },
+                    style = MaterialTheme.typography.bodyMedium
                 )
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        StatPill("Poems", "${maxOf(writer.poemsCount, writerPosts.size.toLong())}")
+                        StatPill("Books", "${maxOf(writer.booksCount, writerBooks.size.toLong())}")
+                        StatPill("Followers", "${writer.followersCount}")
+                        StatPill("Points", "${writer.points}")
+                    }
+                }
+
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = onToggleFollow, modifier = Modifier.weight(1f)) {
+                    Button(
+                        onClick = onToggleFollow,
+                        modifier = Modifier.weight(1f).testTag("stalk_follow_button")
+                    ) {
                         Text(if (isFollowing) "Following" else "Follow", maxLines = 1)
                     }
-                    OutlinedButton(onClick = onMessageClick, modifier = Modifier.weight(1f)) {
+                    OutlinedButton(
+                        onClick = onMessageClick,
+                        modifier = Modifier.weight(1f).testTag("stalk_message_button")
+                    ) {
                         Text("Message", maxLines = 1)
                     }
                 }
+
                 Button(
                     onClick = onFriendAction,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().testTag("stalk_friend_button"),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = when (friendStatus) {
                             FriendStatus.FRIENDS -> EmeraldSuccess
@@ -794,30 +866,161 @@ fun WriterPortfolioDialog(
                     Text(
                         when (friendStatus) {
                             FriendStatus.FRIENDS -> "Friends ✓ (Tap to Unfriend)"
-                            FriendStatus.OUTGOING_PENDING -> "Friend Request Pending (Tap to Cancel)"
+                            FriendStatus.OUTGOING_PENDING -> "Friend Request Pending (Cancel)"
                             FriendStatus.INCOMING_PENDING -> "Accept Friend Request"
                             FriendStatus.NONE -> "Add Friend"
                         }
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    TextButton(onClick = {
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(
+                                Intent.EXTRA_TEXT,
+                                "Read ${writer.displayName} (@${writer.username}) on ANGELRYN — \"$APP_TAGLINE\" $APP_SHARE_URL"
+                            )
+                        }
+                        context.startActivity(Intent.createChooser(shareIntent, "Share Writer Portfolio"))
+                    }) {
+                        Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Share")
+                    }
                     TextButton(onClick = onToggleBlock) {
-                        Text(if (isBlocked) "Unblock" else "Block User")
+                        Text(if (isBlocked) "Unblock" else "Block")
                     }
                     TextButton(onClick = onReportUser) {
                         Text("Report", color = MaterialTheme.colorScheme.error)
                     }
                 }
+
                 HorizontalDivider()
-                Text("Recent Works", style = MaterialTheme.typography.titleSmall)
-                if (writerPosts.isEmpty()) {
-                    Text("No public posts yet.", style = MaterialTheme.typography.bodySmall)
-                } else {
-                    writerPosts.take(5).forEach { p ->
-                        Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
-                            Column(modifier = Modifier.fillMaxWidth().padding(10.dp)) {
-                                Text(p.title.ifBlank { p.postType }, style = MaterialTheme.typography.titleSmall)
-                                Text(p.body, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = activeSection == "Works",
+                        onClick = { activeSection = "Works" },
+                        label = { Text("Works (${writerPosts.size})") }
+                    )
+                    FilterChip(
+                        selected = activeSection == "Books",
+                        onClick = { activeSection = "Books" },
+                        label = { Text("Books (${writerBooks.size})") }
+                    )
+                    FilterChip(
+                        selected = activeSection == "About",
+                        onClick = { activeSection = "About" },
+                        label = { Text("About") }
+                    )
+                }
+
+                when (activeSection) {
+                    "Works" -> {
+                        if (writerPosts.isEmpty()) {
+                            Text("No public poems or posts yet.", style = MaterialTheme.typography.bodySmall)
+                        } else {
+                            writerPosts.take(8).forEach { p ->
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { expandedPost = p }
+                                ) {
+                                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = p.title.ifBlank { p.postType },
+                                                style = MaterialTheme.typography.titleSmall,
+                                                modifier = Modifier.weight(1f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "♥ ${p.likesCount} • 💬 ${p.commentsCount}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = LavenderAccent
+                                            )
+                                        }
+                                        Text(
+                                            text = p.body,
+                                            maxLines = 3,
+                                            overflow = TextOverflow.Ellipsis,
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                        Text(
+                                            text = "${p.category} • ${p.createdAt.relativeTimeLabel()} • Tap to read",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    "Books" -> {
+                        if (writerBooks.isEmpty()) {
+                            Text("No published books on the Digital Bookshelf yet.", style = MaterialTheme.typography.bodySmall)
+                        } else {
+                            writerBooks.forEach { book ->
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onOpenBook(book) }
+                                ) {
+                                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(book.title, style = MaterialTheme.typography.titleSmall)
+                                        Text(
+                                            text = "${book.category} • ${book.chapterCount} ch • ★ ${String.format("%.1f", book.averageRating)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = LavenderAccent
+                                        )
+                                        Text(
+                                            text = book.synopsis,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    else -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Favorite Category: ${writer.favoriteCategory}", style = MaterialTheme.typography.bodyMedium)
+                            Text("Following: ${writer.followingCount} • Likes Received: ${writer.likesReceivedCount}", style = MaterialTheme.typography.bodySmall)
+                            if (writer.badges.isNotEmpty()) {
+                                Text("Literary Badges", style = MaterialTheme.typography.labelLarge)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    writer.badges.forEach { badge ->
+                                        AssistChip(
+                                            onClick = {},
+                                            leadingIcon = {
+                                                Icon(
+                                                    Icons.Default.EmojiEvents,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(14.dp),
+                                                    tint = LiteraryGold
+                                                )
+                                            },
+                                            label = { Text(badge, style = MaterialTheme.typography.labelSmall) }
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -826,6 +1029,29 @@ fun WriterPortfolioDialog(
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } }
     )
+
+    expandedPost?.let { piece ->
+        AlertDialog(
+            onDismissRequest = { expandedPost = null },
+            title = { Text(piece.title.ifBlank { piece.postType }) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "${piece.authorName} • ${piece.category} • ${piece.createdAt.relativeTimeLabel()}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = LavenderAccent
+                    )
+                    Text(piece.body, style = MaterialTheme.typography.bodyMedium)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { expandedPost = null }) { Text("Done") }
+            }
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)

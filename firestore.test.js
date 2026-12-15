@@ -533,5 +533,46 @@ test("Messenger upgrades: typingBy, unreadBy, shared post attachments, and unsen
   await assertSucceeds(aliceDb.collection("conversations").doc("conv_up").collection("messages").doc("m_poem").delete());
 });
 
+test("Non-existent document .get() checks for Add Friend, Messenger, Follow, Review, and Profile succeed without PERMISSION_DENIED", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  // Brand-new user reading own non-existent profile doc before creation
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).get());
+  // Checking a missing conversation before getOrCreateConversation sets it
+  await assertSucceeds(aliceDb.collection("conversations").doc(`conv_${ALICE_UID}_${BOB_UID}`).get());
+  // Checking missing friend request & inverse request & friendship before sending
+  await assertSucceeds(aliceDb.collection("friend_requests").doc(`${ALICE_UID}_to_${BOB_UID}`).get());
+  await assertSucceeds(aliceDb.collection("friend_requests").doc(`${BOB_UID}_to_${ALICE_UID}`).get());
+  await assertSucceeds(aliceDb.collection("friendships").doc(`fr_${ALICE_UID}_${BOB_UID}`).get());
+  // Checking missing follow and book review before creation
+  await assertSucceeds(aliceDb.collection("follows").doc(`${ALICE_UID}_${BOB_UID}`).get());
+  await assertSucceeds(bobDb.collection("books").doc("book_missing").collection("reviews").doc(BOB_UID).get());
+
+  // Cross-user probe of another user's private profile ID must still fail if private or non-existent
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).get());
+});
+
+test("Stalking / Viewing another writer's portfolio: filtered PUBLIC query succeeds, unfiltered query fails", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  await assertSucceeds(aliceDb.collection("posts").doc("post_stalk_1").set(validPostPayload(ALICE_UID)));
+
+  // Matches SocialFeedRepository.observeUserPosts(otherUid)
+  await assertSucceeds(
+    bobDb.collection("posts").where("authorId", "==", ALICE_UID).where("visibility", "==", "PUBLIC").get()
+  );
+  // Owner reading all of their own posts succeeds
+  await assertSucceeds(
+    aliceDb.collection("posts").where("authorId", "==", ALICE_UID).get()
+  );
+  // Unfiltered authorId query by another user is denied by rules
+  await assertFails(
+    bobDb.collection("posts").where("authorId", "==", ALICE_UID).get()
+  );
+});
+
+
 
 

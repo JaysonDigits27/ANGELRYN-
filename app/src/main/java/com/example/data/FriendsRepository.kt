@@ -93,9 +93,35 @@ class FriendsRepository(
     suspend fun sendFriendRequest(currentUser: UserProfile, targetUser: UserProfile): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         if (uid == targetUser.userId) return Result.failure(IllegalArgumentException("Cannot add yourself as a friend."))
+        val sortedIds = listOf(uid, targetUser.userId).sorted()
+        val friendshipId = "fr_${sortedIds[0].take(20)}_${sortedIds[1].take(20)}"
         val reqId = "${uid.take(50)}_to_${targetUser.userId.take(50)}"
+        val inverseReqId = "${targetUser.userId.take(50)}_to_${uid.take(50)}"
         val path = "friend_requests/$reqId"
         return try {
+            val friendshipSnap = db.collection("friendships").document(friendshipId).get().await()
+            if (friendshipSnap.exists()) {
+                return Result.success(Unit)
+            }
+
+            val inverseSnap = db.collection("friend_requests").document(inverseReqId).get().await()
+            if (inverseSnap.exists() && inverseSnap.getString("status") == "PENDING") {
+                val incoming = inverseSnap.toObject(FriendRequest::class.java)
+                    ?: FriendRequest(
+                        id = inverseReqId,
+                        fromUserId = targetUser.userId,
+                        fromName = targetUser.displayName.ifBlank { "Writer" },
+                        fromUsername = targetUser.username.ifBlank { "writer" },
+                        fromAvatarKey = targetUser.avatarKey.ifBlank { "quill_navy" },
+                        toUserId = uid,
+                        toName = currentUser.displayName.ifBlank { "Poet" },
+                        toUsername = currentUser.username.ifBlank { "poet" },
+                        toAvatarKey = currentUser.avatarKey.ifBlank { "quill_navy" },
+                        status = "PENDING"
+                    )
+                return acceptFriendRequest(incoming.copy(id = inverseReqId), currentUser)
+            }
+
             val existing = db.collection("friend_requests").document(reqId).get().await()
             if (existing.exists() && existing.getString("status") == "PENDING") {
                 return Result.success(Unit)
@@ -124,7 +150,7 @@ class FriendsRepository(
                 actorId = uid,
                 actorName = currentUser.displayName.ifBlank { "A writer" },
                 type = NotificationType.FRIEND_REQUEST,
-                message = "${currentUser.displayName} sent you a friend request.",
+                message = "${currentUser.displayName.ifBlank { "A writer" }} sent you a friend request.",
                 targetId = uid
             )
             Result.success(Unit)
@@ -141,32 +167,38 @@ class FriendsRepository(
         val path = "friend_requests/${request.id}"
         return try {
             require(request.toUserId == uid) { "Only the recipient can accept a friend request." }
-            db.collection("friend_requests").document(request.id).update(
-                mapOf(
-                    "status" to "ACCEPTED",
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val reqSnap = db.collection("friend_requests").document(request.id).get().await()
+            if (reqSnap.exists() && reqSnap.getString("status") == "PENDING") {
+                db.collection("friend_requests").document(request.id).update(
+                    mapOf(
+                        "status" to "ACCEPTED",
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
 
             val sortedIds = listOf(request.fromUserId, uid).sorted()
             val friendshipId = "fr_${sortedIds[0].take(20)}_${sortedIds[1].take(20)}"
-            db.collection("friendships").document(friendshipId).set(
-                mapOf(
-                    "userIds" to sortedIds,
-                    "userNames" to mapOf(
-                        request.fromUserId to request.fromName.ifBlank { "Writer" }.take(80),
-                        uid to currentUser.displayName.ifBlank { "Poet" }.take(80)
-                    ),
-                    "createdAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val existingFriendship = db.collection("friendships").document(friendshipId).get().await()
+            if (!existingFriendship.exists()) {
+                db.collection("friendships").document(friendshipId).set(
+                    mapOf(
+                        "userIds" to sortedIds,
+                        "userNames" to mapOf(
+                            request.fromUserId to request.fromName.ifBlank { "Writer" }.take(80),
+                            uid to currentUser.displayName.ifBlank { "Poet" }.take(80)
+                        ),
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
 
             sendFriendNotification(
                 recipientId = request.fromUserId,
                 actorId = uid,
                 actorName = currentUser.displayName.ifBlank { "A writer" },
                 type = NotificationType.FRIEND_ACCEPT,
-                message = "${currentUser.displayName} accepted your friend request!",
+                message = "${currentUser.displayName.ifBlank { "A writer" }} accepted your friend request!",
                 targetId = uid
             )
             Result.success(Unit)

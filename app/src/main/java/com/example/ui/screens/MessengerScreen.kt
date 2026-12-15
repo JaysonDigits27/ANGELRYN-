@@ -90,9 +90,13 @@ fun MessagesScreen(
     shareablePosts: List<Post> = emptyList(),
     selectedConversation: Conversation?,
     messages: List<DirectMessage>,
+    pendingOutgoingIds: Set<String> = emptySet(),
+    incomingRequestIds: Set<String> = emptySet(),
     onSelectConversation: (Conversation?) -> Unit,
     onStartChatWith: (UserProfile) -> Unit,
     onOpenFriendsHub: () -> Unit = {},
+    onAddFriend: (UserProfile) -> Unit = {},
+    onAuthorClick: (String) -> Unit = {},
     onSendMessage: (Conversation, String, Post?) -> Unit,
     onMarkConversationRead: (Conversation) -> Unit = {},
     onSetTypingStatus: (Conversation, Boolean) -> Unit = { _, _ -> },
@@ -103,6 +107,7 @@ fun MessagesScreen(
     var showNewChatPicker by remember { mutableStateOf(false) }
     var showSharePoemPicker by remember { mutableStateOf(false) }
     var inboxSearch by remember { mutableStateOf("") }
+    var previewSharedMsg by remember { mutableStateOf<DirectMessage?>(null) }
 
     val conversationsList = (conversationsState as? UiState.Success)?.data ?: emptyList()
 
@@ -161,37 +166,60 @@ fun MessagesScreen(
                     IconButton(onClick = { onSelectConversation(null) }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to Messenger")
                     }
-                    WriterAvatar(
-                        displayName = otherName,
-                        avatarKey = otherWriter?.avatarKey ?: "quill_navy",
-                        avatarData = otherWriter?.avatarData,
-                        sizeDp = 40,
-                        isOnline = isOtherOnline
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(otherName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        val presenceSubtitle = when {
-                            isBlocked -> "Blocked conversation"
-                            isOtherTyping -> "Typing..."
-                            otherWriter != null -> {
-                                val base = otherWriter.lastSeenLabel()
-                                if (otherWriter.activityStatus.isNotBlank()) "$base • ${otherWriter.activityStatus}" else base
-                            }
-                            else -> "ANGELRYN Messenger"
-                        }
-                        Text(
-                            text = presenceSubtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = when {
-                                isBlocked -> MaterialTheme.colorScheme.error
-                                isOtherTyping -> LavenderAccent
-                                isOtherOnline -> EmeraldSuccess
-                                else -> MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(enabled = otherUid.isNotBlank()) { onAuthorClick(otherUid) }
+                            .padding(vertical = 2.dp, horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        WriterAvatar(
+                            displayName = otherName,
+                            avatarKey = otherWriter?.avatarKey ?: "quill_navy",
+                            avatarData = otherWriter?.avatarData,
+                            sizeDp = 40,
+                            isOnline = isOtherOnline
                         )
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = otherName,
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val presenceSubtitle = when {
+                                isBlocked -> "Blocked conversation"
+                                isOtherTyping -> "Typing..."
+                                otherWriter != null -> {
+                                    val base = otherWriter.lastSeenLabel()
+                                    if (otherWriter.activityStatus.isNotBlank()) "$base • ${otherWriter.activityStatus}" else base
+                                }
+                                else -> "Tap to view writer profile"
+                            }
+                            Text(
+                                text = presenceSubtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = when {
+                                    isBlocked -> MaterialTheme.colorScheme.error
+                                    isOtherTyping -> LavenderAccent
+                                    isOtherOnline -> EmeraldSuccess
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    if (otherWriter != null && otherUid !in friendIds && otherUid !in pendingOutgoingIds && otherUid !in incomingRequestIds) {
+                        IconButton(onClick = { onAddFriend(otherWriter) }) {
+                            Icon(
+                                imageVector = Icons.Default.PersonAdd,
+                                contentDescription = "Add Friend",
+                                tint = LavenderAccent
+                            )
+                        }
                     }
                     IconButton(onClick = { onToggleBlock(liveConv) }) {
                         Icon(
@@ -284,6 +312,7 @@ fun MessagesScreen(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .padding(bottom = 6.dp)
+                                                .clickable { previewSharedMsg = msg }
                                         ) {
                                             Column(modifier = Modifier.padding(8.dp)) {
                                                 Text(
@@ -437,6 +466,32 @@ fun MessagesScreen(
                 },
                 confirmButton = {
                     TextButton(onClick = { showSharePoemPicker = false }) { Text("Close") }
+                }
+            )
+        }
+
+        previewSharedMsg?.let { shared ->
+            val fullPost = shareablePosts.firstOrNull { it.id == shared.sharedPostId }
+            AlertDialog(
+                onDismissRequest = { previewSharedMsg = null },
+                title = { Text(fullPost?.title?.ifBlank { fullPost.postType } ?: (shared.sharedPostTitle ?: "Shared Verse")) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        fullPost?.let {
+                            Text(
+                                text = "By ${it.authorName} • ${it.category}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = LavenderAccent
+                            )
+                        }
+                        Text(
+                            text = fullPost?.body ?: shared.sharedPostExcerpt.orEmpty(),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { previewSharedMsg = null }) { Text("Close") }
                 }
             )
         }

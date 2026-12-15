@@ -311,7 +311,7 @@ service cloud.firestore {
 
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && (
-        existing().publicAccount == true || request.auth.uid == userId || isAdmin()
+        request.auth.uid == userId || isAdmin() || (resource != null && existing().publicAccount == true)
       );
       allow list: if isSignedIn() && (
         resource.data.publicAccount == true || resource.data.userId == request.auth.uid || isAdmin()
@@ -447,7 +447,7 @@ service cloud.firestore {
 
     match /follows/{followId} {
       allow get: if isSignedIn() && isValidId(followId) && (
-        existing().followerId == request.auth.uid || existing().targetUserId == request.auth.uid || isAdmin()
+        resource == null || existing().followerId == request.auth.uid || existing().targetUserId == request.auth.uid || isAdmin()
       );
       allow list: if isSignedIn() && (
         resource.data.followerId == request.auth.uid || resource.data.targetUserId == request.auth.uid || isAdmin()
@@ -464,7 +464,7 @@ service cloud.firestore {
 
     match /posts/{postId} {
       allow get: if isSignedIn() && isValidId(postId) && (
-        existing().visibility == 'PUBLIC' || existing().authorId == request.auth.uid || isAdmin()
+        resource == null || existing().visibility == 'PUBLIC' || existing().authorId == request.auth.uid || isAdmin()
       );
       allow list: if isSignedIn() && (
         resource.data.visibility == 'PUBLIC' || resource.data.authorId == request.auth.uid || isAdmin()
@@ -517,7 +517,7 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(postId) && (existing().authorId == request.auth.uid || isAdmin());
 
       match /comments/{commentId} {
-        allow get: if isSignedIn() && isValidId(commentId) && existing().postId == postId;
+        allow get: if isSignedIn() && isValidId(commentId) && (resource == null || existing().postId == postId);
         allow list: if isSignedIn() && resource.data.postId == postId;
         allow create: if isSignedIn() && isValidId(commentId) &&
                          incoming().authorId == request.auth.uid &&
@@ -533,7 +533,7 @@ service cloud.firestore {
 
     match /books/{bookId} {
       allow get: if isSignedIn() && isValidId(bookId) && (
-        existing().visibility == 'PUBLIC' || existing().authorId == request.auth.uid || isAdmin()
+        resource == null || existing().visibility == 'PUBLIC' || existing().authorId == request.auth.uid || isAdmin()
       );
       allow list: if isSignedIn() && (
         resource.data.visibility == 'PUBLIC' || resource.data.authorId == request.auth.uid || isAdmin()
@@ -572,7 +572,7 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(bookId) && (existing().authorId == request.auth.uid || isAdmin());
 
       match /chapters/{chapterId} {
-        allow get: if isSignedIn() && isValidId(chapterId) && existing().bookId == bookId;
+        allow get: if isSignedIn() && isValidId(chapterId) && (resource == null || existing().bookId == bookId);
         allow list: if isSignedIn() && resource.data.bookId == bookId;
         allow create: if isSignedIn() && isValidId(chapterId) &&
                          incoming().authorId == request.auth.uid &&
@@ -592,7 +592,7 @@ service cloud.firestore {
       }
 
       match /reviews/{userId} {
-        allow get: if isSignedIn() && isValidId(userId) && existing().bookId == bookId;
+        allow get: if isSignedIn() && isValidId(userId) && (resource == null || existing().bookId == bookId);
         allow list: if isSignedIn() && resource.data.bookId == bookId;
         allow create: if isOwner(userId) && isValidId(userId) &&
                          incoming().userId == request.auth.uid &&
@@ -614,7 +614,7 @@ service cloud.firestore {
 
     match /challenges/{challengeId} {
       allow get: if isSignedIn() && isValidId(challengeId) && (
-        existing().status in ['ACTIVE', 'CLOSED'] || isAdmin()
+        resource == null || existing().status in ['ACTIVE', 'CLOSED'] || isAdmin()
       );
       allow list: if isSignedIn() && (
         resource.data.status in ['ACTIVE', 'CLOSED'] || isAdmin()
@@ -639,7 +639,9 @@ service cloud.firestore {
     }
 
     match /conversations/{conversationId} {
-      allow get: if isSignedIn() && isValidId(conversationId) && request.auth.uid in existing().participantIds;
+      allow get: if isSignedIn() && isValidId(conversationId) && (
+        resource == null || request.auth.uid in existing().participantIds
+      );
       allow list: if isSignedIn() && request.auth.uid in resource.data.participantIds;
       allow create: if isSignedIn() && isValidId(conversationId) &&
                        request.auth.uid in incoming().participantIds &&
@@ -655,7 +657,9 @@ service cloud.firestore {
       allow delete: if false;
 
       match /messages/{messageId} {
-        allow get: if isSignedIn() && isValidId(messageId) && request.auth.uid in existing().participantIds;
+        allow get: if isSignedIn() && isValidId(messageId) && (
+          resource == null || request.auth.uid in existing().participantIds
+        );
         allow list: if isSignedIn() && request.auth.uid in resource.data.participantIds;
         allow create: if isSignedIn() && isValidId(messageId) &&
                          incoming().senderId == request.auth.uid &&
@@ -675,7 +679,7 @@ service cloud.firestore {
 
     match /friend_requests/{requestId} {
       allow get: if isSignedIn() && isValidId(requestId) && (
-        existing().fromUserId == request.auth.uid || existing().toUserId == request.auth.uid || isAdmin()
+        resource == null || existing().fromUserId == request.auth.uid || existing().toUserId == request.auth.uid || isAdmin()
       );
       allow list: if isSignedIn() && (
         resource.data.fromUserId == request.auth.uid || resource.data.toUserId == request.auth.uid || isAdmin()
@@ -710,7 +714,7 @@ service cloud.firestore {
 
     match /friendships/{friendshipId} {
       allow get: if isSignedIn() && isValidId(friendshipId) && (
-        request.auth.uid in existing().userIds || isAdmin()
+        resource == null || request.auth.uid in existing().userIds || isAdmin()
       );
       allow list: if isSignedIn() && (
         request.auth.uid in resource.data.userIds || isAdmin()
@@ -727,7 +731,7 @@ service cloud.firestore {
     }
 
     match /reports/{reportId} {
-      allow get: if isSignedIn() && isValidId(reportId) && (isAdmin() || existing().reporterId == request.auth.uid);
+      allow get: if isSignedIn() && isValidId(reportId) && (isAdmin() || (resource != null && existing().reporterId == request.auth.uid));
       allow list: if isSignedIn() && (isAdmin() || resource.data.reporterId == request.auth.uid);
       allow create: if isSignedIn() && isValidId(reportId) &&
                        incoming().reporterId == request.auth.uid &&
@@ -744,7 +748,7 @@ service cloud.firestore {
     }
 
     match /categories/{categoryId} {
-      allow get: if isSignedIn() && isValidId(categoryId) && (existing().active == true || isAdmin());
+      allow get: if isSignedIn() && isValidId(categoryId) && (resource == null || existing().active == true || isAdmin());
       allow list: if isSignedIn() && (resource.data.active == true || isAdmin());
       allow create: if isAdmin() && isValidId(categoryId) &&
                        incoming().keys().hasAll(['name', 'active', 'createdAt']) &&
@@ -758,7 +762,7 @@ service cloud.firestore {
     }
 
     match /announcements/{announcementId} {
-      allow get: if isSignedIn() && isValidId(announcementId) && (existing().active == true || isAdmin());
+      allow get: if isSignedIn() && isValidId(announcementId) && (resource == null || existing().active == true || isAdmin());
       allow list: if isSignedIn() && (resource.data.active == true || isAdmin());
       allow create: if isAdmin() && isValidId(announcementId) &&
                        incoming().keys().hasAll(['title', 'body', 'active', 'authorName', 'createdAt']) &&
