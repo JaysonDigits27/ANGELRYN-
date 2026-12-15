@@ -45,8 +45,11 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -92,12 +95,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.AiTaskKind
 import com.example.data.Comment
 import com.example.data.Post
 import com.example.data.PostType
 import com.example.data.ReactionType
+import com.example.data.formatMmSs
 import com.example.data.relativeTimeLabel
 import com.example.ui.theme.DancingScriptFamily
 import com.example.ui.theme.DeepNavy
@@ -124,7 +129,7 @@ fun WriterAvatar(
     isOnline: Boolean = false,
     onClick: (() -> Unit)? = null
 ) {
-    val decoded = remember(avatarData) { MediaUtils.decodeBase64Bitmap(avatarData) }
+    val decoded = MediaUtils.rememberBase64Bitmap(avatarData)
     val bgBrush = when (avatarKey) {
         "crescent_lavender" -> Brush.linearGradient(listOf(LavenderAccent, Color(0xFF4D3B9E)))
         "sampaguita_gold" -> Brush.linearGradient(listOf(LiteraryGold, Color(0xFF8C641B)))
@@ -213,8 +218,8 @@ fun QuoteCardVisual(
             .background(bgBrush)
     ) {
         if (backgroundKey == "botanical_watercolor") {
-            Image(
-                painter = painterResource(id = R.drawable.img_quote_canvas_botanical),
+            AsyncImage(
+                model = R.drawable.img_quote_canvas_botanical,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.matchParentSize()
@@ -279,12 +284,13 @@ fun PostCard(
     onEditClick: (() -> Unit)? = null,
     onDeleteClick: (() -> Unit)? = null,
     onReadFullClick: (() -> Unit)? = null,
+    onWatchReelClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val postType = PostType.fromRaw(post.postType)
-    val decodedImage = remember(post.mediaData) { MediaUtils.decodeBase64Bitmap(post.mediaData) }
+    val decodedImage = MediaUtils.rememberBase64Bitmap(post.mediaData)
     var showReactionBar by remember { mutableStateOf(false) }
 
     Card(
@@ -429,15 +435,96 @@ fun PostCard(
 
             if (decodedImage != null) {
                 Spacer(modifier = Modifier.height(12.dp))
-                Image(
-                    bitmap = decodedImage.asImageBitmap(),
-                    contentDescription = "Post artwork",
-                    contentScale = ContentScale.Crop,
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 260.dp)
                         .clip(RoundedCornerShape(14.dp))
-                )
+                        .then(
+                            if (postType == PostType.VIDEO && onWatchReelClick != null) {
+                                Modifier.clickable { onWatchReelClick() }
+                            } else Modifier
+                        )
+                ) {
+                    Image(
+                        bitmap = decodedImage.asImageBitmap(),
+                        contentDescription = if (postType == PostType.VIDEO) "Video Reel thumbnail" else "Post artwork",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 260.dp)
+                    )
+                    if (postType == PostType.VIDEO || post.mediaType == "VIDEO") {
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .background(Color(0x4D0A1124))
+                        )
+                        Surface(
+                            shape = CircleShape,
+                            color = DeepNavy.copy(alpha = 0.85f),
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .size(54.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.PlayArrow,
+                                    contentDescription = "Watch Poetry Reel",
+                                    tint = PureWhite,
+                                    modifier = Modifier.size(32.dp)
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = DeepNavy.copy(alpha = 0.85f),
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(10.dp)
+                        ) {
+                            Text(
+                                text = "▶ REEL • ${post.videoDurationSec.formatMmSs()}",
+                                color = PureWhite,
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+            } else if (postType == PostType.VIDEO || post.mediaType == "VIDEO") {
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = DeepNavy,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(if (onWatchReelClick != null) Modifier.clickable { onWatchReelClick() } else Modifier)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.VideoLibrary, contentDescription = null, tint = LavenderAccent)
+                            Spacer(Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = "Spoken Poetry Reel",
+                                    color = PureWhite,
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                Text(
+                                    text = "Duration ${post.videoDurationSec.formatMmSs()} • Tap to watch in Reels",
+                                    color = Color(0xFFD5C9FF),
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        }
+                        Icon(Icons.Default.PlayArrow, contentDescription = "Open Reel", tint = PureWhite)
+                    }
+                }
             }
 
             if (!post.bookTitle.isNullOrBlank()) {
@@ -831,7 +918,10 @@ fun PostComposerSheet(
         title: String,
         body: String,
         hashtags: List<String>,
+        mediaType: String,
         mediaData: String?,
+        mediaUri: String?,
+        videoDurationSec: Long,
         bookTitle: String?,
         aiAssisted: Boolean
     ) -> Unit
@@ -846,7 +936,11 @@ fun PostComposerSheet(
     var hashtagsInput by remember { mutableStateOf("#ANGELRYN #Poetry") }
     var bookTitle by remember { mutableStateOf("") }
     var aiAssisted by remember { mutableStateOf(false) }
-    var pickedImageBase64 by remember { mutableStateOf<String?>(null) }
+    var pickedMediaType by remember { mutableStateOf("NONE") }
+    var pickedMediaData by remember { mutableStateOf<String?>(null) }
+    var pickedVideoUri by remember { mutableStateOf<String?>(null) }
+    var pickedVideoDurationSec by remember { mutableStateOf(0L) }
+    var isProcessingMedia by remember { mutableStateOf(false) }
     var showAiPanel by remember { mutableStateOf(false) }
     var selectedAiTask by remember { mutableStateOf(AiTaskKind.IMPROVE_GRAMMAR) }
     var translateLang by remember { mutableStateOf("Tagalog") }
@@ -856,7 +950,34 @@ fun PostComposerSheet(
     ) { uri: Uri? ->
         if (uri != null) {
             scope.launch {
-                pickedImageBase64 = MediaUtils.uriToCompressedBase64(context, uri)
+                isProcessingMedia = true
+                val base64 = MediaUtils.uriToCompressedBase64(context, uri)
+                if (base64 != null) {
+                    pickedMediaType = "IMAGE"
+                    pickedMediaData = base64
+                    pickedVideoUri = null
+                    pickedVideoDurationSec = 0L
+                }
+                isProcessingMedia = false
+            }
+        }
+    }
+
+    val videoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                isProcessingMedia = true
+                val meta = MediaUtils.processPickedVideo(context, uri)
+                pickedMediaType = "VIDEO"
+                pickedMediaData = meta.thumbnailBase64
+                pickedVideoUri = meta.localUri
+                pickedVideoDurationSec = meta.durationSec
+                if (postType != PostType.VIDEO && initialChallengeId == null) {
+                    postType = PostType.VIDEO
+                }
+                isProcessingMedia = false
             }
         }
     }
@@ -900,6 +1021,7 @@ fun PostComposerSheet(
                 ) {
                     listOf(
                         PostType.POEM,
+                        PostType.VIDEO,
                         PostType.QUOTE,
                         PostType.SHORT_STORY,
                         PostType.BOOK_REC,
@@ -948,7 +1070,12 @@ fun PostComposerSheet(
             OutlinedTextField(
                 value = body,
                 onValueChange = { body = it },
-                label = { Text("Pour your words here...") },
+                label = {
+                    Text(
+                        if (postType == PostType.VIDEO) "Spoken poetry verse / reel caption..."
+                        else "Pour your words here..."
+                    )
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 140.dp),
@@ -965,7 +1092,7 @@ fun PostComposerSheet(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 OutlinedButton(
                     onClick = {
@@ -973,19 +1100,97 @@ fun PostComposerSheet(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                         )
                     },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("composer_add_photo_button")
                 ) {
                     Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(if (pickedImageBase64 != null) "Image Ready" else "Add Photo")
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(if (pickedMediaType == "IMAGE") "Photo ✓" else "Photo")
+                }
+                OutlinedButton(
+                    onClick = {
+                        videoPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                        )
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("composer_add_video_button")
+                ) {
+                    Icon(Icons.Default.Videocam, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(if (pickedMediaType == "VIDEO") "Video ✓" else "Video")
                 }
                 OutlinedButton(
                     onClick = { showAiPanel = !showAiPanel },
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(5.dp))
                     Text("AI Muse")
+                }
+            }
+
+            if (isProcessingMedia) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Preparing photo/video preview...", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+
+            if (pickedMediaType != "NONE") {
+                val previewBitmap = MediaUtils.rememberBase64Bitmap(pickedMediaData)
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            if (previewBitmap != null) {
+                                Image(
+                                    bitmap = previewBitmap.asImageBitmap(),
+                                    contentDescription = "Selected media preview",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(52.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                )
+                                Spacer(Modifier.width(10.dp))
+                            }
+                            Column {
+                                Text(
+                                    text = if (pickedMediaType == "VIDEO") "Video Reel Ready" else "Photo Ready",
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                Text(
+                                    text = if (pickedMediaType == "VIDEO") {
+                                        "Duration ${pickedVideoDurationSec.formatMmSs()} (min:sec)"
+                                    } else {
+                                        "Attached to your post"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        TextButton(onClick = {
+                            pickedMediaType = "NONE"
+                            pickedMediaData = null
+                            pickedVideoUri = null
+                            pickedVideoDurationSec = 0L
+                        }) {
+                            Text("Remove")
+                        }
+                    }
                 }
             }
 
@@ -1102,18 +1307,28 @@ fun PostComposerSheet(
             Button(
                 onClick = {
                     val tags = hashtagsInput.split(Regex("[,\\s]+")).filter { it.isNotBlank() }
+                    val finalDuration = if (pickedMediaType == "VIDEO") {
+                        pickedVideoDurationSec.coerceIn(1L, 3600L)
+                    } else if (postType == PostType.VIDEO) {
+                        45L
+                    } else {
+                        0L
+                    }
                     onPublish(
                         postType,
                         category,
                         title,
                         body,
                         tags,
-                        pickedImageBase64,
+                        pickedMediaType,
+                        pickedMediaData,
+                        pickedVideoUri,
+                        finalDuration,
                         bookTitle.takeIf { it.isNotBlank() },
                         aiAssisted
                     )
                 },
-                enabled = body.trim().isNotEmpty(),
+                enabled = body.trim().isNotEmpty() && !isProcessingMedia,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp)

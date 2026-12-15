@@ -63,6 +63,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.BOOK_COVER_KEYS
 import com.example.data.Book
@@ -397,8 +398,8 @@ fun BookshelfScreen(
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
                         ) {
                             Row(modifier = Modifier.padding(12.dp)) {
-                                Image(
-                                    painter = painterResource(id = coverRes),
+                                AsyncImage(
+                                    model = coverRes,
                                     contentDescription = book.title,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier

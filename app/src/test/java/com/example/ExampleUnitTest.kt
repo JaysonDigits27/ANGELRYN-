@@ -5,8 +5,15 @@ import com.example.data.Conversation
 import com.example.data.DirectMessage
 import com.example.data.FriendRequest
 import com.example.data.FriendStatus
+import com.example.data.LiveChatMessage
+import com.example.data.LiveGiftType
+import com.example.data.LiveRoom
+import com.example.data.LiveRoomStatus
+import com.example.data.LiveRoomType
 import com.example.data.NotificationType
+import com.example.data.PostType
 import com.example.data.UserProfile
+import com.example.data.formatMmSs
 import com.example.data.isCurrentlyOnline
 import org.junit.Assert.*
 import org.junit.Test
@@ -54,5 +61,42 @@ class ExampleUnitTest {
 
     val onlineWriter = UserProfile(userId = "u1", online = true)
     assertTrue(onlineWriter.isCurrentlyOnline())
+  }
+
+  @Test
+  fun reelsDurationAndLivePkBattleModels_areValid() {
+    assertEquals("00:00", 0L.formatMmSs())
+    assertEquals("00:45", 45L.formatMmSs())
+    assertEquals("01:05", 65L.formatMmSs())
+    assertEquals("05:00", 300L.formatMmSs())
+    assertEquals(PostType.VIDEO, PostType.fromRaw("VIDEO"))
+
+    assertEquals(LiveRoomType.PK_BATTLE, LiveRoomType.fromRaw("PK_BATTLE"))
+    assertEquals(LiveRoomStatus.WAITING_OPPONENT, LiveRoomStatus.fromRaw("WAITING_OPPONENT"))
+    assertEquals(100L, LiveGiftType.MAKATA_CROWN.points)
+
+    val room = LiveRoom(
+      id = "live_1",
+      title = "Balagtasan Live",
+      roomType = LiveRoomType.PK_BATTLE.name,
+      status = LiveRoomStatus.LIVE.name,
+      hostId = "h1",
+      hostScore = 55L,
+      opponentId = "o1",
+      opponentScore = 40L,
+      roundDurationSec = 120L
+    )
+    assertEquals(120L, room.roundDurationSec)
+    assertEquals("02:00", room.roundDurationSec.formatMmSs())
+
+    val chat = LiveChatMessage(
+      id = "lm1",
+      roomId = "live_1",
+      senderId = "u3",
+      messageType = "GIFT",
+      targetSide = "HOST",
+      text = "Sent Golden Quill"
+    )
+    assertEquals("HOST", chat.targetSide)
   }
 }

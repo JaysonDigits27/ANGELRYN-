@@ -1,15 +1,24 @@
 package com.example.ui.screens
 
 import android.content.Intent
+import android.graphics.SurfaceTexture
+import android.media.MediaPlayer
 import android.net.Uri
 import android.speech.tts.TextToSpeech
-import android.widget.VideoView
+import android.view.Surface
+import android.view.TextureView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,25 +43,37 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Publish
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.VideoCall
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -63,18 +84,25 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -88,6 +116,7 @@ import com.example.data.QUOTE_FONT_STYLES
 import com.example.data.ReactionType
 import com.example.data.UiState
 import com.example.data.UserProfile
+import com.example.data.formatMmSs
 import com.example.ui.components.PostCard
 import com.example.ui.components.QuoteCardVisual
 import com.example.ui.components.WriterAvatar
@@ -97,6 +126,10 @@ import com.example.ui.theme.LiteraryGold
 import com.example.ui.theme.LoraSerifFamily
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.RosePoetry
+import com.example.util.MediaUtils
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.io.File
 import java.util.Locale
 
 @Composable
@@ -242,18 +275,32 @@ fun VideoHubScreen(
     categories: List<String>,
     postsState: UiState<List<Post>>,
     likedPosts: Map<String, String>,
+    bookmarks: List<Bookmark> = emptyList(),
     followingIds: Set<String>,
     blockedUserIds: List<String> = emptyList(),
     writersById: Map<String, UserProfile> = emptyMap(),
     onReact: (Post, ReactionType) -> Unit,
+    onBookmarkClick: (Post) -> Unit = {},
     onCommentClick: (Post) -> Unit,
     onShareClick: (Post) -> Unit = {},
     onAuthorClick: (String) -> Unit,
-    onUploadVideo: (title: String, spokenText: String, category: String, videoUri: String?, durationSec: Long) -> Unit
+    onFollowAuthor: (UserProfile) -> Unit = {},
+    onOpenLiveBattle: () -> Unit = {},
+    onUploadReel: (
+        title: String,
+        spokenText: String,
+        category: String,
+        mediaType: String,
+        mediaData: String?,
+        mediaUri: String?,
+        durationSec: Long
+    ) -> Unit
 ) {
     val context = LocalContext.current
     var showUploadDialog by remember { mutableStateOf(false) }
     var speakingPostId by remember { mutableStateOf<String?>(null) }
+    var reelFilter by remember { mutableStateOf("All Reels") }
+    var isMuted by remember { mutableStateOf(false) }
 
     val tts = remember {
         var engine: TextToSpeech? = null
@@ -271,34 +318,76 @@ fun VideoHubScreen(
         }
     }
 
-    val videoPosts = remember(postsState, blockedUserIds) {
+    val allCandidateReels = remember(postsState, blockedUserIds) {
         ((postsState as? UiState.Success)?.data ?: emptyList())
-            .filter { it.postType == PostType.VIDEO.name && it.authorId !in blockedUserIds }
+            .filter {
+                it.authorId !in blockedUserIds &&
+                    (it.postType == PostType.VIDEO.name || it.mediaType == "VIDEO" || it.mediaType == "IMAGE")
+            }
+    }
+
+    val videoPosts = remember(allCandidateReels, reelFilter) {
+        when (reelFilter) {
+            "Video Clips" -> allCandidateReels.filter { it.mediaType == "VIDEO" }
+            "Photo Reels" -> allCandidateReels.filter { it.mediaType == "IMAGE" }
+            "Spoken Word" -> allCandidateReels.filter { it.postType == PostType.VIDEO.name && it.mediaType == "NONE" }
+            else -> allCandidateReels
+        }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(horizontal = 14.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
-                Text("Poetry Video Hub", style = MaterialTheme.typography.headlineSmall)
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Poetry Reels", style = MaterialTheme.typography.headlineSmall)
                 Text(
-                    text = "Vertical spoken-word & poetry readings",
+                    text = "Swipe spoken-word videos, photo reels & live readings",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
-            Button(
-                onClick = { showUploadDialog = true },
-                modifier = Modifier.testTag("upload_video_button")
-            ) {
-                Icon(Icons.Default.VideoCall, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Upload")
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(
+                    onClick = onOpenLiveBattle,
+                    modifier = Modifier.testTag("reels_open_live_button"),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Icon(Icons.Default.LiveTv, null, Modifier.size(16.dp), tint = RosePoetry)
+                    Spacer(Modifier.width(4.dp))
+                    Text("Live PK")
+                }
+                Button(
+                    onClick = { showUploadDialog = true },
+                    modifier = Modifier.testTag("upload_video_button"),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Icon(Icons.Default.VideoCall, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Post Reel")
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 14.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            listOf("All Reels", "Video Clips", "Photo Reels", "Spoken Word").forEach { filter ->
+                FilterChip(
+                    selected = reelFilter == filter,
+                    onClick = { reelFilter = filter },
+                    label = { Text(filter) }
+                )
             }
         }
 
@@ -310,9 +399,9 @@ fun VideoHubScreen(
                 contentAlignment = Alignment.Center
             ) {
                 EmptyLiteraryState(
-                    title = "Spoken-Word Stage is Open",
-                    subtitle = "Share a vertical poetry video clip or spoken-word performance with live audio reading.",
-                    actionLabel = "Share Spoken Word",
+                    title = "Poetry Reels Stage is Open",
+                    subtitle = "Upload a short poetry video (seconds or minutes), a photo poem reel, or a spoken-word voice reading.",
+                    actionLabel = "Create First Reel",
                     onAction = { showUploadDialog = true }
                 )
             }
@@ -327,31 +416,173 @@ fun VideoHubScreen(
                 modifier = Modifier.fillMaxSize()
             ) { page ->
                 val post = videoPosts[page]
+                val isActivePage = pagerState.currentPage == page
                 val isLiked = likedPosts.containsKey(post.id)
+                val isBookmarked = bookmarks.any { it.postId == post.id }
                 val isSpeaking = speakingPostId == post.id
+                val authorProfile = writersById[post.authorId]
+                val decodedBackdrop = MediaUtils.rememberBase64Bitmap(post.mediaData)
+
+                var isPaused by remember(post.id) { mutableStateOf(false) }
+                var videoLoadFailed by remember(post.id) { mutableStateOf(false) }
+                var isMediaPrepared by remember(post.id) { mutableStateOf(false) }
+                var currentPosSec by remember(post.id) { mutableLongStateOf(0L) }
+                var totalDurationSec by remember(post.id) {
+                    mutableLongStateOf(post.videoDurationSec.coerceAtLeast(15L))
+                }
+                var showDoubleTapHeart by remember(post.id) { mutableStateOf(false) }
+                var mediaPlayerRef by remember(post.id) { mutableStateOf<MediaPlayer?>(null) }
+
+                val canPlayVideoFile = remember(post.mediaUri) {
+                    val uriStr = post.mediaUri
+                    when {
+                        uriStr.isNullOrBlank() -> false
+                        uriStr.startsWith("file://") -> File(Uri.parse(uriStr).path.orEmpty()).exists()
+                        uriStr.startsWith("content://") || uriStr.startsWith("http://") || uriStr.startsWith("https://") -> true
+                        else -> false
+                    }
+                }
+
+                LaunchedEffect(showDoubleTapHeart) {
+                    if (showDoubleTapHeart) {
+                        delay(700L)
+                        showDoubleTapHeart = false
+                    }
+                }
+
+                LaunchedEffect(isActivePage, isPaused, isMuted, isMediaPrepared, mediaPlayerRef) {
+                    val mp = mediaPlayerRef
+                    if (mp != null && isMediaPrepared) {
+                        val vol = if (isMuted) 0f else 1f
+                        runCatching { mp.setVolume(vol, vol) }
+                        runCatching {
+                            if (isActivePage && !isPaused) {
+                                if (!mp.isPlaying) mp.start()
+                            } else {
+                                if (mp.isPlaying) mp.pause()
+                            }
+                        }
+                    }
+                }
+
+                LaunchedEffect(isActivePage, isPaused, isSpeaking, canPlayVideoFile, videoLoadFailed, isMediaPrepared) {
+                    while (isActivePage) {
+                        val mp = mediaPlayerRef
+                        val playing = mp != null && isMediaPrepared && runCatching { mp.isPlaying }.getOrDefault(false)
+                        if (playing && canPlayVideoFile && !videoLoadFailed && mp != null) {
+                            currentPosSec = (runCatching { mp.currentPosition }.getOrDefault(0) / 1000L).coerceAtLeast(0L)
+                            val durMs = runCatching { mp.duration }.getOrDefault(0)
+                            if (durMs > 0) {
+                                totalDurationSec = (durMs / 1000L).coerceAtLeast(1L)
+                            }
+                        } else if (!isPaused && (isSpeaking || !canPlayVideoFile || videoLoadFailed)) {
+                            currentPosSec = if (currentPosSec + 1L >= totalDurationSec) 0L else currentPosSec + 1L
+                            delay(700L)
+                        }
+                        delay(300L)
+                    }
+                }
 
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
                         .clip(RoundedCornerShape(26.dp))
                         .background(
                             Brush.verticalGradient(
                                 listOf(DeepNavy, Color(0xFF1E1947), Color(0xFF0A1124))
                             )
                         )
+                        .pointerInput(post.id) {
+                            detectTapGestures(
+                                onTap = { isPaused = !isPaused },
+                                onDoubleTap = {
+                                    if (!isLiked) {
+                                        onReact(post, ReactionType.HEART)
+                                    }
+                                    showDoubleTapHeart = true
+                                }
+                            )
+                        }
                 ) {
-                    if (!post.mediaUri.isNullOrBlank() && (post.mediaUri.startsWith("http") || post.mediaUri.startsWith("content://"))) {
+                    if (decodedBackdrop != null) {
+                        Image(
+                            bitmap = decodedBackdrop.asImageBitmap(),
+                            contentDescription = "Reel visual backdrop",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
+                    if (canPlayVideoFile && !videoLoadFailed && isActivePage) {
+                        DisposableEffect(post.id, post.mediaUri) {
+                            onDispose {
+                                runCatching { mediaPlayerRef?.stop() }
+                                runCatching { mediaPlayerRef?.release() }
+                                mediaPlayerRef = null
+                                isMediaPrepared = false
+                            }
+                        }
                         AndroidView(
                             factory = { ctx ->
-                                VideoView(ctx).apply {
-                                    setOnErrorListener { _, _, _ -> true }
-                                    runCatching {
-                                        setVideoURI(Uri.parse(post.mediaUri))
-                                        setOnPreparedListener { mp ->
-                                            mp.isLooping = true
-                                            start()
+                                TextureView(ctx).apply {
+                                    isOpaque = false
+                                    surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                                        private var activeSurface: Surface? = null
+
+                                        override fun onSurfaceTextureAvailable(
+                                            surfaceTexture: SurfaceTexture,
+                                            width: Int,
+                                            height: Int
+                                        ) {
+                                            runCatching {
+                                                val surface = Surface(surfaceTexture).also { activeSurface = it }
+                                                val player = MediaPlayer().apply {
+                                                    setSurface(surface)
+                                                    setDataSource(ctx, Uri.parse(post.mediaUri))
+                                                    isLooping = true
+                                                    setOnErrorListener { _, _, _ ->
+                                                        videoLoadFailed = true
+                                                        isMediaPrepared = false
+                                                        true
+                                                    }
+                                                    setOnPreparedListener { mp ->
+                                                        mediaPlayerRef = mp
+                                                        isMediaPrepared = true
+                                                        val vol = if (isMuted) 0f else 1f
+                                                        mp.setVolume(vol, vol)
+                                                        if (mp.duration > 0) {
+                                                            totalDurationSec = (mp.duration / 1000L).coerceAtLeast(1L)
+                                                        }
+                                                        if (isActivePage && !isPaused) {
+                                                            mp.start()
+                                                        }
+                                                    }
+                                                    prepareAsync()
+                                                }
+                                                mediaPlayerRef = player
+                                            }.onFailure {
+                                                videoLoadFailed = true
+                                            }
                                         }
+
+                                        override fun onSurfaceTextureSizeChanged(
+                                            surfaceTexture: SurfaceTexture,
+                                            width: Int,
+                                            height: Int
+                                        ) = Unit
+
+                                        override fun onSurfaceTextureDestroyed(surfaceTexture: SurfaceTexture): Boolean {
+                                            runCatching { mediaPlayerRef?.stop() }
+                                            runCatching { mediaPlayerRef?.release() }
+                                            mediaPlayerRef = null
+                                            isMediaPrepared = false
+                                            runCatching { activeSurface?.release() }
+                                            activeSurface = null
+                                            return true
+                                        }
+
+                                        override fun onSurfaceTextureUpdated(surfaceTexture: SurfaceTexture) = Unit
                                     }
                                 }
                             },
@@ -359,65 +590,164 @@ fun VideoHubScreen(
                         )
                     }
 
-                    // Kinetic Spoken-Word Overlay & Controls
+                    // Gradient readability overlay
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(
+                                        Color(0x880A1124),
+                                        Color(0x3D0A1124),
+                                        Color(0xCC0A1124)
+                                    )
+                                )
+                            )
+                    )
+
+                    if (isPaused) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color(0x880F1E3D),
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .size(68.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.PlayArrow,
+                                    contentDescription = "Paused, tap to play",
+                                    tint = PureWhite,
+                                    modifier = Modifier.size(40.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = showDoubleTapHeart,
+                        enter = scaleIn() + fadeIn(),
+                        exit = fadeOut(),
+                        modifier = Modifier.align(Alignment.Center)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Favorite,
+                            contentDescription = null,
+                            tint = RosePoetry,
+                            modifier = Modifier.size(92.dp)
+                        )
+                    }
+
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(Color(0x660A1124))
-                            .padding(20.dp),
+                            .padding(18.dp),
                         verticalArrangement = Arrangement.SpaceBetween
                     ) {
+                        // Top Meta Row
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = LavenderAccent.copy(alpha = 0.25f)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = LavenderAccent.copy(alpha = 0.35f)
+                                ) {
+                                    val kindLabel = when (post.mediaType) {
+                                        "VIDEO" -> "Video Reel"
+                                        "IMAGE" -> "Photo Reel"
+                                        else -> "Spoken Word"
+                                    }
+                                    Text(
+                                        text = "${post.category} • $kindLabel",
+                                        color = PureWhite,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = Color(0x800F1E3D)
+                                ) {
+                                    Text(
+                                        text = "${currentPosSec.formatMmSs()} / ${totalDurationSec.formatMmSs()}",
+                                        color = Color(0xFFE7DFFF),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = { isMuted = !isMuted },
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0x55000000))
+                                ) {
+                                    Icon(
+                                        imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                                        contentDescription = if (isMuted) "Unmute" else "Mute",
+                                        tint = PureWhite,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
                                 Text(
-                                    text = "${post.category} • Spoken Word",
-                                    color = PureWhite,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    text = "${page + 1}/${videoPosts.size}",
+                                    color = Color(0xFFD5C9FF),
+                                    style = MaterialTheme.typography.labelMedium
                                 )
                             }
-                            Text(
-                                text = "${page + 1} / ${videoPosts.size}",
-                                color = Color(0xFFD5C9FF),
-                                style = MaterialTheme.typography.labelMedium
-                            )
                         }
 
+                        // Center Kinetic Verse + TTS Toggle
                         Column(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(end = 56.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.GraphicEq,
-                                contentDescription = null,
-                                tint = Color(0xFFD5C9FF),
-                                modifier = Modifier.size(40.dp)
-                            )
-                            Spacer(Modifier.height(10.dp))
+                            if (post.mediaType == "NONE" || videoLoadFailed) {
+                                Icon(
+                                    imageVector = Icons.Default.GraphicEq,
+                                    contentDescription = null,
+                                    tint = Color(0xFFD5C9FF),
+                                    modifier = Modifier.size(34.dp)
+                                )
+                                Spacer(Modifier.height(6.dp))
+                            }
                             Text(
-                                text = post.title.ifBlank { "Spoken Word Performance" },
-                                style = MaterialTheme.typography.headlineSmall,
+                                text = post.title.ifBlank { "Spoken Word Reel" },
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
                                 color = PureWhite,
                                 textAlign = TextAlign.Center
                             )
-                            Spacer(Modifier.height(12.dp))
-                            Text(
-                                text = post.body,
-                                fontFamily = LoraSerifFamily,
-                                fontSize = 17.sp,
-                                lineHeight = 27.sp,
-                                color = Color(0xFFF3F0FA),
-                                textAlign = TextAlign.Center,
-                                maxLines = 10
-                            )
-                            Spacer(Modifier.height(14.dp))
+                            Spacer(Modifier.height(8.dp))
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = Color(0x4D0B1426)
+                            ) {
+                                Text(
+                                    text = post.body,
+                                    fontFamily = LoraSerifFamily,
+                                    fontSize = 15.5.sp,
+                                    lineHeight = 24.sp,
+                                    color = Color(0xFFF6F4FD),
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 8,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                )
+                            }
+                            Spacer(Modifier.height(10.dp))
                             OutlinedButton(
                                 onClick = {
                                     if (isSpeaking) {
@@ -427,102 +757,182 @@ fun VideoHubScreen(
                                         speakingPostId = post.id
                                         tts.speak(post.body, TextToSpeech.QUEUE_FLUSH, null, post.id)
                                     }
-                                }
+                                },
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = Color(0x550F1E3D),
+                                    contentColor = PureWhite
+                                )
                             ) {
                                 Icon(
                                     imageVector = if (isSpeaking) Icons.Default.Stop else Icons.Default.RecordVoiceOver,
                                     contentDescription = "Listen to reading",
-                                    tint = PureWhite
+                                    tint = PureWhite,
+                                    modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(Modifier.width(6.dp))
                                 Text(if (isSpeaking) "Stop Voice" else "Listen to Reading", color = PureWhite)
                             }
                         }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.Bottom
-                        ) {
+                        // Bottom Author + Action Rail + Playback Progress Bar
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clickable { onAuthorClick(post.authorId) }
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.Bottom
                             ) {
-                                WriterAvatar(
-                                    displayName = post.authorName,
-                                    avatarKey = post.authorAvatarKey,
-                                    avatarData = writersById[post.authorId]?.avatarData,
-                                    sizeDp = 40
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Column {
-                                    Text(post.authorName, color = PureWhite, style = MaterialTheme.typography.titleSmall)
-                                    Text(
-                                        text = if (post.authorId in followingIds) "Following" else "@${post.authorUsername} • Tap profile",
-                                        color = Color(0xFFD5C9FF),
-                                        style = MaterialTheme.typography.bodySmall
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clickable { onAuthorClick(post.authorId) }
+                                ) {
+                                    WriterAvatar(
+                                        displayName = post.authorName,
+                                        avatarKey = post.authorAvatarKey,
+                                        avatarData = authorProfile?.avatarData,
+                                        sizeDp = 42
                                     )
+                                    Spacer(Modifier.width(10.dp))
+                                    Column {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                text = post.authorName,
+                                                color = PureWhite,
+                                                style = MaterialTheme.typography.titleSmall
+                                            )
+                                            if (post.authorId != currentUserId && post.authorId !in followingIds && authorProfile != null) {
+                                                Spacer(Modifier.width(8.dp))
+                                                Surface(
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    color = LavenderAccent,
+                                                    modifier = Modifier.clickable { onFollowAuthor(authorProfile) }
+                                                ) {
+                                                    Text(
+                                                        text = "+ Follow",
+                                                        color = PureWhite,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Text(
+                                            text = "@${post.authorUsername} • ${post.hashtags.joinToString(" ").ifBlank { "#ANGELRYN" }}",
+                                            color = Color(0xFFD5C9FF),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        IconButton(
+                                            onClick = { onReact(post, ReactionType.HEART) },
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(Color(0x55FFFFFF))
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                                contentDescription = "Like reel",
+                                                tint = if (isLiked) RosePoetry else PureWhite
+                                            )
+                                        }
+                                        Text("${post.likesCount}", color = PureWhite, style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        IconButton(
+                                            onClick = { onCommentClick(post) },
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(Color(0x55FFFFFF))
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.ChatBubbleOutline,
+                                                contentDescription = "Comments",
+                                                tint = PureWhite
+                                            )
+                                        }
+                                        Text("${post.commentsCount}", color = PureWhite, style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        IconButton(
+                                            onClick = { onBookmarkClick(post) },
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(Color(0x55FFFFFF))
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                                                contentDescription = "Bookmark reel",
+                                                tint = if (isBookmarked) LiteraryGold else PureWhite
+                                            )
+                                        }
+                                        Text("Save", color = PureWhite, style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        IconButton(
+                                            onClick = {
+                                                onShareClick(post)
+                                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                                    type = "text/plain"
+                                                    putExtra(
+                                                        Intent.EXTRA_TEXT,
+                                                        "${post.title.ifBlank { "Poetry Reel on ANGELRYN" }}\n\n${post.body}\n\n— ${post.authorName} on ANGELRYN ($APP_SHARE_URL)"
+                                                    )
+                                                }
+                                                context.startActivity(Intent.createChooser(shareIntent, "Share Poetry Reel"))
+                                            },
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(Color(0x55FFFFFF))
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Share,
+                                                contentDescription = "Share reel",
+                                                tint = PureWhite
+                                            )
+                                        }
+                                        Text("${post.sharesCount}", color = PureWhite, style = MaterialTheme.typography.labelSmall)
+                                    }
                                 }
                             }
 
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    IconButton(
-                                        onClick = { onReact(post, ReactionType.HEART) },
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(Color(0x55FFFFFF))
-                                    ) {
-                                        Icon(
-                                            imageVector = if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                                            contentDescription = "Like video",
-                                            tint = if (isLiked) RosePoetry else PureWhite
-                                        )
-                                    }
-                                    Text("${post.likesCount}", color = PureWhite, style = MaterialTheme.typography.labelMedium)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                IconButton(
+                                    onClick = { isPaused = !isPaused },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
+                                        contentDescription = "Toggle Play/Pause",
+                                        tint = PureWhite,
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 }
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    IconButton(
-                                        onClick = { onCommentClick(post) },
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(Color(0x55FFFFFF))
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.ChatBubbleOutline,
-                                            contentDescription = "Comments",
-                                            tint = PureWhite
-                                        )
-                                    }
-                                    Text("${post.commentsCount}", color = PureWhite, style = MaterialTheme.typography.labelMedium)
-                                }
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    IconButton(
-                                        onClick = {
-                                            onShareClick(post)
-                                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                                type = "text/plain"
-                                                putExtra(
-                                                    Intent.EXTRA_TEXT,
-                                                    "${post.title.ifBlank { "Spoken Word on ANGELRYN" }}\n\n${post.body}\n\n— ${post.authorName} on ANGELRYN ($APP_SHARE_URL)"
-                                                )
-                                            }
-                                            context.startActivity(Intent.createChooser(shareIntent, "Share Spoken Word"))
-                                        },
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(Color(0x55FFFFFF))
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Share,
-                                            contentDescription = "Share spoken word",
-                                            tint = PureWhite
-                                        )
-                                    }
-                                    Text("Share", color = PureWhite, style = MaterialTheme.typography.labelMedium)
-                                }
+                                val progressFraction = (currentPosSec.toFloat() / totalDurationSec.coerceAtLeast(1L).toFloat())
+                                    .coerceIn(0f, 1f)
+                                LinearProgressIndicator(
+                                    progress = { progressFraction },
+                                    color = LavenderAccent,
+                                    trackColor = Color(0x44FFFFFF),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(4.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                )
+                                Text(
+                                    text = totalDurationSec.formatMmSs(),
+                                    color = Color(0xFFD5C9FF),
+                                    style = MaterialTheme.typography.labelSmall
+                                )
                             }
                         }
                     }
@@ -535,8 +945,8 @@ fun VideoHubScreen(
         UploadVideoDialog(
             categories = categories,
             onDismiss = { showUploadDialog = false },
-            onUpload = { title, script, cat, uriStr ->
-                onUploadVideo(title, script, cat, uriStr, 45L)
+            onUpload = { title, script, cat, mediaType, mediaData, mediaUri, durationSec ->
+                onUploadReel(title, script, cat, mediaType, mediaData, mediaUri, durationSec)
                 showUploadDialog = false
             }
         )
@@ -547,46 +957,158 @@ fun VideoHubScreen(
 private fun UploadVideoDialog(
     categories: List<String>,
     onDismiss: () -> Unit,
-    onUpload: (String, String, String, String?) -> Unit
+    onUpload: (
+        title: String,
+        script: String,
+        category: String,
+        mediaType: String,
+        mediaData: String?,
+        mediaUri: String?,
+        durationSec: Long
+    ) -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
     var title by remember { mutableStateOf("") }
     var script by remember { mutableStateOf("") }
     var category by remember { mutableStateOf(categories.firstOrNull() ?: "Filipino Poetry") }
+    var pickedMediaType by remember { mutableStateOf("NONE") }
+    var pickedMediaData by remember { mutableStateOf<String?>(null) }
     var pickedVideoUri by remember { mutableStateOf<String?>(null) }
+    var durationSec by remember { mutableLongStateOf(45L) }
+    var isProcessing by remember { mutableStateOf(false) }
 
     val videoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
-        pickedVideoUri = uri?.toString()
+        if (uri != null) {
+            scope.launch {
+                isProcessing = true
+                val meta = MediaUtils.processPickedVideo(context, uri)
+                pickedMediaType = "VIDEO"
+                pickedMediaData = meta.thumbnailBase64
+                pickedVideoUri = meta.localUri
+                durationSec = meta.durationSec
+                isProcessing = false
+            }
+        }
+    }
+
+    val imagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                isProcessing = true
+                val imgBase64 = MediaUtils.uriToCompressedBase64(context, uri)
+                if (imgBase64 != null) {
+                    pickedMediaType = "IMAGE"
+                    pickedMediaData = imgBase64
+                    pickedVideoUri = null
+                    durationSec = 30L
+                }
+                isProcessing = false
+            }
+        }
     }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Share Poetry Video / Spoken Word") },
+        title = { Text("Create Spoken Poetry Reel") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Performance Title") }, singleLine = true)
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("Reel Title") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
                 OutlinedTextField(
                     value = script,
                     onValueChange = { script = it },
-                    label = { Text("Spoken-Word Verse / Transcript") },
-                    maxLines = 6
-                )
-                OutlinedButton(
-                    onClick = {
-                        videoPicker.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
-                        )
-                    },
+                    label = { Text("Spoken-Word Verse / Poem Transcript") },
+                    maxLines = 6,
                     modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(if (pickedVideoUri != null) "Video Selected from Device" else "Pick Video Clip (Optional)")
+                    OutlinedButton(
+                        onClick = {
+                            videoPicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                            )
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("reel_pick_video_button")
+                    ) {
+                        Icon(Icons.Default.Videocam, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (pickedMediaType == "VIDEO") "Video ✓" else "Pick Video")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            imagePicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("reel_pick_photo_button")
+                    ) {
+                        Icon(Icons.Default.Image, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (pickedMediaType == "IMAGE") "Photo ✓" else "Pick Photo")
+                    }
                 }
+
+                if (isProcessing) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Extracting video duration & thumbnail...", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+
+                val previewBmp = MediaUtils.rememberBase64Bitmap(pickedMediaData)
+                if (previewBmp != null) {
+                    Image(
+                        bitmap = previewBmp.asImageBitmap(),
+                        contentDescription = "Reel preview",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(120.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                    )
+                }
+
                 Text(
-                    text = "Tip: Every spoken-word piece includes voice narration & kinetic typography. Cloud video file hosting requires enabling Firebase Storage in Console.",
+                    text = "Reel Length (min:sec): ${durationSec.formatMmSs()}",
+                    style = MaterialTheme.typography.titleSmall
+                )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(15L to "0:15", 30L to "0:30", 60L to "1:00", 120L to "2:00", 180L to "3:00", 300L to "5:00").forEach { (sec, label) ->
+                        FilterChip(
+                            selected = durationSec == sec,
+                            onClick = { durationSec = sec },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+
+                Text(
+                    text = "Tip: Pick a short video clip or background photo, or publish as a Spoken-Word Voice Reel.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -599,9 +1121,20 @@ private fun UploadVideoDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onUpload(title, script, category, pickedVideoUri) },
-                enabled = script.isNotBlank()
-            ) { Text("Publish Video") }
+                onClick = {
+                    onUpload(
+                        title,
+                        script,
+                        category,
+                        pickedMediaType,
+                        pickedMediaData,
+                        pickedVideoUri,
+                        durationSec.coerceIn(5L, 3600L)
+                    )
+                },
+                enabled = script.isNotBlank() && !isProcessing,
+                modifier = Modifier.testTag("confirm_publish_reel_button")
+            ) { Text("Publish Reel") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )

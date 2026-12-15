@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.MailOutline
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
@@ -96,6 +97,8 @@ import com.example.data.Conversation
 import com.example.data.FriendStatus
 import com.example.data.FriendsRepository
 import com.example.data.LiteratureRepository
+import com.example.data.LiveBattleRepository
+import com.example.data.LiveRoomStatus
 import com.example.data.Post
 import com.example.data.PostType
 import com.example.data.SocialFeedRepository
@@ -114,6 +117,7 @@ import com.example.ui.screens.DeveloperProfileScreen
 import com.example.ui.screens.DiscoverScreen
 import com.example.ui.screens.FriendsScreen
 import com.example.ui.screens.HomeFeedScreen
+import com.example.ui.screens.LiveBattleScreen
 import com.example.ui.screens.MessagesScreen
 import com.example.ui.screens.NotificationsScreen
 import com.example.ui.screens.PoetryLibraryScreen
@@ -125,6 +129,7 @@ import com.example.ui.theme.AngelrynTheme
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.LiteraryGold
 import com.example.ui.theme.PlayfairDisplayFamily
+import com.example.ui.theme.RosePoetry
 import com.example.viewmodel.AngelrynViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -136,6 +141,7 @@ const val ROUTE_DISCOVER = "discover"
 const val ROUTE_POETRY = "poetry"
 const val ROUTE_BOOKS = "books"
 const val ROUTE_VIDEOS = "videos"
+const val ROUTE_LIVE = "live"
 const val ROUTE_CHALLENGES = "challenges"
 const val ROUTE_QUOTE_STUDIO = "quote_studio"
 const val ROUTE_FRIENDS = "friends"
@@ -192,6 +198,7 @@ private fun AppContent() {
                         socialRepo = SocialFeedRepository(db),
                         litRepo = LiteratureRepository(db),
                         friendsRepo = FriendsRepository(db),
+                        liveRepo = LiveBattleRepository(db),
                         aiRepo = AiPoetryAssistantRepository(),
                         currentUserId = uid,
                         currentUserEmail = user.email.orEmpty(),
@@ -225,6 +232,7 @@ private fun AngelrynAppShell(
     var currentRoute by rememberSaveable { mutableStateOf(ROUTE_HOME) }
     var selectedBook by remember { mutableStateOf<Book?>(null) }
     var selectedConversation by remember { mutableStateOf<Conversation?>(null) }
+    var selectedLiveRoomId by remember { mutableStateOf<String?>(null) }
 
     var showComposer by remember { mutableStateOf(false) }
     var composerPostType by remember { mutableStateOf(PostType.POEM) }
@@ -242,6 +250,8 @@ private fun AngelrynAppShell(
     val challengesState by vm.challengesState.collectAsStateWithLifecycle()
     val notificationsState by vm.notificationsState.collectAsStateWithLifecycle()
     val conversationsState by vm.conversationsState.collectAsStateWithLifecycle()
+    val liveRoomsState by vm.liveRoomsState.collectAsStateWithLifecycle()
+    val liveRoomMessages by vm.selectedLiveRoomMessages.collectAsStateWithLifecycle()
     val likedPosts by vm.likedPostsMap.collectAsStateWithLifecycle()
     val bookmarks by vm.bookmarksList.collectAsStateWithLifecycle()
     val followingIds by vm.followingIds.collectAsStateWithLifecycle()
@@ -278,6 +288,10 @@ private fun AngelrynAppShell(
     val allPosts = (postsState as? UiState.Success)?.data ?: emptyList()
     val allBooks = (booksState as? UiState.Success)?.data ?: emptyList()
     val allChallenges = (challengesState as? UiState.Success)?.data ?: emptyList()
+    val activeLiveCount = remember(liveRoomsState) {
+        ((liveRoomsState as? UiState.Success)?.data ?: emptyList())
+            .count { it.status == LiveRoomStatus.LIVE.name || it.status == LiveRoomStatus.WAITING_OPPONENT.name }
+    }
     val blockedIds = privateAccount?.blockedUserIds ?: emptyList()
 
     val pendingOutgoingIds = remember(sentFriendRequests) { sentFriendRequests.map { it.toUserId }.toSet() }
@@ -392,8 +406,22 @@ private fun AngelrynAppShell(
                     NavigationRailItem(
                         selected = currentRoute == ROUTE_VIDEOS,
                         onClick = { currentRoute = ROUTE_VIDEOS },
-                        icon = { Icon(Icons.Default.VideoLibrary, contentDescription = "Videos") },
-                        label = { Text("Videos") }
+                        icon = { Icon(Icons.Default.VideoLibrary, contentDescription = "Reels") },
+                        label = { Text("Reels") }
+                    )
+                    NavigationRailItem(
+                        selected = currentRoute == ROUTE_LIVE,
+                        onClick = { currentRoute = ROUTE_LIVE },
+                        icon = {
+                            BadgedBox(badge = {
+                                if (activeLiveCount > 0) {
+                                    Badge { Text("$activeLiveCount") }
+                                }
+                            }) {
+                                Icon(Icons.Default.LiveTv, contentDescription = "Live PK", tint = RosePoetry)
+                            }
+                        },
+                        label = { Text("Live PK") }
                     )
                     NavigationRailItem(
                         selected = currentRoute == ROUTE_CHALLENGES,
@@ -535,6 +563,20 @@ private fun AngelrynAppShell(
                         actions = {
                             if (!isWideScreen) {
                                 IconButton(
+                                    onClick = { currentRoute = ROUTE_LIVE },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("topbar_live_button")
+                                ) {
+                                    BadgedBox(badge = {
+                                        if (activeLiveCount > 0) {
+                                            Badge { Text("$activeLiveCount") }
+                                        }
+                                    }) {
+                                        Icon(Icons.Default.LiveTv, contentDescription = "Live Poetry & PK", tint = RosePoetry)
+                                    }
+                                }
+                                IconButton(
                                     onClick = { currentRoute = ROUTE_FRIENDS },
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()
@@ -674,6 +716,7 @@ private fun AngelrynAppShell(
                                 bookmarks = bookmarks,
                                 followingIds = followingIds,
                                 blockedUserIds = blockedIds,
+                                activeLiveCount = activeLiveCount,
                                 onOpenComposer = { type ->
                                     composerChallenge = null
                                     composerPostType = type
@@ -681,6 +724,7 @@ private fun AngelrynAppShell(
                                 },
                                 onOpenQuoteStudio = { currentRoute = ROUTE_QUOTE_STUDIO },
                                 onOpenVideos = { currentRoute = ROUTE_VIDEOS },
+                                onOpenLiveBattle = { currentRoute = ROUTE_LIVE },
                                 onOpenChallenges = { currentRoute = ROUTE_CHALLENGES },
                                 onOpenAiStudio = { currentRoute = ROUTE_AI_STUDIO },
                                 onOpenFriends = { currentRoute = ROUTE_FRIENDS },
@@ -810,28 +854,71 @@ private fun AngelrynAppShell(
                                 categories = categories,
                                 postsState = postsState,
                                 likedPosts = likedPosts,
+                                bookmarks = bookmarks,
                                 followingIds = followingIds,
                                 blockedUserIds = blockedIds,
                                 writersById = writersById,
                                 onReact = vm::toggleReaction,
+                                onBookmarkClick = vm::toggleBookmark,
                                 onCommentClick = { post ->
                                     vm.selectPostForComments(post.id)
                                     commentsPost = post
                                 },
                                 onShareClick = { post -> vm.sharePost(post.id) },
                                 onAuthorClick = openWriterProfile,
-                                onUploadVideo = { title, spokenText, category, videoUri, durationSec ->
+                                onFollowAuthor = vm::toggleFollow,
+                                onOpenLiveBattle = { currentRoute = ROUTE_LIVE },
+                                onUploadReel = { title, spokenText, category, mediaType, mediaData, mediaUri, durationSec ->
+                                    val validMediaType = when (mediaType) {
+                                        "IMAGE", "VIDEO", "NONE" -> mediaType
+                                        else -> "NONE"
+                                    }
                                     vm.createPost(
                                         postType = PostType.VIDEO,
                                         category = category,
                                         title = title,
                                         body = spokenText,
-                                        mediaType = if (videoUri != null) "VIDEO" else "SPOKEN_WORD",
-                                        mediaUri = videoUri,
+                                        mediaType = validMediaType,
+                                        mediaData = mediaData,
+                                        mediaUri = mediaUri,
                                         videoDurationSec = durationSec,
-                                        hashtags = listOf("#SpokenWord", "#ANGELRYN")
+                                        hashtags = listOf("#Reels", "#SpokenWord", "#ANGELRYN")
                                     )
                                 }
+                            )
+
+                            ROUTE_LIVE -> LiveBattleScreen(
+                                currentUserId = vm.currentUserId,
+                                categories = categories,
+                                roomsState = liveRoomsState,
+                                selectedRoomId = selectedLiveRoomId,
+                                roomMessages = liveRoomMessages,
+                                writersById = writersById,
+                                onSelectRoom = { roomId ->
+                                    selectedLiveRoomId = roomId
+                                    vm.selectLiveRoom(roomId)
+                                },
+                                onCreateRoom = { title, cat, roomType, initialVerse, durationSec ->
+                                    vm.createLiveRoom(
+                                        title = title,
+                                        category = cat,
+                                        roomType = roomType,
+                                        initialVerse = initialVerse,
+                                        roundDurationSec = durationSec,
+                                        onCreated = { roomId ->
+                                            selectedLiveRoomId = roomId
+                                        }
+                                    )
+                                },
+                                onJoinBattle = vm::joinLiveBattle,
+                                onUpdateVerse = vm::updateLiveVerse,
+                                onSendGift = vm::sendLiveGift,
+                                onFinalizeBattle = vm::finalizeLiveBattle,
+                                onStartRematch = vm::startLiveRematch,
+                                onEndLive = vm::endLiveRoom,
+                                onSendChat = vm::sendLiveChatMessage,
+                                onAdjustViewerCount = vm::adjustLiveViewerCount,
+                                onAuthorClick = openWriterProfile
                             )
 
                             ROUTE_CHALLENGES -> ChallengesScreen(
@@ -1046,14 +1133,16 @@ private fun AngelrynAppShell(
             onRunAi = vm::runAiAssistant,
             onResetAi = vm::resetAiState,
             onDismiss = { showComposer = false },
-            onPublish = { type, category, title, body, hashtags, mediaData, bookTitle, aiAssisted ->
+            onPublish = { type, category, title, body, hashtags, mediaType, mediaData, mediaUri, videoDurationSec, bookTitle, aiAssisted ->
                 vm.createPost(
                     postType = type,
                     category = category,
                     title = title,
                     body = body,
-                    mediaType = if (mediaData != null) "IMAGE" else "NONE",
+                    mediaType = mediaType,
                     mediaData = mediaData,
+                    mediaUri = mediaUri,
+                    videoDurationSec = videoDurationSec,
                     hashtags = hashtags,
                     challengeId = composerChallenge?.id,
                     bookTitle = bookTitle,

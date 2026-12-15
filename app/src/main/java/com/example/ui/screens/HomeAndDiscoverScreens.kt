@@ -36,6 +36,8 @@ import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.GroupAdd
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.MailOutline
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Mood
@@ -79,6 +81,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.ACTIVITY_MOOD_PRESETS
 import com.example.data.APP_SHARE_URL
@@ -103,6 +106,7 @@ import com.example.ui.theme.LavenderAccent
 import com.example.ui.theme.LiteraryGold
 import com.example.ui.theme.LoraSerifFamily
 import com.example.ui.theme.PureWhite
+import com.example.ui.theme.RosePoetry
 
 @Composable
 fun HomeFeedScreen(
@@ -117,9 +121,11 @@ fun HomeFeedScreen(
     bookmarks: List<Bookmark>,
     followingIds: Set<String>,
     blockedUserIds: List<String>,
+    activeLiveCount: Int = 0,
     onOpenComposer: (PostType) -> Unit,
     onOpenQuoteStudio: () -> Unit,
     onOpenVideos: () -> Unit,
+    onOpenLiveBattle: () -> Unit = {},
     onOpenChallenges: () -> Unit,
     onOpenAiStudio: () -> Unit,
     onOpenFriends: () -> Unit = {},
@@ -141,7 +147,7 @@ fun HomeFeedScreen(
     var readingPost by remember { mutableStateOf<Post?>(null) }
     var editingPost by remember { mutableStateOf<Post?>(null) }
     var showMoodPicker by remember { mutableStateOf(false) }
-    val filters = listOf("All", "Following", "Featured", "Poems", "Quotes", "Stories", "Book Recs")
+    val filters = listOf("All", "Reels", "Photos", "Following", "Featured", "Poems", "Quotes", "Stories", "Book Recs")
     val currentUid = currentUser?.userId.orEmpty()
 
     LazyColumn(
@@ -327,13 +333,25 @@ fun HomeFeedScreen(
                         AssistChip(
                             onClick = { onOpenComposer(PostType.POEM) },
                             leadingIcon = { Icon(Icons.Default.Create, null, Modifier.size(16.dp)) },
-                            label = { Text("Write Poem") },
+                            label = { Text("Write / Photo") },
                             modifier = Modifier.testTag("quick_write_poem")
+                        )
+                        AssistChip(
+                            onClick = onOpenVideos,
+                            leadingIcon = { Icon(Icons.Default.VideoLibrary, null, Modifier.size(16.dp)) },
+                            label = { Text("Reels") },
+                            modifier = Modifier.testTag("quick_reels_button")
+                        )
+                        AssistChip(
+                            onClick = onOpenLiveBattle,
+                            leadingIcon = { Icon(Icons.Default.LiveTv, null, Modifier.size(16.dp), tint = RosePoetry) },
+                            label = { Text(if (activeLiveCount > 0) "Live PK ($activeLiveCount)" else "Live PK") },
+                            modifier = Modifier.testTag("quick_live_pk_button")
                         )
                         AssistChip(
                             onClick = onOpenFriends,
                             leadingIcon = { Icon(Icons.Default.GroupAdd, null, Modifier.size(16.dp)) },
-                            label = { Text("Add Friends") }
+                            label = { Text("Friends") }
                         )
                         AssistChip(
                             onClick = onOpenMessages,
@@ -349,11 +367,6 @@ fun HomeFeedScreen(
                             onClick = onOpenAiStudio,
                             leadingIcon = { Icon(Icons.Default.AutoAwesome, null, Modifier.size(16.dp)) },
                             label = { Text("AI Muse") }
-                        )
-                        AssistChip(
-                            onClick = onOpenVideos,
-                            leadingIcon = { Icon(Icons.Default.VideoLibrary, null, Modifier.size(16.dp)) },
-                            label = { Text("Videos") }
                         )
                         AssistChip(
                             onClick = onOpenChallenges,
@@ -423,6 +436,8 @@ fun HomeFeedScreen(
                 val filtered = postsState.data.filter { post ->
                     if (post.authorId in blockedUserIds) return@filter false
                     when (selectedFilter) {
+                        "Reels" -> post.postType == PostType.VIDEO.name || post.mediaType == "VIDEO"
+                        "Photos" -> post.mediaType == "IMAGE"
                         "Following" -> post.authorId in followingIds || post.authorId == currentUid
                         "Featured" -> post.featured
                         "Poems" -> post.postType == PostType.POEM.name || post.postType == PostType.CHALLENGE_ENTRY.name
@@ -437,7 +452,7 @@ fun HomeFeedScreen(
                     item {
                         EmptyLiteraryState(
                             title = "Your Literary Feed Awaits",
-                            subtitle = "Be the first to share an original poem, quote card, or story in this filter.",
+                            subtitle = "Be the first to share an original poem, quote card, photo, or reel in this filter.",
                             actionLabel = "Publish First Piece",
                             onAction = { onOpenComposer(PostType.POEM) }
                         )
@@ -463,7 +478,8 @@ fun HomeFeedScreen(
                             onReportClick = { onReportClick(post) },
                             onEditClick = if (post.authorId == currentUid) ({ editingPost = post }) else null,
                             onDeleteClick = if (post.authorId == currentUid) ({ onDeletePost(post) }) else null,
-                            onReadFullClick = { readingPost = post }
+                            onReadFullClick = { readingPost = post },
+                            onWatchReelClick = if (post.postType == PostType.VIDEO.name || post.mediaType == "VIDEO") ({ onOpenVideos() }) else null
                         )
                     }
                 }
@@ -999,8 +1015,8 @@ fun BookMiniCard(book: Book, onClick: () -> Unit) {
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
     ) {
         Column {
-            Image(
-                painter = painterResource(id = coverRes),
+            AsyncImage(
+                model = coverRes,
                 contentDescription = book.title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier

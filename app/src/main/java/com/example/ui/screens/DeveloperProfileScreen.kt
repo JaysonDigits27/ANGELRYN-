@@ -182,12 +182,8 @@ fun DeveloperProfileScreen(
 ) {
     var showEditor by remember { mutableStateOf(false) }
 
-    val coverBitmap = remember(developerProfile.coverData) {
-        MediaUtils.decodeBase64Bitmap(developerProfile.coverData)
-    }
-    val avatarBitmap = remember(developerProfile.avatarData) {
-        MediaUtils.decodeBase64Bitmap(developerProfile.avatarData)
-    }
+    val coverBitmap = MediaUtils.rememberBase64Bitmap(developerProfile.coverData)
+    val avatarBitmap = MediaUtils.rememberBase64Bitmap(developerProfile.avatarData)
 
     LazyColumn(
         modifier = modifier

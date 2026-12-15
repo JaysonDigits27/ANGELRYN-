@@ -24,6 +24,11 @@ import com.example.data.FriendStatus
 import com.example.data.FriendsRepository
 import com.example.data.Friendship
 import com.example.data.LiteratureRepository
+import com.example.data.LiveBattleRepository
+import com.example.data.LiveChatMessage
+import com.example.data.LiveGiftType
+import com.example.data.LiveRoom
+import com.example.data.LiveRoomType
 import com.example.data.NotificationItem
 import com.example.data.Post
 import com.example.data.PostType
@@ -69,6 +74,7 @@ class AngelrynViewModel(
     private val socialRepo: SocialFeedRepository,
     private val litRepo: LiteratureRepository,
     private val friendsRepo: FriendsRepository,
+    private val liveRepo: LiveBattleRepository,
     private val aiRepo: AiPoetryAssistantRepository,
     val currentUserId: String,
     val currentUserEmail: String,
@@ -85,6 +91,7 @@ class AngelrynViewModel(
     private val _selectedBookId = MutableStateFlow<String?>(null)
     private val _selectedConversationId = MutableStateFlow<String?>(null)
     private val _selectedWriterId = MutableStateFlow<String?>(null)
+    private val _selectedLiveRoomId = MutableStateFlow<String?>(null)
 
     private val _aiState = MutableStateFlow<AiUiState>(AiUiState.Idle)
     val aiState: StateFlow<AiUiState> = _aiState.asStateFlow()
@@ -234,6 +241,15 @@ class AngelrynViewModel(
             else socialRepo.observeUserPosts(writerId)
         }.toSafeState(emptyList(), "writerPosts")
 
+    val liveRoomsState: StateFlow<UiState<List<LiveRoom>>> =
+        liveRepo.observeLiveRooms().toUiState("liveRooms")
+
+    val selectedLiveRoomMessages: StateFlow<List<LiveChatMessage>> =
+        _selectedLiveRoomId.flatMapLatest { roomId ->
+            if (roomId.isNullOrBlank()) flowOf(emptyList())
+            else liveRepo.observeRoomMessages(roomId)
+        }.toSafeState(emptyList(), "liveMessages")
+
     val unreadNotificationCount: StateFlow<Int> =
         notificationsState.map { state ->
             when (state) {
@@ -354,6 +370,10 @@ class AngelrynViewModel(
         _selectedWriterId.value = writerId
     }
 
+    fun selectLiveRoom(roomId: String?) {
+        _selectedLiveRoomId.value = roomId
+    }
+
     private fun activeUserOrFallback(): UserProfile {
         val current = (currentUserProfile.value as? UiState.Success)?.data
         if (current != null) return current
@@ -409,6 +429,10 @@ class AngelrynViewModel(
             _actionBanner.value = "Your account is currently suspended from publishing."
             return
         }
+        val normalizedMediaType = when (mediaType) {
+            "IMAGE", "VIDEO", "NONE" -> mediaType
+            else -> if (!mediaUri.isNullOrBlank()) "VIDEO" else if (!mediaData.isNullOrBlank()) "IMAGE" else "NONE"
+        }
         viewModelScope.launch {
             socialRepo.createPost(
                 author = author,
@@ -418,7 +442,7 @@ class AngelrynViewModel(
                 body = body,
                 quoteBackground = quoteBackground,
                 quoteFontStyle = quoteFontStyle,
-                mediaType = mediaType,
+                mediaType = normalizedMediaType,
                 mediaData = mediaData,
                 mediaUri = mediaUri,
                 videoDurationSec = videoDurationSec,
@@ -810,6 +834,95 @@ class AngelrynViewModel(
         litRepo.saveDeveloperProfile(profile, birthdayPrivate, privateNotes)
             .onSuccess { _actionBanner.value = "Developer Profile updated." }
             .onFailure { _actionBanner.value = it.localizedMessage ?: "Failed to save Developer Profile." }
+    }
+
+    // --- LIVE POETRY STAGE & 1v1 PK BATTLE ---
+    fun createLiveRoom(
+        title: String,
+        category: String,
+        roomType: LiveRoomType,
+        initialVerse: String,
+        roundDurationSec: Long,
+        onCreated: (String) -> Unit
+    ) {
+        val host = activeUserOrFallback()
+        viewModelScope.launch {
+            liveRepo.createLiveRoom(host, title, category, roomType, initialVerse, roundDurationSec)
+                .onSuccess { roomId ->
+                    _selectedLiveRoomId.value = roomId
+                    _actionBanner.value = if (roomType == LiveRoomType.PK_BATTLE) {
+                        "1v1 Poetry PK Stage opened! Invite a poet or wait for a challenger."
+                    } else {
+                        "You are LIVE on ANGELRYN!"
+                    }
+                    onCreated(roomId)
+                }
+                .onFailure {
+                    _actionBanner.value = it.localizedMessage ?: "Could not start live room."
+                }
+        }
+    }
+
+    fun joinLiveBattle(room: LiveRoom, openingVerse: String) {
+        val challenger = activeUserOrFallback()
+        viewModelScope.launch {
+            liveRepo.joinBattleAsOpponent(room, challenger, openingVerse)
+                .onSuccess { _actionBanner.value = "Joined PK Battle! Recite your verse live!" }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not join PK Battle." }
+        }
+    }
+
+    fun updateLiveVerse(room: LiveRoom, verse: String) {
+        viewModelScope.launch {
+            liveRepo.updateLiveVerse(room, verse)
+                .onSuccess { _actionBanner.value = "Live verse updated on stage." }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not update live verse." }
+        }
+    }
+
+    fun sendLiveGift(room: LiveRoom, targetSide: String, gift: LiveGiftType) {
+        val sender = activeUserOrFallback()
+        viewModelScope.launch {
+            liveRepo.sendBoostOrGift(room, sender, targetSide, gift)
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Cheer failed." }
+        }
+    }
+
+    fun finalizeLiveBattle(room: LiveRoom) {
+        viewModelScope.launch {
+            liveRepo.finalizeBattleRound(room)
+        }
+    }
+
+    fun startLiveRematch(room: LiveRoom) {
+        val host = activeUserOrFallback()
+        viewModelScope.launch {
+            liveRepo.startRematch(room, host)
+                .onSuccess { _actionBanner.value = "Rematch round started!" }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not start rematch." }
+        }
+    }
+
+    fun endLiveRoom(room: LiveRoom) {
+        viewModelScope.launch {
+            liveRepo.endLiveRoom(room)
+                .onSuccess { _actionBanner.value = "Live session ended." }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not end live session." }
+        }
+    }
+
+    fun sendLiveChatMessage(roomId: String, text: String) {
+        val sender = activeUserOrFallback()
+        viewModelScope.launch {
+            liveRepo.sendLiveChat(roomId, sender, text)
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not send live chat." }
+        }
+    }
+
+    fun adjustLiveViewerCount(room: LiveRoom, delta: Long) {
+        viewModelScope.launch {
+            liveRepo.adjustViewerCount(room, delta)
+        }
     }
 
     private companion object {

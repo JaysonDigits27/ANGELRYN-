@@ -526,3 +526,84 @@ data class DeveloperPrivateDetails(
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+fun Long.formatMmSs(): String {
+    val safe = coerceAtLeast(0L)
+    val mins = safe / 60L
+    val secs = safe % 60L
+    return "%02d:%02d".format(mins, secs)
+}
+
+enum class LiveRoomType(val label: String) {
+    SOLO("Solo Live Stage"),
+    PK_BATTLE("1v1 Live PK Battle");
+
+    companion object {
+        fun fromRaw(raw: String): LiveRoomType =
+            entries.firstOrNull { it.name == raw } ?: PK_BATTLE
+    }
+}
+
+enum class LiveRoomStatus {
+    WAITING_OPPONENT,
+    LIVE,
+    ENDED;
+
+    companion object {
+        fun fromRaw(raw: String): LiveRoomStatus =
+            entries.firstOrNull { it.name == raw } ?: LIVE
+    }
+}
+
+enum class LiveGiftType(val label: String, val emoji: String, val points: Long) {
+    TAP_BOOST("Cheer", "\uD83D\uDD25", 1L),
+    ROSE("Sampaguita", "\uD83C\uDF39", 5L),
+    STARLIGHT("Starlight", "\u2728", 15L),
+    GOLDEN_QUILL("Golden Quill", "\uD83D\uDCDC", 50L),
+    MAKATA_CROWN("Makata Crown", "\uD83D\uDC51", 100L)
+}
+
+@Keep
+@IgnoreExtraProperties
+data class LiveRoom(
+    @DocumentId val id: String = "",
+    val title: String = "",
+    val category: String = "Filipino Poetry",
+    val roomType: String = LiveRoomType.PK_BATTLE.name,
+    val status: String = LiveRoomStatus.WAITING_OPPONENT.name,
+    val hostId: String = "",
+    val hostName: String = "",
+    val hostUsername: String = "",
+    val hostAvatarKey: String = "quill_navy",
+    val hostVerse: String = "",
+    val hostScore: Long = 0L,
+    val opponentId: String = "",
+    val opponentName: String = "",
+    val opponentUsername: String = "",
+    val opponentAvatarKey: String = "crescent_lavender",
+    val opponentVerse: String = "",
+    val opponentScore: Long = 0L,
+    val roundDurationSec: Long = 120L,
+    val battleStartedAtMs: Long = 0L,
+    val battleEndsAtMs: Long = 0L,
+    val viewerCount: Long = 1L,
+    val likesCount: Long = 0L,
+    val winnerSide: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class LiveChatMessage(
+    @DocumentId val id: String = "",
+    val roomId: String = "",
+    val senderId: String = "",
+    val senderName: String = "",
+    val senderAvatarKey: String = "quill_navy",
+    val messageType: String = "CHAT",
+    val targetSide: String = "",
+    val text: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+

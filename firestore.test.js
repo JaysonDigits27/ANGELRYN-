@@ -573,6 +573,172 @@ test("Stalking / Viewing another writer's portfolio: filtered PUBLIC query succe
   );
 });
 
+test("TikTok-style Reels: VIDEO and IMAGE reel posts succeed while invalid mediaType is rejected", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+
+  // Valid VIDEO reel with extracted duration and thumbnail
+  await assertSucceeds(
+    aliceDb.collection("posts").doc("reel_vid_1").set({
+      ...validPostPayload(ALICE_UID, "VIDEO"),
+      mediaType: "VIDEO",
+      mediaData: "base64thumb",
+      mediaUri: "file:///data/user/0/com.example/files/reels/reel_1.mp4",
+      videoDurationSec: 95,
+    })
+  );
+
+  // Valid spoken-word reel with NONE mediaType
+  await assertSucceeds(
+    aliceDb.collection("posts").doc("reel_spoken_1").set({
+      ...validPostPayload(ALICE_UID, "VIDEO"),
+      mediaType: "NONE",
+      videoDurationSec: 45,
+    })
+  );
+
+  // Valid Photo Reel / Image Post
+  await assertSucceeds(
+    aliceDb.collection("posts").doc("reel_img_1").set({
+      ...validPostPayload(ALICE_UID, "VIDEO"),
+      mediaType: "IMAGE",
+      mediaData: "base64photo",
+      videoDurationSec: 30,
+    })
+  );
+
+  // Invalid legacy mediaType ('SPOKEN_WORD') or excessive duration (>3600) must fail
+  await assertFails(
+    aliceDb.collection("posts").doc("reel_bad_type").set({
+      ...validPostPayload(ALICE_UID, "VIDEO"),
+      mediaType: "SPOKEN_WORD",
+      videoDurationSec: 45,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("posts").doc("reel_bad_duration").set({
+      ...validPostPayload(ALICE_UID, "VIDEO"),
+      mediaType: "VIDEO",
+      videoDurationSec: 9999,
+    })
+  );
+});
+
+test("Live Poetry Stage & 1v1 PK Battle: create, opponent join, verse updates, gifts/cheers, chat, and tamper guards", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const eveDb = testEnv.authenticatedContext("eve_viewer").firestore();
+  const now = pastDate(2000);
+
+  const baseRoom = {
+    title: "Midnight Makata PK",
+    category: "Tagalog Poetry",
+    roomType: "PK_BATTLE",
+    status: "WAITING_OPPONENT",
+    hostId: ALICE_UID,
+    hostName: "Alice Rivera",
+    hostUsername: "alice_ink",
+    hostAvatarKey: "quill_navy",
+    hostVerse: "Sa ilalim ng buwan, salita ay sandata.",
+    hostScore: 0,
+    opponentId: "",
+    opponentName: "",
+    opponentUsername: "",
+    opponentAvatarKey: "crescent_lavender",
+    opponentVerse: "",
+    opponentScore: 0,
+    roundDurationSec: 120,
+    battleStartedAtMs: 0,
+    battleEndsAtMs: 0,
+    viewerCount: 1,
+    likesCount: 0,
+    winnerSide: "",
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  // Alice hosts open PK Battle
+  await assertSucceeds(aliceDb.collection("live_rooms").doc("live_pk_1").set(baseRoom));
+
+  // Host cannot join their own battle as opponent
+  await assertFails(
+    aliceDb.collection("live_rooms").doc("live_pk_1").update({
+      opponentId: ALICE_UID,
+      opponentName: "Alice",
+      opponentUsername: "alice_ink",
+      opponentAvatarKey: "quill_navy",
+      opponentVerse: "Self",
+      status: "LIVE",
+      battleStartedAtMs: 1000,
+      battleEndsAtMs: 121000,
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Bob joins as Challenger B
+  await assertSucceeds(
+    bobDb.collection("live_rooms").doc("live_pk_1").update({
+      opponentId: BOB_UID,
+      opponentName: "Bob Writer",
+      opponentUsername: "bob_pen",
+      opponentAvatarKey: "crescent_lavender",
+      opponentVerse: "Handa na ang tugma ko!",
+      status: "LIVE",
+      battleStartedAtMs: 1000,
+      battleEndsAtMs: 121000,
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Bob updates his own live verse; Eve cannot hijack Bob's verse
+  await assertSucceeds(
+    bobDb.collection("live_rooms").doc("live_pk_1").update({
+      opponentVerse: "Bagong saknong sa gitna ng laban!",
+      updatedAt: pastDate(800),
+    })
+  );
+  await assertFails(
+    eveDb.collection("live_rooms").doc("live_pk_1").update({
+      opponentVerse: "Hacked verse",
+      updatedAt: pastDate(800),
+    })
+  );
+
+  // Audience (Eve) sends a Golden Quill (+50) and cheer (+3 likes) to Alice
+  await assertSucceeds(
+    eveDb.collection("live_rooms").doc("live_pk_1").update({
+      hostScore: 50,
+      likesCount: 3,
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Excessive single-action score jump (>100) is denied
+  await assertFails(
+    eveDb.collection("live_rooms").doc("live_pk_1").update({
+      hostScore: 5000,
+      updatedAt: pastDate(400),
+    })
+  );
+
+  // Live chat and gift shoutout work for signed-in users
+  await assertSucceeds(
+    eveDb.collection("live_rooms").doc("live_pk_1").collection("messages").doc("lm_1").set({
+      roomId: "live_pk_1",
+      senderId: "eve_viewer",
+      senderName: "Eve",
+      senderAvatarKey: "starlight_ink",
+      messageType: "GIFT",
+      targetSide: "HOST",
+      text: "Golden Quill sent to Alice!",
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("live_rooms").doc("live_pk_1").collection("messages").where("roomId", "==", "live_pk_1").get()
+  );
+});
+
+
 
 
 

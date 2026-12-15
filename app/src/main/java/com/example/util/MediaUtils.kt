@@ -11,6 +11,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -19,6 +20,10 @@ import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.util.Base64
+import android.util.LruCache
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.core.content.res.ResourcesCompat
 import com.example.R
 import kotlinx.coroutines.Dispatchers
@@ -27,31 +32,149 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 
+data class VideoMediaMetadata(
+    val localUri: String?,
+    val thumbnailBase64: String?,
+    val durationSec: Long
+)
+
 object MediaUtils {
+
+    fun formatDurationMmSs(totalSeconds: Long): String {
+        val safe = totalSeconds.coerceAtLeast(0L)
+        val mins = safe / 60L
+        val secs = safe % 60L
+        return "%02d:%02d".format(mins, secs)
+    }
 
     suspend fun uriToCompressedBase64(context: Context, uri: Uri, maxDim: Int = 640, quality: Int = 72): String? =
         withContext(Dispatchers.IO) {
             runCatching {
                 val rawBytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@runCatching null
                 val original = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size) ?: return@runCatching null
-                val scale = minOf(1f, maxDim.toFloat() / maxOf(original.width, original.height).toFloat())
-                val targetW = (original.width * scale).toInt().coerceAtLeast(1)
-                val targetH = (original.height * scale).toInt().coerceAtLeast(1)
-                val scaled = if (scale < 1f) Bitmap.createScaledBitmap(original, targetW, targetH, true) else original
-                val out = ByteArrayOutputStream()
-                scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
-                if (scaled !== original) scaled.recycle()
+                val encoded = compressBitmapToBase64(original, maxDim = maxDim, initialQuality = quality, maxBase64Chars = 190_000)
                 original.recycle()
-                Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                encoded
             }.getOrNull()
         }
 
+    suspend fun processPickedVideo(context: Context, uri: Uri): VideoMediaMetadata =
+        withContext(Dispatchers.IO) {
+            val retriever = MediaMetadataRetriever()
+            var durationSec = 30L
+            var thumbnailBase64: String? = null
+            try {
+                val pfd = runCatching { context.contentResolver.openFileDescriptor(uri, "r") }.getOrNull()
+                if (pfd != null) {
+                    pfd.use { retriever.setDataSource(it.fileDescriptor) }
+                } else {
+                    retriever.setDataSource(context, uri)
+                }
+                val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                if (durationMs > 0L) {
+                    durationSec = ((durationMs + 500L) / 1000L).coerceIn(1L, 3600L)
+                }
+                val frame = retriever.getFrameAtTime(500_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    ?: retriever.getFrameAtTime(0L)
+                if (frame != null) {
+                    thumbnailBase64 = compressBitmapToBase64(frame, maxDim = 480, initialQuality = 65, maxBase64Chars = 180_000)
+                    frame.recycle()
+                }
+            } catch (_: Throwable) {
+            } finally {
+                runCatching { retriever.release() }
+            }
+
+            // Copy picked video into app-private reels cache (<= 28MB) so playback survives temporary Photo Picker grant expiry
+            val localUriString = runCatching {
+                val sizeBytes = context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+                if (sizeBytes in 1L..(28L * 1024L * 1024L)) {
+                    val reelsDir = File(context.filesDir, "reels").apply { mkdirs() }
+                    val destFile = File(reelsDir, "reel_${System.currentTimeMillis()}.mp4")
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        FileOutputStream(destFile).use { output ->
+                            input.copyTo(output)
+                        }
+                    }
+                    Uri.fromFile(destFile).toString()
+                } else {
+                    uri.toString()
+                }
+            }.getOrElse { uri.toString() }
+
+            VideoMediaMetadata(
+                localUri = localUriString,
+                thumbnailBase64 = thumbnailBase64,
+                durationSec = durationSec
+            )
+        }
+
+    private fun compressBitmapToBase64(
+        source: Bitmap,
+        maxDim: Int,
+        initialQuality: Int,
+        maxBase64Chars: Int
+    ): String {
+        val scale = minOf(1f, maxDim.toFloat() / maxOf(source.width, source.height).toFloat())
+        val targetW = (source.width * scale).toInt().coerceAtLeast(1)
+        val targetH = (source.height * scale).toInt().coerceAtLeast(1)
+        val scaled = if (scale < 1f) Bitmap.createScaledBitmap(source, targetW, targetH, true) else source
+        var quality = initialQuality
+        var encoded: String
+        do {
+            val out = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
+            encoded = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+            quality -= 12
+        } while (encoded.length > maxBase64Chars && quality >= 25)
+        if (scaled !== source) scaled.recycle()
+        return encoded
+    }
+
+    private val bitmapCache = object : LruCache<String, Bitmap>(8 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap): Int =
+            (value.allocationByteCount / 1024).coerceAtLeast(1)
+    }
+
+    private fun cacheKey(base64: String): String =
+        "${base64.length}_${base64.take(24)}_${base64.takeLast(16)}_${base64.hashCode()}"
+
+    fun getCachedBitmap(base64: String?): Bitmap? {
+        if (base64.isNullOrBlank()) return null
+        return bitmapCache.get(cacheKey(base64))
+    }
+
     fun decodeBase64Bitmap(base64: String?): Bitmap? {
         if (base64.isNullOrBlank()) return null
+        val key = cacheKey(base64)
+        bitmapCache.get(key)?.let { return it }
         return runCatching {
             val bytes = Base64.decode(base64, Base64.DEFAULT)
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.also { bmp ->
+                bitmapCache.put(key, bmp)
+            }
         }.getOrNull()
+    }
+
+    suspend fun decodeBase64BitmapAsync(base64: String?): Bitmap? {
+        if (base64.isNullOrBlank()) return null
+        getCachedBitmap(base64)?.let { return it }
+        return withContext(Dispatchers.Default) {
+            decodeBase64Bitmap(base64)
+        }
+    }
+
+    @Composable
+    fun rememberBase64Bitmap(base64: String?): Bitmap? {
+        val cached = getCachedBitmap(base64)
+        val bitmap by produceState<Bitmap?>(initialValue = cached, key1 = base64) {
+            value = if (base64.isNullOrBlank()) {
+                null
+            } else {
+                getCachedBitmap(base64) ?: decodeBase64BitmapAsync(base64)
+            }
+        }
+        return bitmap
     }
 
     suspend fun saveQuoteCardToGallery(

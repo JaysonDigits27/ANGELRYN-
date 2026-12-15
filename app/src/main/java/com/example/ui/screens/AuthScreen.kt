@@ -49,9 +49,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.auth.GoogleSignInButton
 import com.example.auth.attemptAutoSignIn
+import kotlinx.coroutines.delay
 import com.example.data.APP_TAGLINE
 import com.example.data.BRAND_IDENTITY
 import com.example.data.DeveloperProfile
@@ -77,8 +79,8 @@ fun AngelrynLogoEmblem(sizeDp: Int = 84) {
         color = DeepNavy,
         shadowElevation = 6.dp
     ) {
-        Image(
-            painter = painterResource(id = R.drawable.img_angelryn_icon_fg),
+        AsyncImage(
+            model = R.drawable.img_angelryn_icon_fg,
             contentDescription = "ANGELRYN official logo",
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
@@ -109,6 +111,7 @@ fun AuthScreen(
     }
 
     LaunchedEffect(Unit) {
+        delay(250L)
         attemptAutoSignIn(
             context = context,
             credentialManager = credentialManager,
@@ -140,8 +143,8 @@ fun AuthScreen(
                 modifier = Modifier.fillMaxWidth(),
                 contentAlignment = Alignment.BottomCenter
             ) {
-                Image(
-                    painter = painterResource(id = R.drawable.img_hero_literary_banner),
+                AsyncImage(
+                    model = R.drawable.img_hero_literary_banner,
                     contentDescription = "ANGELRYN literary illustration",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
