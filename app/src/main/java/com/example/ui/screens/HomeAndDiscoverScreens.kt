@@ -17,33 +17,31 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Create
-import androidx.compose.material.icons.filled.EmojiEvents
-import androidx.compose.material.icons.filled.FormatQuote
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.GroupAdd
-import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.LiveTv
-import androidx.compose.material.icons.filled.MailOutline
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Mood
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.AlertDialog
@@ -52,6 +50,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -61,6 +60,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -96,9 +97,12 @@ import com.example.data.PostType
 import com.example.data.ReactionType
 import com.example.data.UiState
 import com.example.data.UserProfile
+import com.example.data.VerifiedBadgeTier
+import com.example.data.badgeTier
 import com.example.ui.components.EditPostDialog
 import com.example.ui.components.PostCard
 import com.example.ui.components.QuoteCardVisual
+import com.example.ui.components.VerifiedBadgeIcon
 import com.example.ui.components.WriterAvatar
 import com.example.ui.theme.DeepNavy
 import com.example.ui.theme.EmeraldSuccess
@@ -108,6 +112,7 @@ import com.example.ui.theme.LoraSerifFamily
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.RosePoetry
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeFeedScreen(
     currentUser: UserProfile?,
@@ -122,14 +127,23 @@ fun HomeFeedScreen(
     followingIds: Set<String>,
     blockedUserIds: List<String>,
     activeLiveCount: Int = 0,
+    feedRefreshSeed: Int = 0,
+    isRefreshing: Boolean = false,
+    onRefreshFeed: () -> Unit = {},
+    onOpenSearch: () -> Unit = {},
+    onOpenHubMenu: () -> Unit = {},
     onOpenComposer: (PostType) -> Unit,
     onOpenQuoteStudio: () -> Unit,
     onOpenVideos: () -> Unit,
     onOpenLiveBattle: () -> Unit = {},
     onOpenChallenges: () -> Unit,
     onOpenAiStudio: () -> Unit,
+    onOpenQuizGame: () -> Unit = {},
     onOpenFriends: () -> Unit = {},
     onOpenMessages: () -> Unit = {},
+    onOpenNglInbox: () -> Unit = {},
+    onOpenVerificationCenter: () -> Unit = {},
+    onBadgeClick: (VerifiedBadgeTier, UserProfile?) -> Unit = { _, _ -> },
     onUpdateActivityMood: (String) -> Unit = {},
     onFollowWriter: (UserProfile) -> Unit = {},
     onCopyFeedback: () -> Unit = {},
@@ -140,102 +154,217 @@ fun HomeFeedScreen(
     onShareClick: (Post) -> Unit,
     onReportClick: (Post) -> Unit,
     onEditPost: (Post, String, String, String, List<String>) -> Unit = { _, _, _, _, _ -> },
+    onChangeVisibility: (Post, String) -> Unit = { _, _ -> },
     onDeletePost: (Post) -> Unit
 ) {
-    val context = LocalContext.current
     var selectedFilter by remember { mutableStateOf("All") }
     var readingPost by remember { mutableStateOf<Post?>(null) }
     var editingPost by remember { mutableStateOf<Post?>(null) }
     var showMoodPicker by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
     val filters = listOf("All", "Reels", "Photos", "Following", "Featured", "Poems", "Quotes", "Stories", "Book Recs")
     val currentUid = currentUser?.userId.orEmpty()
+    val rawSuccessPosts = (postsState as? UiState.Success)?.data
+    val displayedPosts = remember(rawSuccessPosts, blockedUserIds, selectedFilter, currentUid, followingIds, feedRefreshSeed) {
+        val base = rawSuccessPosts.orEmpty().filter { post ->
+            if (post.authorId in blockedUserIds) return@filter false
+            when (selectedFilter) {
+                "Reels" -> post.postType == PostType.VIDEO.name || post.mediaType == "VIDEO"
+                "Photos" -> post.mediaType == "IMAGE"
+                "Following" -> post.authorId in followingIds || post.authorId == currentUid
+                "Featured" -> post.featured
+                "Poems" -> post.postType == PostType.POEM.name || post.postType == PostType.CHALLENGE_ENTRY.name
+                "Quotes" -> post.postType == PostType.QUOTE.name || post.postType == PostType.QUOTE_CARD.name
+                "Stories" -> post.postType == PostType.SHORT_STORY.name
+                "Book Recs" -> post.postType == PostType.BOOK_REC.name
+                else -> true
+            }
+        }
+        rotateAndShufflePosts(base, feedRefreshSeed)
+    }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = onRefreshFeed,
+        modifier = Modifier.fillMaxSize()
     ) {
-        // Live Online Writers Strip
-        item {
-            Card(
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, EmeraldSuccess.copy(alpha = 0.35f))
-            ) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Search Bar Button + Compose Pencil Near Feeds + Refresh Button (Pencil NOT floating in the feed!)
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .clickable { onOpenSearch() }
+                            .testTag("home_search_bar_button")
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(9.dp)
-                                    .clip(CircleShape)
-                                    .background(EmeraldSuccess)
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Search,
+                                contentDescription = "Search names or posts",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
+                            Spacer(Modifier.width(8.dp))
                             Text(
-                                text = "Active Writers Online (${onlineWriters.size})",
-                                style = MaterialTheme.typography.titleSmall
+                                text = "Search names, poems...",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                        AssistChip(
-                            onClick = { showMoodPicker = true },
-                            leadingIcon = { Icon(Icons.Default.Mood, null, Modifier.size(16.dp)) },
-                            label = {
-                                Text(
-                                    text = currentUser?.activityStatus?.takeIf { it.isNotBlank() } ?: "Set Mood",
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        )
                     }
 
-                    if (onlineWriters.isEmpty()) {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "You are the first poet online right now — share a verse to welcome others!",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    } else {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            items(onlineWriters, key = { "online_${it.userId}" }) { writer ->
-                                val isMe = writer.userId == currentUid
-                                Column(
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clickable { onOpenComposer(PostType.POEM) }
+                            .testTag("home_write_near_feed_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Create,
+                                contentDescription = "Write post or poem",
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = "Write",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clickable { onRefreshFeed() }
+                            .testTag("home_refresh_feed_button")
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = "Refresh and shuffle feed",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Compact Live Online Writers Strip
+            item {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, EmeraldSuccess.copy(alpha = 0.3f))
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
                                     modifier = Modifier
-                                        .width(74.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .clickable {
-                                            if (isMe) showMoodPicker = true else onAuthorClick(writer.userId)
-                                        }
-                                        .padding(vertical = 4.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(EmeraldSuccess)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Online (${onlineWriters.size})",
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clickable { showMoodPicker = true }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    WriterAvatar(
-                                        displayName = writer.displayName,
-                                        avatarKey = writer.avatarKey,
-                                        avatarData = writer.avatarData,
-                                        sizeDp = 48,
-                                        isOnline = true
-                                    )
-                                    Spacer(modifier = Modifier.height(5.dp))
+                                    Icon(Icons.Default.Mood, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.secondary)
+                                    Spacer(Modifier.width(4.dp))
                                     Text(
-                                        text = if (isMe) "You" else writer.displayName.substringBefore(" "),
-                                        style = MaterialTheme.typography.labelMedium,
+                                        text = currentUser?.activityStatus?.takeIf { it.isNotBlank() } ?: "Set Mood",
+                                        style = MaterialTheme.typography.labelSmall,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        textAlign = TextAlign.Center
+                                        overflow = TextOverflow.Ellipsis
                                     )
-                                    if (writer.activityStatus.isNotBlank()) {
+                                }
+                            }
+                        }
+
+                        if (onlineWriters.isEmpty()) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "You're online — share a verse to welcome fellow writers.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                items(onlineWriters, key = { "online_${it.userId}" }) { writer ->
+                                    val isMe = writer.userId == currentUid
+                                    Column(
+                                        modifier = Modifier
+                                            .width(64.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable {
+                                                if (isMe) showMoodPicker = true else onAuthorClick(writer.userId)
+                                            }
+                                            .padding(vertical = 2.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        WriterAvatar(
+                                            displayName = writer.displayName,
+                                            avatarKey = writer.avatarKey,
+                                            avatarData = writer.avatarData,
+                                            sizeDp = 42,
+                                            isOnline = true
+                                        )
+                                        Spacer(modifier = Modifier.height(4.dp))
                                         Text(
-                                            text = writer.activityStatus,
+                                            text = if (isMe) "You" else writer.displayName.substringBefore(" "),
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.secondary,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                             textAlign = TextAlign.Center
@@ -247,240 +376,177 @@ fun HomeFeedScreen(
                     }
                 }
             }
-        }
 
-        // Publisher Announcement Banner
-        if (announcements.isNotEmpty()) {
-            val topAnnouncement = announcements.first()
-            item {
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.Top
+            // Publisher Announcement Banner
+            if (announcements.isNotEmpty()) {
+                val topAnnouncement = announcements.first()
+                item {
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Campaign,
-                            contentDescription = "Announcement",
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column {
-                            Text(
-                                text = topAnnouncement.title,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                            Text(
-                                text = topAnnouncement.body,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = "— ${topAnnouncement.authorName}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.secondary
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Composer Quick Prompt Card (Facebook-style Literary Composer)
-        item {
-            Card(
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
-            ) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onOpenComposer(PostType.POEM) },
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        WriterAvatar(
-                            displayName = currentUser?.displayName ?: "Poet",
-                            avatarKey = currentUser?.avatarKey ?: "quill_navy",
-                            avatarData = currentUser?.avatarData,
-                            sizeDp = 42
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Surface(
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(24.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.Top
                         ) {
-                            Text(
-                                text = "What verse is resting on your heart today?",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                            Icon(
+                                imageVector = Icons.Default.Campaign,
+                                contentDescription = "Announcement",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
                             )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column {
+                                Text(
+                                    text = topAnnouncement.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                Text(
+                                    text = topAnnouncement.body,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        AssistChip(
-                            onClick = { onOpenComposer(PostType.POEM) },
-                            leadingIcon = { Icon(Icons.Default.Create, null, Modifier.size(16.dp)) },
-                            label = { Text("Write / Photo") },
-                            modifier = Modifier.testTag("quick_write_poem")
-                        )
-                        AssistChip(
-                            onClick = onOpenVideos,
-                            leadingIcon = { Icon(Icons.Default.VideoLibrary, null, Modifier.size(16.dp)) },
-                            label = { Text("Reels") },
-                            modifier = Modifier.testTag("quick_reels_button")
-                        )
-                        AssistChip(
-                            onClick = onOpenLiveBattle,
-                            leadingIcon = { Icon(Icons.Default.LiveTv, null, Modifier.size(16.dp), tint = RosePoetry) },
-                            label = { Text(if (activeLiveCount > 0) "Live PK ($activeLiveCount)" else "Live PK") },
-                            modifier = Modifier.testTag("quick_live_pk_button")
-                        )
-                        AssistChip(
-                            onClick = onOpenFriends,
-                            leadingIcon = { Icon(Icons.Default.GroupAdd, null, Modifier.size(16.dp)) },
-                            label = { Text("Friends") }
-                        )
-                        AssistChip(
-                            onClick = onOpenMessages,
-                            leadingIcon = { Icon(Icons.Default.MailOutline, null, Modifier.size(16.dp)) },
-                            label = { Text("Messenger") }
-                        )
-                        AssistChip(
-                            onClick = onOpenQuoteStudio,
-                            leadingIcon = { Icon(Icons.Default.FormatQuote, null, Modifier.size(16.dp)) },
-                            label = { Text("Quote Studio") }
-                        )
-                        AssistChip(
-                            onClick = onOpenAiStudio,
-                            leadingIcon = { Icon(Icons.Default.AutoAwesome, null, Modifier.size(16.dp)) },
-                            label = { Text("AI Muse") }
-                        )
-                        AssistChip(
-                            onClick = onOpenChallenges,
-                            leadingIcon = { Icon(Icons.Default.EmojiEvents, null, Modifier.size(16.dp)) },
-                            label = { Text("Challenges") }
-                        )
-                        AssistChip(
-                            onClick = {
-                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(
-                                        Intent.EXTRA_TEXT,
-                                        "Join me on ANGELRYN — \"$APP_TAGLINE\" Share poems, quote cards, books & chat: $APP_SHARE_URL"
-                                    )
-                                }
-                                context.startActivity(Intent.createChooser(shareIntent, "Share ANGELRYN"))
-                            },
-                            leadingIcon = { Icon(Icons.Default.Share, null, Modifier.size(16.dp)) },
-                            label = { Text("Share App") }
-                        )
                     }
                 }
             }
-        }
 
-        // Feed Filter Pills
-        item {
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                filters.forEach { f ->
-                    FilterChip(
-                        selected = selectedFilter == f,
-                        onClick = { selectedFilter = f },
-                        label = { Text(f) }
+            // Clean 4-Button Quick Access Bar (Replaces 11 cluttered chips)
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CompactQuickTile(
+                        label = "Reels",
+                        icon = Icons.Default.VideoLibrary,
+                        onClick = onOpenVideos,
+                        modifier = Modifier.weight(1f).testTag("quick_reels_button")
+                    )
+                    CompactQuickTile(
+                        label = if (activeLiveCount > 0) "Live ($activeLiveCount)" else "Live PK",
+                        icon = Icons.Default.LiveTv,
+                        tint = RosePoetry,
+                        onClick = onOpenLiveBattle,
+                        modifier = Modifier.weight(1f).testTag("quick_live_pk_button")
+                    )
+                    CompactQuickTile(
+                        label = "Friends",
+                        icon = Icons.Default.GroupAdd,
+                        onClick = onOpenFriends,
+                        modifier = Modifier.weight(1f)
+                    )
+                    CompactQuickTile(
+                        label = "More",
+                        icon = Icons.Default.GridView,
+                        tint = LavenderAccent,
+                        onClick = onOpenHubMenu,
+                        modifier = Modifier.weight(1f).testTag("quick_more_hub_button")
                     )
                 }
             }
-        }
 
-        when (postsState) {
-            is UiState.Loading -> {
-                item {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(36.dp),
-                        contentAlignment = Alignment.Center
+            // Feed Filter Pills + Fresh Order Indicator
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        CircularProgressIndicator()
-                    }
-                }
-            }
-            is UiState.Error -> {
-                item {
-                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
                         Text(
-                            text = postsState.message,
-                            modifier = Modifier.padding(16.dp),
-                            color = MaterialTheme.colorScheme.onErrorContainer
+                            text = if (feedRefreshSeed > 0) "Refreshed Mix" else "Community Feed",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.secondary
                         )
+                        Text(
+                            text = "Pull down or tap ↻ for new order",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        filters.forEach { f ->
+                            FilterChip(
+                                selected = selectedFilter == f,
+                                onClick = { selectedFilter = f },
+                                label = { Text(f, style = MaterialTheme.typography.labelMedium) }
+                            )
+                        }
                     }
                 }
             }
-            is UiState.Success -> {
-                val filtered = postsState.data.filter { post ->
-                    if (post.authorId in blockedUserIds) return@filter false
-                    when (selectedFilter) {
-                        "Reels" -> post.postType == PostType.VIDEO.name || post.mediaType == "VIDEO"
-                        "Photos" -> post.mediaType == "IMAGE"
-                        "Following" -> post.authorId in followingIds || post.authorId == currentUid
-                        "Featured" -> post.featured
-                        "Poems" -> post.postType == PostType.POEM.name || post.postType == PostType.CHALLENGE_ENTRY.name
-                        "Quotes" -> post.postType == PostType.QUOTE.name || post.postType == PostType.QUOTE_CARD.name
-                        "Stories" -> post.postType == PostType.SHORT_STORY.name
-                        "Book Recs" -> post.postType == PostType.BOOK_REC.name
-                        else -> true
+
+            when (postsState) {
+                is UiState.Loading -> {
+                    item {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(36.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator()
+                        }
                     }
                 }
-
-                if (filtered.isEmpty()) {
+                is UiState.Error -> {
                     item {
-                        EmptyLiteraryState(
-                            title = "Your Literary Feed Awaits",
-                            subtitle = "Be the first to share an original poem, quote card, photo, or reel in this filter.",
-                            actionLabel = "Publish First Piece",
-                            onAction = { onOpenComposer(PostType.POEM) }
-                        )
+                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                            Text(
+                                text = postsState.message,
+                                modifier = Modifier.padding(16.dp),
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
                     }
-                } else {
-                    items(filtered, key = { it.id }) { post ->
-                        val authorProfile = writersById[post.authorId]
-                        PostCard(
-                            post = post,
-                            currentUserId = currentUid,
-                            userReaction = likedPosts[post.id],
-                            isBookmarked = bookmarks.any { it.postId == post.id },
-                            isFollowingAuthor = post.authorId in followingIds,
-                            isAuthorOnline = post.authorId in onlineWriterIds,
-                            authorAvatarData = authorProfile?.avatarData,
-                            onAuthorClick = onAuthorClick,
-                            onFollowAuthor = authorProfile?.let { target -> { onFollowWriter(target) } },
-                            onCopyText = onCopyFeedback,
-                            onReact = { r -> onReact(post, r) },
-                            onCommentClick = { onCommentClick(post) },
-                            onBookmarkClick = { onBookmarkClick(post) },
-                            onShareClick = { onShareClick(post) },
-                            onReportClick = { onReportClick(post) },
-                            onEditClick = if (post.authorId == currentUid) ({ editingPost = post }) else null,
-                            onDeleteClick = if (post.authorId == currentUid) ({ onDeletePost(post) }) else null,
-                            onReadFullClick = { readingPost = post },
-                            onWatchReelClick = if (post.postType == PostType.VIDEO.name || post.mediaType == "VIDEO") ({ onOpenVideos() }) else null
-                        )
+                }
+                is UiState.Success -> {
+                    if (displayedPosts.isEmpty()) {
+                        item {
+                            EmptyLiteraryState(
+                                title = "Your Literary Feed Awaits",
+                                subtitle = "Be the first to share an original poem, quote card, photo, or reel in this filter.",
+                                actionLabel = "Write First Piece",
+                                onAction = { onOpenComposer(PostType.POEM) }
+                            )
+                        }
+                    } else {
+                        items(displayedPosts, key = { it.id }) { post ->
+                            val authorProfile = writersById[post.authorId]
+                            val authorBadge = authorProfile?.badgeTier() ?: VerifiedBadgeTier.NONE
+                            PostCard(
+                                post = post,
+                                currentUserId = currentUid,
+                                userReaction = likedPosts[post.id],
+                                isBookmarked = bookmarks.any { it.postId == post.id },
+                                isFollowingAuthor = post.authorId in followingIds,
+                                isAuthorOnline = post.authorId in onlineWriterIds,
+                                authorAvatarData = authorProfile?.avatarData,
+                                authorBadgeTier = authorBadge,
+                                onBadgeClick = { tier -> onBadgeClick(tier, authorProfile) },
+                                onAuthorClick = onAuthorClick,
+                                onFollowAuthor = authorProfile?.let { target -> { onFollowWriter(target) } },
+                                onCopyText = onCopyFeedback,
+                                onReact = { r -> onReact(post, r) },
+                                onCommentClick = { onCommentClick(post) },
+                                onBookmarkClick = { onBookmarkClick(post) },
+                                onShareClick = { onShareClick(post) },
+                                onReportClick = { onReportClick(post) },
+                                onEditClick = if (post.authorId == currentUid) ({ editingPost = post }) else null,
+                                onChangeVisibility = if (post.authorId == currentUid) ({ vis -> onChangeVisibility(post, vis) }) else null,
+                                onDeleteClick = if (post.authorId == currentUid) ({ onDeletePost(post) }) else null,
+                                onReadFullClick = { readingPost = post },
+                                onWatchReelClick = if (post.postType == PostType.VIDEO.name || post.mediaType == "VIDEO") ({ onOpenVideos() }) else null
+                            )
+                        }
                     }
                 }
             }
@@ -512,6 +578,43 @@ fun HomeFeedScreen(
                 showMoodPicker = false
             }
         )
+    }
+}
+
+@Composable
+private fun CompactQuickTile(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    tint: Color? = null,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .clickable { onClick() }
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 9.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = tint ?: MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
@@ -580,14 +683,17 @@ fun DiscoverScreen(
     incomingRequestIds: Set<String> = emptySet(),
     onlineWriters: List<UserProfile> = emptyList(),
     onlineWriterIds: Set<String> = emptySet(),
+    featuredGroups: List<com.example.data.Conversation> = emptyList(),
     onFollowClick: (UserProfile) -> Unit,
     onAddFriend: (UserProfile) -> Unit = {},
     onOpenFriends: () -> Unit = {},
     onMessageWriter: (UserProfile) -> Unit = {},
+    onJoinGroup: (com.example.data.Conversation) -> Unit = {},
     onAuthorClick: (String) -> Unit,
     onBookClick: (Book) -> Unit,
     onOpenChallenges: () -> Unit,
-    onOpenQuoteStudio: () -> Unit
+    onOpenQuoteStudio: () -> Unit,
+    onBadgeClick: (VerifiedBadgeTier, UserProfile) -> Unit = { _, _ -> }
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var selectedTag by remember { mutableStateOf<String?>(null) }
@@ -646,6 +752,9 @@ fun DiscoverScreen(
             .take(12)
     }
     val newAuthors = remember(writers) { writers.sortedByDescending { it.createdAt?.seconds ?: 0L }.take(6) }
+    val spotlightWriters = remember(writers) {
+        writers.filter { it.featured || it.nominatedTitle.isNotBlank() }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -688,12 +797,20 @@ fun DiscoverScreen(
                         color = PureWhite
                     )
                     Spacer(modifier = Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(onClick = onOpenQuoteStudio) {
-                            Text("Create Quote Card")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = onOpenQuoteStudio,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.heightIn(min = 36.dp)
+                        ) {
+                            Text("Quote Card", style = MaterialTheme.typography.labelMedium)
                         }
-                        OutlinedButton(onClick = onOpenChallenges) {
-                            Text("Join Challenges", color = PureWhite)
+                        OutlinedButton(
+                            onClick = onOpenChallenges,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.heightIn(min = 36.dp)
+                        ) {
+                            Text("Challenges", color = PureWhite, style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }
@@ -715,6 +832,86 @@ fun DiscoverScreen(
                             onClick = { selectedTag = if (selectedTag == tag) null else tag },
                             label = { Text("$tag ($count)") }
                         )
+                    }
+                }
+            }
+        }
+
+        if (spotlightWriters.isNotEmpty()) {
+            item {
+                Text("Featured Voices & Founder Nominations", style = MaterialTheme.typography.titleLarge)
+                Spacer(modifier = Modifier.height(8.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(spotlightWriters, key = { "spot_${it.userId}" }) { writer ->
+                        Card(
+                            modifier = Modifier
+                                .width(210.dp)
+                                .clickable { onAuthorClick(writer.userId) },
+                            shape = RoundedCornerShape(18.dp),
+                            border = BorderStroke(1.5.dp, LiteraryGold.copy(alpha = 0.65f))
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    WriterAvatar(
+                                        displayName = writer.displayName,
+                                        avatarKey = writer.avatarKey,
+                                        avatarData = writer.avatarData,
+                                        sizeDp = 42,
+                                        isOnline = writer.userId in onlineWriterIds
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(writer.displayName, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("@${writer.username}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                    }
+                                }
+                                if (writer.nominatedTitle.isNotBlank()) {
+                                    Surface(shape = RoundedCornerShape(10.dp), color = LiteraryGold.copy(alpha = 0.18f)) {
+                                        Text(
+                                            text = "★ ${writer.nominatedTitle}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = LiteraryGold,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+                                if (writer.bio.isNotBlank()) {
+                                    Text(writer.bio, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (featuredGroups.isNotEmpty()) {
+            item {
+                Text("Featured Literary Circles", style = MaterialTheme.typography.titleLarge)
+                Spacer(modifier = Modifier.height(8.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(featuredGroups, key = { "disc_fg_${it.id}" }) { fg ->
+                        val isMember = currentUser?.userId in fg.participantIds
+                        Card(
+                            modifier = Modifier.width(230.dp),
+                            shape = RoundedCornerShape(18.dp),
+                            border = BorderStroke(1.dp, LavenderAccent.copy(alpha = 0.55f))
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(fg.groupName.ifBlank { "Community Circle" }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${fg.participantIds.size} members • Featured Circle", style = MaterialTheme.typography.labelSmall, color = LavenderAccent)
+                                if (fg.groupDescription.isNotBlank()) {
+                                    Text(fg.groupDescription, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                }
+                                Button(
+                                    onClick = { onJoinGroup(fg) },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(if (isMember) "Open Group Chat" else "Join Group Circle")
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -786,12 +983,27 @@ fun DiscoverScreen(
                                         isOnline = isOnline
                                     )
                                     Spacer(modifier = Modifier.height(8.dp))
-                                    Text(
-                                        text = writer.displayName,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center
+                                    ) {
+                                        Text(
+                                            text = writer.displayName,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        val wBadge = writer.badgeTier()
+                                        if (wBadge != VerifiedBadgeTier.NONE) {
+                                            Spacer(Modifier.width(4.dp))
+                                            VerifiedBadgeIcon(
+                                                tier = wBadge,
+                                                sizeDp = 14,
+                                                onClick = { onBadgeClick(wBadge, writer) }
+                                            )
+                                        }
+                                    }
                                     Text(
                                         text = if (isOnline && writer.activityStatus.isNotBlank()) writer.activityStatus else writer.favoriteCategory,
                                         style = MaterialTheme.typography.bodySmall,
@@ -806,46 +1018,75 @@ fun DiscoverScreen(
                                     )
                                     if (!isMe) {
                                         Spacer(modifier = Modifier.height(8.dp))
-                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            OutlinedButton(
-                                                onClick = { onFollowClick(writer) },
-                                                modifier = Modifier.weight(1f),
-                                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Surface(
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = if (isFollowing) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .minimumInteractiveComponentSize()
+                                                    .clickable { onFollowClick(writer) }
                                             ) {
-                                                Text(if (isFollowing) "Following" else "Follow", maxLines = 1)
+                                                Text(
+                                                    text = if (isFollowing) "Following" else "Follow",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    textAlign = TextAlign.Center,
+                                                    maxLines = 1,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp)
+                                                )
                                             }
-                                            IconButton(onClick = { onMessageWriter(writer) }) {
+                                            IconButton(
+                                                onClick = { onMessageWriter(writer) },
+                                                modifier = Modifier.minimumInteractiveComponentSize()
+                                            ) {
                                                 Icon(
                                                     imageVector = Icons.Default.ChatBubbleOutline,
-                                                    contentDescription = "Message ${writer.displayName}"
+                                                    contentDescription = "Message ${writer.displayName}",
+                                                    modifier = Modifier.size(18.dp)
                                                 )
                                             }
                                         }
                                         Spacer(modifier = Modifier.height(4.dp))
-                                        Button(
-                                            onClick = {
-                                                if (hasIncoming) onOpenFriends()
-                                                else if (!isFriend && !isPending) onAddFriend(writer)
-                                                else onOpenFriends()
-                                            },
-                                            modifier = Modifier.fillMaxWidth(),
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = if (isFriend) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .minimumInteractiveComponentSize()
+                                                .clickable {
+                                                    if (hasIncoming) onOpenFriends()
+                                                    else if (!isFriend && !isPending) onAddFriend(writer)
+                                                    else onOpenFriends()
+                                                }
                                         ) {
-                                            Icon(
-                                                imageVector = if (isFriend) Icons.Default.Check else Icons.Default.PersonAdd,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(15.dp)
-                                            )
-                                            Spacer(Modifier.width(4.dp))
-                                            Text(
-                                                when {
-                                                    isFriend -> "Friends"
-                                                    hasIncoming -> "Accept"
-                                                    isPending -> "Pending"
-                                                    else -> "Add Friend"
-                                                },
-                                                maxLines = 1
-                                            )
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                                horizontalArrangement = Arrangement.Center,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (isFriend) Icons.Default.Check else Icons.Default.PersonAdd,
+                                                    contentDescription = null,
+                                                    tint = if (isFriend) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onPrimary,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                                Spacer(Modifier.width(4.dp))
+                                                Text(
+                                                    text = when {
+                                                        isFriend -> "Friends"
+                                                        hasIncoming -> "Accept"
+                                                        isPending -> "Pending"
+                                                        else -> "Add Friend"
+                                                    },
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (isFriend) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onPrimary,
+                                                    maxLines = 1
+                                                )
+                                            }
                                         }
                                     }
                                 }

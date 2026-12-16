@@ -54,6 +54,7 @@ class SocialFeedRepository(
             val docRef = db.collection("users").document(uid)
             val snap = docRef.get().await()
             val privateRef = docRef.collection("private").document("account")
+            val isFounder = isFounderAdminEmail(firebaseUser.email) && firebaseUser.isEmailVerified
             if (!snap.exists()) {
                 val rawEmail = firebaseUser.email.orEmpty()
                 val rawName = firebaseUser.displayName?.takeIf { it.isNotBlank() }
@@ -65,6 +66,9 @@ class SocialFeedRepository(
                     "userId" to uid,
                     "username" to username,
                     "displayName" to rawName.take(80),
+                    "nickname" to "",
+                    "gender" to "",
+                    "location" to "",
                     "bio" to "Sharing original words on ANGELRYN.",
                     "favoriteCategory" to "Filipino Poetry",
                     "avatarKey" to "quill_navy",
@@ -78,6 +82,14 @@ class SocialFeedRepository(
                     "points" to 10L,
                     "badges" to listOf("Poetry Contributor"),
                     "suspended" to false,
+                    "restricted" to false,
+                    "featured" to false,
+                    "nominatedTitle" to "",
+                    "verifiedBadgeTier" to if (isFounder) VerifiedBadgeTier.GOLD.name else VerifiedBadgeTier.NONE.name,
+                    "anonymousRevealUnlocked" to false,
+                    "nglPrompt" to DEFAULT_NGL_PROMPT,
+                    "allowAnonymousMessages" to true,
+                    "nglBlockedWords" to emptyList<String>(),
                     "online" to true,
                     "activityStatus" to "",
                     "lastActiveAt" to FieldValue.serverTimestamp(),
@@ -95,7 +107,14 @@ class SocialFeedRepository(
                 ).await()
                 val created = docRef.get().await()
                     .toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    ?: UserProfile(id = uid, userId = uid, username = username, displayName = rawName, online = true)
+                    ?: UserProfile(
+                        id = uid,
+                        userId = uid,
+                        username = username,
+                        displayName = rawName,
+                        verifiedBadgeTier = if (isFounder) VerifiedBadgeTier.GOLD.name else VerifiedBadgeTier.NONE.name,
+                        online = true
+                    )
                 Result.success(created)
             } else {
                 runCatching {
@@ -107,9 +126,24 @@ class SocialFeedRepository(
                         )
                     ).await()
                 }
+                if (isFounder && snap.getString("verifiedBadgeTier") != VerifiedBadgeTier.GOLD.name) {
+                    runCatching {
+                        docRef.update(
+                            mapOf(
+                                "verifiedBadgeTier" to VerifiedBadgeTier.GOLD.name,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    }
+                }
                 val profile = snap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                     ?: UserProfile(id = uid, userId = uid, online = true)
-                Result.success(profile.copy(online = true))
+                Result.success(
+                    profile.copy(
+                        online = true,
+                        verifiedBadgeTier = if (isFounder) VerifiedBadgeTier.GOLD.name else profile.verifiedBadgeTier
+                    )
+                )
             }
         } catch (e: CancellationException) {
             throw e
@@ -191,11 +225,15 @@ class SocialFeedRepository(
     suspend fun updateProfile(
         username: String,
         displayName: String,
+        nickname: String,
+        gender: String,
+        location: String,
         bio: String,
         favoriteCategory: String,
         avatarKey: String,
         avatarData: String?,
         coverTheme: String,
+        coverData: String?,
         publicAccount: Boolean
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
@@ -207,6 +245,9 @@ class SocialFeedRepository(
             val payload = mutableMapOf<String, Any>(
                 "username" to cleanUsername,
                 "displayName" to displayName.trim().take(80),
+                "nickname" to nickname.trim().take(50),
+                "gender" to gender.trim().take(40),
+                "location" to location.trim().take(80),
                 "bio" to bio.trim().take(400),
                 "favoriteCategory" to favoriteCategory.take(60),
                 "avatarKey" to avatarKey.take(60),
@@ -216,6 +257,9 @@ class SocialFeedRepository(
             )
             if (!avatarData.isNullOrBlank()) {
                 payload["avatarData"] = avatarData.take(195000)
+            }
+            if (coverData != null) {
+                payload["coverData"] = if (coverData.isBlank()) "" else coverData.take(290000)
             }
             db.collection("users").document(uid).update(payload).await()
             Result.success(Unit)
@@ -239,6 +283,33 @@ class SocialFeedRepository(
                 }
                 .logAndRethrow(OperationType.LIST, "posts", uid)
         )
+    }
+
+    suspend fun refreshPublicPosts(): Result<List<Post>> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        return try {
+            val snap = db.collection("posts")
+                .whereEqualTo("visibility", "PUBLIC")
+                .get()
+                .await()
+            val list = snap.toObjects(Post::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                .sortedByDescending { it.createdAt?.seconds ?: 0L }
+            Result.success(list)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, "posts")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchPostById(postId: String): Post? {
+        if (postId.isBlank()) return null
+        return runCatching {
+            requireUserId()
+            db.collection("posts").document(postId).get().await()
+                .toObject(Post::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        }.getOrNull()
     }
 
     fun observeUserPosts(authorId: String): Flow<List<Post>> = flow {
@@ -345,7 +416,8 @@ class SocialFeedRepository(
         challengeId: String? = null,
         bookId: String? = null,
         bookTitle: String? = null,
-        aiAssisted: Boolean = false
+        aiAssisted: Boolean = false,
+        visibility: String = "PUBLIC"
     ): Result<String> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val postId = "post_${UUID.randomUUID().toString().replace("-", "").take(16)}"
@@ -356,6 +428,7 @@ class SocialFeedRepository(
                 val trimmed = tag.trim()
                 if (trimmed.startsWith("#")) trimmed else "#$trimmed"
             }.filter { it.length > 1 }.distinct().take(10)
+            val normalizedVisibility = if (visibility == "PRIVATE") "PRIVATE" else "PUBLIC"
 
             val payload = mutableMapOf<String, Any?>(
                 "authorId" to uid,
@@ -377,7 +450,7 @@ class SocialFeedRepository(
                 "bookId" to bookId?.take(128),
                 "bookTitle" to bookTitle?.take(160),
                 "aiAssisted" to aiAssisted,
-                "visibility" to "PUBLIC",
+                "visibility" to normalizedVisibility,
                 "featured" to false,
                 "likesCount" to 0L,
                 "commentsCount" to 0L,
@@ -474,13 +547,18 @@ class SocialFeedRepository(
                     ).await()
                 }
                 if (post.authorId != uid) {
+                    val likeNotifId = "like_${post.id}_${uid}".take(128)
                     createNotificationInternal(
                         recipientId = post.authorId,
                         actorId = uid,
                         actorName = currentUser.displayName.ifBlank { "A writer" },
+                        actorUsername = currentUser.username,
+                        actorAvatarKey = currentUser.avatarKey,
+                        actorAvatarData = currentUser.avatarData,
                         type = NotificationType.LIKE,
                         message = "${currentUser.displayName} reacted ${reactionType.emoji} to \"${post.title.ifBlank { "your piece" }}\".",
-                        targetId = post.id
+                        targetId = post.id,
+                        customId = likeNotifId
                     )
                 }
             }
@@ -557,9 +635,13 @@ class SocialFeedRepository(
                     recipientId = post.authorId,
                     actorId = uid,
                     actorName = author.displayName.ifBlank { "A reader" },
+                    actorUsername = author.username,
+                    actorAvatarKey = author.avatarKey,
+                    actorAvatarData = author.avatarData,
                     type = if (parentCommentId != null) NotificationType.REPLY else NotificationType.COMMENT,
-                    message = "${author.displayName} commented on \"${post.title.ifBlank { "your poem" }}\".",
-                    targetId = post.id
+                    message = "${author.displayName} commented on \"${post.title.ifBlank { "your poem" }}\": \"${body.trim().take(60)}\"",
+                    targetId = post.id,
+                    secondaryTargetId = commentId
                 )
             }
             Result.success(Unit)
@@ -611,6 +693,26 @@ class SocialFeedRepository(
                     "body" to body.trim().take(10000),
                     "category" to category.take(60),
                     "hashtags" to cleanTags,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updatePostVisibility(postId: String, visibility: String): Result<Unit> {
+        val path = "posts/$postId"
+        return try {
+            requireUserId()
+            val normalized = if (visibility == "PRIVATE") "PRIVATE" else "PUBLIC"
+            db.collection("posts").document(postId).update(
+                mapOf(
+                    "visibility" to normalized,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -700,13 +802,18 @@ class SocialFeedRepository(
                         )
                     ).await()
                 }
+                val followNotifId = "follow_${uid}_${targetUser.userId}".take(128)
                 createNotificationInternal(
                     recipientId = targetUser.userId,
                     actorId = uid,
                     actorName = currentUser.displayName.ifBlank { "A writer" },
+                    actorUsername = currentUser.username,
+                    actorAvatarKey = currentUser.avatarKey,
+                    actorAvatarData = currentUser.avatarData,
                     type = NotificationType.FOLLOW,
                     message = "${currentUser.displayName} started following your poetry.",
-                    targetId = uid
+                    targetId = uid,
+                    customId = followNotifId
                 )
             }
             Result.success(Unit)
@@ -788,31 +895,192 @@ class SocialFeedRepository(
         }
     }
 
+    // --- FOUNDER SUPER ADMIN USER CONTROLS ---
+
+    suspend fun adminSetVerificationBadgeTier(
+        targetUser: UserProfile,
+        tier: VerifiedBadgeTier
+    ): Result<Unit> {
+        val adminUid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (targetUser.badgeTier() == VerifiedBadgeTier.GOLD && tier != VerifiedBadgeTier.GOLD) {
+            return Result.failure(IllegalStateException("The official Founder Gold Seal cannot be revoked."))
+        }
+        val path = "users/${targetUser.userId}"
+        return try {
+            db.collection("users").document(targetUser.userId).update(
+                mapOf(
+                    "verifiedBadgeTier" to tier.name,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            if (targetUser.userId != adminUid) {
+                val msg = when (tier) {
+                    VerifiedBadgeTier.BLUE -> "Founder honored you with a free Blue Verified Badge!"
+                    VerifiedBadgeTier.NONE -> "Your verification badge status was updated by the Founder."
+                    VerifiedBadgeTier.GOLD -> "Founder verification active."
+                }
+                createNotificationInternal(
+                    recipientId = targetUser.userId,
+                    actorId = adminUid,
+                    actorName = FOUNDER_NAME,
+                    actorUsername = FOUNDER_USERNAME,
+                    actorAvatarKey = "sampaguita_gold",
+                    type = NotificationType.VERIFICATION,
+                    message = msg,
+                    targetId = "BLUE_BADGE"
+                )
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminToggleUserFeatured(targetUser: UserProfile): Result<Unit> {
+        val adminUid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "users/${targetUser.userId}"
+        return try {
+            val nextFeatured = !targetUser.featured
+            db.collection("users").document(targetUser.userId).update(
+                mapOf(
+                    "featured" to nextFeatured,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            if (nextFeatured && targetUser.userId != adminUid) {
+                createNotificationInternal(
+                    recipientId = targetUser.userId,
+                    actorId = adminUid,
+                    actorName = FOUNDER_NAME,
+                    actorUsername = FOUNDER_USERNAME,
+                    actorAvatarKey = "sampaguita_gold",
+                    type = NotificationType.ADMIN_NOTICE,
+                    message = "Congratulations! You are featured on the ANGELRYN Discover page!",
+                    targetId = targetUser.userId
+                )
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminNominateUser(targetUser: UserProfile, nominationTitle: String): Result<Unit> {
+        val adminUid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val cleanTitle = nominationTitle.trim().take(80)
+        val path = "users/${targetUser.userId}"
+        return try {
+            val updatedBadges = targetUser.badges.toMutableList()
+            if (cleanTitle.isNotBlank() && cleanTitle !in updatedBadges) {
+                updatedBadges.add(0, cleanTitle)
+            }
+            db.collection("users").document(targetUser.userId).update(
+                mapOf(
+                    "nominatedTitle" to cleanTitle,
+                    "featured" to if (cleanTitle.isNotBlank()) true else targetUser.featured,
+                    "badges" to updatedBadges.take(25),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            if (cleanTitle.isNotBlank() && targetUser.userId != adminUid) {
+                createNotificationInternal(
+                    recipientId = targetUser.userId,
+                    actorId = adminUid,
+                    actorName = FOUNDER_NAME,
+                    actorUsername = FOUNDER_USERNAME,
+                    actorAvatarKey = "sampaguita_gold",
+                    type = NotificationType.ADMIN_NOTICE,
+                    message = "Founder nominated you as \"$cleanTitle\" on ANGELRYN!",
+                    targetId = targetUser.userId
+                )
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminToggleUserRestricted(targetUser: UserProfile): Result<Unit> {
+        val adminUid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "users/${targetUser.userId}"
+        return try {
+            val nextRestricted = !targetUser.restricted
+            db.collection("users").document(targetUser.userId).update(
+                mapOf(
+                    "restricted" to nextRestricted,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            if (targetUser.userId != adminUid) {
+                createNotificationInternal(
+                    recipientId = targetUser.userId,
+                    actorId = adminUid,
+                    actorName = FOUNDER_NAME,
+                    actorUsername = FOUNDER_USERNAME,
+                    actorAvatarKey = "sampaguita_gold",
+                    type = NotificationType.ADMIN_NOTICE,
+                    message = if (nextRestricted) {
+                        "Your posting and messaging actions have been temporarily restricted by Moderation."
+                    } else {
+                        "Your posting and messaging restrictions have been lifted."
+                    },
+                    targetId = targetUser.userId
+                )
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     internal suspend fun createNotificationInternal(
         recipientId: String,
         actorId: String,
         actorName: String,
+        actorUsername: String = "",
+        actorAvatarKey: String = "quill_navy",
+        actorAvatarData: String? = null,
         type: NotificationType,
         message: String,
-        targetId: String
+        targetId: String,
+        secondaryTargetId: String = "",
+        customId: String? = null
     ) {
         runCatching {
-            val notifId = "n_${UUID.randomUUID().toString().replace("-", "").take(14)}"
+            val notifId = customId?.takeIf { it.isNotBlank() }?.take(128)
+                ?: "n_${UUID.randomUUID().toString().replace("-", "").take(14)}"
+            val payload = mutableMapOf<String, Any>(
+                "recipientId" to recipientId,
+                "actorId" to actorId,
+                "actorName" to actorName.take(80),
+                "actorUsername" to actorUsername.take(40),
+                "actorAvatarKey" to actorAvatarKey.ifBlank { "quill_navy" }.take(60),
+                "type" to type.name,
+                "message" to message.take(300),
+                "targetId" to targetId.take(128),
+                "secondaryTargetId" to secondaryTargetId.take(128),
+                "readStatus" to false,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            actorAvatarData?.takeIf { it.isNotBlank() }?.let {
+                payload["actorAvatarData"] = it.take(195000)
+            }
             db.collection("users").document(recipientId)
                 .collection("notifications").document(notifId)
-                .set(
-                    mapOf(
-                        "recipientId" to recipientId,
-                        "actorId" to actorId,
-                        "actorName" to actorName.take(80),
-                        "type" to type.name,
-                        "message" to message.take(300),
-                        "targetId" to targetId.take(128),
-                        "readStatus" to false,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+                .set(payload).await()
         }
     }
 }

@@ -149,6 +149,9 @@ class FriendsRepository(
                 recipientId = targetUser.userId,
                 actorId = uid,
                 actorName = currentUser.displayName.ifBlank { "A writer" },
+                actorUsername = currentUser.username,
+                actorAvatarKey = currentUser.avatarKey,
+                actorAvatarData = currentUser.avatarData,
                 type = NotificationType.FRIEND_REQUEST,
                 message = "${currentUser.displayName.ifBlank { "A writer" }} sent you a friend request.",
                 targetId = uid
@@ -197,6 +200,9 @@ class FriendsRepository(
                 recipientId = request.fromUserId,
                 actorId = uid,
                 actorName = currentUser.displayName.ifBlank { "A writer" },
+                actorUsername = currentUser.username,
+                actorAvatarKey = currentUser.avatarKey,
+                actorAvatarData = currentUser.avatarData,
                 type = NotificationType.FRIEND_ACCEPT,
                 message = "${currentUser.displayName.ifBlank { "A writer" }} accepted your friend request!",
                 targetId = uid
@@ -270,27 +276,34 @@ class FriendsRepository(
         recipientId: String,
         actorId: String,
         actorName: String,
+        actorUsername: String = "",
+        actorAvatarKey: String = "quill_navy",
+        actorAvatarData: String? = null,
         type: NotificationType,
         message: String,
         targetId: String
     ) {
         runCatching {
             val notifId = "n_${UUID.randomUUID().toString().replace("-", "").take(14)}"
+            val payload = mutableMapOf<String, Any>(
+                "recipientId" to recipientId,
+                "actorId" to actorId,
+                "actorName" to actorName.take(80),
+                "actorUsername" to actorUsername.take(40),
+                "actorAvatarKey" to actorAvatarKey.ifBlank { "quill_navy" }.take(60),
+                "type" to type.name,
+                "message" to message.take(300),
+                "targetId" to targetId.take(128),
+                "readStatus" to false,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            actorAvatarData?.takeIf { it.isNotBlank() }?.let {
+                payload["actorAvatarData"] = it.take(195000)
+            }
             db.collection("users").document(recipientId)
                 .collection("notifications").document(notifId)
-                .set(
-                    mapOf(
-                        "recipientId" to recipientId,
-                        "actorId" to actorId,
-                        "actorName" to actorName.take(80),
-                        "type" to type.name,
-                        "message" to message.take(300),
-                        "targetId" to targetId.take(128),
-                        "readStatus" to false,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+                .set(payload).await()
         }
     }
 }

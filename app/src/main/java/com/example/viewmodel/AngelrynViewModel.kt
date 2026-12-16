@@ -5,31 +5,42 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AiPoetryAssistantRepository
+import com.example.data.AiQuizGame
 import com.example.data.AiTaskKind
 import com.example.data.AnnouncementItem
+import com.example.data.AnonymousMessage
 import com.example.data.Book
 import com.example.data.BookReview
 import com.example.data.Bookmark
 import com.example.data.CategoryItem
 import com.example.data.Challenge
+import com.example.data.CollaborativePoem
 import com.example.data.Comment
 import com.example.data.Conversation
 import com.example.data.DEFAULT_POETRY_CATEGORIES
 import com.example.data.DeveloperPrivateDetails
 import com.example.data.DeveloperProfile
 import com.example.data.DirectMessage
-import com.example.data.FOUNDER_ADMIN_EMAIL
 import com.example.data.FriendRequest
 import com.example.data.FriendStatus
 import com.example.data.FriendsRepository
 import com.example.data.Friendship
+import com.example.data.GroupDailyQuestion
+import com.example.data.GroupEvent
+import com.example.data.GroupPoll
+import com.example.data.GroupReadingItem
 import com.example.data.LiteratureRepository
 import com.example.data.LiveBattleRepository
 import com.example.data.LiveChatMessage
 import com.example.data.LiveGiftType
 import com.example.data.LiveRoom
 import com.example.data.LiveRoomType
+import com.example.data.MessengerRepository
+import com.example.data.NglAndVerificationRepository
 import com.example.data.NotificationItem
+import com.example.data.PaymentConfig
+import com.example.data.PaymentMethodType
+import com.example.data.PoemPermissionRequest
 import com.example.data.Post
 import com.example.data.PostType
 import com.example.data.PrivateAccount
@@ -39,10 +50,15 @@ import com.example.data.ReportItem
 import com.example.data.SocialFeedRepository
 import com.example.data.UiState
 import com.example.data.UserProfile
+import com.example.data.VerifiedBadgeTier
+import com.example.data.VerificationFeatureType
+import com.example.data.VerificationRequest
 import com.example.data.isCurrentlyOnline
+import com.example.data.isFounderAdminEmail
 import com.example.util.MediaUtils
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -69,12 +85,21 @@ sealed interface AiUiState {
     data class Error(val message: String) : AiUiState
 }
 
+sealed interface QuizUiState {
+    data object Idle : QuizUiState
+    data object Loading : QuizUiState
+    data class Ready(val game: AiQuizGame) : QuizUiState
+    data class Error(val message: String) : QuizUiState
+}
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class AngelrynViewModel(
     private val socialRepo: SocialFeedRepository,
     private val litRepo: LiteratureRepository,
     private val friendsRepo: FriendsRepository,
     private val liveRepo: LiveBattleRepository,
+    private val nglRepo: NglAndVerificationRepository,
+    private val messengerRepo: MessengerRepository,
     private val aiRepo: AiPoetryAssistantRepository,
     val currentUserId: String,
     val currentUserEmail: String,
@@ -82,7 +107,7 @@ class AngelrynViewModel(
 ) : ViewModel() {
 
     val isAdmin: Boolean =
-        currentUserEmail.equals(FOUNDER_ADMIN_EMAIL, ignoreCase = true) && isEmailVerified
+        isFounderAdminEmail(currentUserEmail) && isEmailVerified
 
     private val _actionBanner = MutableStateFlow<String?>(null)
     val actionBanner: StateFlow<String?> = _actionBanner.asStateFlow()
@@ -97,8 +122,18 @@ class AngelrynViewModel(
     val aiState: StateFlow<AiUiState> = _aiState.asStateFlow()
     private var aiJob: Job? = null
 
+    private val _quizState = MutableStateFlow<QuizUiState>(QuizUiState.Idle)
+    val quizState: StateFlow<QuizUiState> = _quizState.asStateFlow()
+    private var quizJob: Job? = null
+
     private val _appearOnlinePreference = MutableStateFlow(true)
     val appearOnlinePreference: StateFlow<Boolean> = _appearOnlinePreference.asStateFlow()
+
+    private val _feedRefreshSeed = MutableStateFlow(0)
+    val feedRefreshSeed: StateFlow<Int> = _feedRefreshSeed.asStateFlow()
+
+    private val _isRefreshingFeed = MutableStateFlow(false)
+    val isRefreshingFeed: StateFlow<Boolean> = _isRefreshingFeed.asStateFlow()
 
     init {
         viewModelScope.launch {
@@ -151,6 +186,9 @@ class AngelrynViewModel(
     val postsState: StateFlow<UiState<List<Post>>> =
         socialRepo.observePublicPosts().toUiState("feed")
 
+    val myPosts: StateFlow<List<Post>> =
+        socialRepo.observeUserPosts(currentUserId).toSafeState(emptyList(), "myPosts")
+
     val writersState: StateFlow<UiState<List<UserProfile>>> =
         socialRepo.observePublicWriters().toUiState("writers")
 
@@ -164,7 +202,10 @@ class AngelrynViewModel(
         litRepo.observeNotifications().toUiState("notifications")
 
     val conversationsState: StateFlow<UiState<List<Conversation>>> =
-        litRepo.observeConversations().toUiState("conversations")
+        messengerRepo.observeConversations().toUiState("conversations")
+
+    val featuredGroups: StateFlow<List<Conversation>> =
+        messengerRepo.observeFeaturedGroups().toSafeState(emptyList(), "featuredGroups")
 
     val likedPostsMap: StateFlow<Map<String, String>> =
         socialRepo.observeLikedPostIds().toSafeState(emptyMap(), "likes")
@@ -203,6 +244,14 @@ class AngelrynViewModel(
         if (isAdmin) litRepo.observeAllBooksForAdmin().toSafeState(emptyList(), "adminBooks")
         else MutableStateFlow(emptyList())
 
+    val adminAllGroups: StateFlow<List<Conversation>> =
+        if (isAdmin) messengerRepo.observeAllGroupsForAdmin(true).toSafeState(emptyList(), "adminGroups")
+        else MutableStateFlow(emptyList())
+
+    val adminAnonymousMessages: StateFlow<List<AnonymousMessage>> =
+        if (isAdmin) nglRepo.observeAllAnonymousMessagesForAdmin(true).toSafeState(emptyList(), "adminAnonMsgs")
+        else MutableStateFlow(emptyList())
+
     val developerProfile: StateFlow<DeveloperProfile> =
         litRepo.observeDeveloperProfile()
             .map { it ?: DeveloperProfile() }
@@ -211,6 +260,18 @@ class AngelrynViewModel(
     val developerPrivateDetails: StateFlow<DeveloperPrivateDetails?> =
         litRepo.observeDeveloperPrivateDetails(isAdmin)
             .toSafeState(null, "developerPrivate")
+
+    val anonymousMessagesState: StateFlow<UiState<List<AnonymousMessage>>> =
+        nglRepo.observeAnonymousMessages().toUiState("anonymousMessages")
+
+    val paymentConfig: StateFlow<PaymentConfig> =
+        nglRepo.observePaymentConfig().toSafeState(PaymentConfig(), "paymentConfig")
+
+    val myVerificationRequests: StateFlow<List<VerificationRequest>> =
+        nglRepo.observeMyVerificationRequests().toSafeState(emptyList(), "myVerifications")
+
+    val adminVerificationRequests: StateFlow<List<VerificationRequest>> =
+        nglRepo.observeAllVerificationRequests(isAdmin).toSafeState(emptyList(), "adminVerifications")
 
     val selectedPostComments: StateFlow<List<Comment>> =
         _selectedPostId.flatMapLatest { postId ->
@@ -232,8 +293,44 @@ class AngelrynViewModel(
     val selectedMessages: StateFlow<List<DirectMessage>> =
         _selectedConversationId.flatMapLatest { convId ->
             if (convId.isNullOrBlank()) flowOf(emptyList())
-            else litRepo.observeMessages(convId)
+            else messengerRepo.observeMessages(convId)
         }.toSafeState(emptyList(), "messages")
+
+    val selectedGroupPolls: StateFlow<List<GroupPoll>> =
+        _selectedConversationId.flatMapLatest { convId ->
+            if (convId.isNullOrBlank()) flowOf(emptyList())
+            else messengerRepo.observeGroupPolls(convId)
+        }.toSafeState(emptyList(), "groupPolls")
+
+    val selectedCollabPoems: StateFlow<List<CollaborativePoem>> =
+        _selectedConversationId.flatMapLatest { convId ->
+            if (convId.isNullOrBlank()) flowOf(emptyList())
+            else messengerRepo.observeCollaborativePoems(convId)
+        }.toSafeState(emptyList(), "collabPoems")
+
+    val selectedDailyQuestions: StateFlow<List<GroupDailyQuestion>> =
+        _selectedConversationId.flatMapLatest { convId ->
+            if (convId.isNullOrBlank()) flowOf(emptyList())
+            else messengerRepo.observeDailyQuestions(convId)
+        }.toSafeState(emptyList(), "dailyQuestions")
+
+    val selectedReadingRoomItems: StateFlow<List<GroupReadingItem>> =
+        _selectedConversationId.flatMapLatest { convId ->
+            if (convId.isNullOrBlank()) flowOf(emptyList())
+            else messengerRepo.observeReadingRoom(convId)
+        }.toSafeState(emptyList(), "readingRoom")
+
+    val selectedGroupEvents: StateFlow<List<GroupEvent>> =
+        _selectedConversationId.flatMapLatest { convId ->
+            if (convId.isNullOrBlank()) flowOf(emptyList())
+            else messengerRepo.observeGroupEvents(convId)
+        }.toSafeState(emptyList(), "groupEvents")
+
+    val selectedPoemRequests: StateFlow<List<PoemPermissionRequest>> =
+        _selectedConversationId.flatMapLatest { convId ->
+            if (convId.isNullOrBlank()) flowOf(emptyList())
+            else messengerRepo.observePoemPermissionRequests(convId)
+        }.toSafeState(emptyList(), "poemRequests")
 
     val selectedWriterPosts: StateFlow<List<Post>> =
         _selectedWriterId.flatMapLatest { writerId ->
@@ -358,6 +455,19 @@ class AngelrynViewModel(
         _selectedPostId.value = postId
     }
 
+    fun refreshFeed() {
+        if (_isRefreshingFeed.value) return
+        viewModelScope.launch {
+            _isRefreshingFeed.value = true
+            runCatching {
+                socialRepo.refreshPublicPosts()
+            }
+            _feedRefreshSeed.value = _feedRefreshSeed.value + 1
+            kotlinx.coroutines.delay(350L)
+            _isRefreshingFeed.value = false
+        }
+    }
+
     fun selectBook(bookId: String?) {
         _selectedBookId.value = bookId
     }
@@ -389,16 +499,31 @@ class AngelrynViewModel(
     fun updateProfile(
         username: String,
         displayName: String,
+        nickname: String,
+        gender: String,
+        location: String,
         bio: String,
         favoriteCategory: String,
         avatarKey: String,
         avatarData: String?,
         coverTheme: String,
+        coverData: String?,
         publicAccount: Boolean
     ) {
         viewModelScope.launch {
             socialRepo.updateProfile(
-                username, displayName, bio, favoriteCategory, avatarKey, avatarData, coverTheme, publicAccount
+                username = username,
+                displayName = displayName,
+                nickname = nickname,
+                gender = gender,
+                location = location,
+                bio = bio,
+                favoriteCategory = favoriteCategory,
+                avatarKey = avatarKey,
+                avatarData = avatarData,
+                coverTheme = coverTheme,
+                coverData = coverData,
+                publicAccount = publicAccount
             ).onSuccess {
                 _actionBanner.value = "Profile updated."
             }.onFailure {
@@ -422,11 +547,12 @@ class AngelrynViewModel(
         challengeId: String? = null,
         bookId: String? = null,
         bookTitle: String? = null,
-        aiAssisted: Boolean = false
+        aiAssisted: Boolean = false,
+        visibility: String = "PUBLIC"
     ) {
         val author = activeUserOrFallback()
-        if (author.suspended) {
-            _actionBanner.value = "Your account is currently suspended from publishing."
+        if (author.suspended || author.restricted) {
+            _actionBanner.value = "Your account is currently restricted from publishing."
             return
         }
         val normalizedMediaType = when (mediaType) {
@@ -450,9 +576,14 @@ class AngelrynViewModel(
                 challengeId = challengeId,
                 bookId = bookId,
                 bookTitle = bookTitle,
-                aiAssisted = aiAssisted
+                aiAssisted = aiAssisted,
+                visibility = visibility
             ).onSuccess {
-                _actionBanner.value = "${postType.label} published to ANGELRYN!"
+                _actionBanner.value = if (visibility == "PRIVATE") {
+                    "${postType.label} saved privately to your profile."
+                } else {
+                    "${postType.label} published to ANGELRYN!"
+                }
             }.onFailure {
                 _actionBanner.value = it.localizedMessage ?: "Failed to publish post."
             }
@@ -481,6 +612,10 @@ class AngelrynViewModel(
 
     fun addComment(post: Post, body: String, parentCommentId: String? = null) {
         val me = activeUserOrFallback()
+        if (me.suspended || me.restricted) {
+            _actionBanner.value = "Your account is currently restricted from commenting."
+            return
+        }
         viewModelScope.launch {
             socialRepo.addComment(post, me, body, parentCommentId)
                 .onFailure { _actionBanner.value = it.localizedMessage ?: "Comment failed." }
@@ -505,6 +640,16 @@ class AngelrynViewModel(
                 _actionBanner.value = "Post updated."
             }.onFailure {
                 _actionBanner.value = it.localizedMessage ?: "Could not update post."
+            }
+        }
+    }
+
+    fun updatePostVisibility(postId: String, visibility: String) {
+        viewModelScope.launch {
+            socialRepo.updatePostVisibility(postId, visibility).onSuccess {
+                _actionBanner.value = if (visibility == "PRIVATE") "Post set to Private (Only Me)." else "Post is now Public."
+            }.onFailure {
+                _actionBanner.value = it.localizedMessage ?: "Could not update post visibility."
             }
         }
     }
@@ -605,6 +750,10 @@ class AngelrynViewModel(
         firstChapterContent: String
     ) {
         val author = activeUserOrFallback()
+        if (author.suspended || author.restricted) {
+            _actionBanner.value = "Your account is currently restricted from publishing books."
+            return
+        }
         viewModelScope.launch {
             litRepo.publishBookWithFirstChapter(
                 author, title, synopsis, category, coverKey, firstChapterTitle, firstChapterContent
@@ -680,7 +829,7 @@ class AngelrynViewModel(
     fun startConversationWith(targetUser: UserProfile, onOpened: (String) -> Unit) {
         val me = activeUserOrFallback()
         viewModelScope.launch {
-            litRepo.getOrCreateConversation(me, targetUser).onSuccess { convId ->
+            messengerRepo.getOrCreateDirectConversation(me, targetUser).onSuccess { convId ->
                 _selectedConversationId.value = convId
                 onOpened(convId)
             }.onFailure {
@@ -689,41 +838,333 @@ class AngelrynViewModel(
         }
     }
 
-    fun sendMessage(conversation: Conversation, text: String, sharedPost: Post? = null) {
+    fun createGroupChat(
+        groupName: String,
+        groupDescription: String,
+        groupAvatarData: String?,
+        members: List<UserProfile>,
+        onOpened: (String) -> Unit
+    ) {
         val me = activeUserOrFallback()
         viewModelScope.launch {
-            litRepo.sendDirectMessage(conversation, me, text, sharedPost)
-                .onFailure { _actionBanner.value = it.localizedMessage ?: "Message failed." }
+            messengerRepo.createGroupConversation(me, groupName, groupDescription, groupAvatarData, members)
+                .onSuccess { convId ->
+                    _selectedConversationId.value = convId
+                    _actionBanner.value = "Group \"$groupName\" created!"
+                    onOpened(convId)
+                }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not create group." }
+        }
+    }
+
+    fun joinGroupByInviteCode(codeOrLink: String, onJoined: (Conversation) -> Unit) {
+        val me = activeUserOrFallback()
+        viewModelScope.launch {
+            messengerRepo.joinGroupByInviteCode(codeOrLink, me)
+                .onSuccess { conv ->
+                    _selectedConversationId.value = conv.id
+                    _actionBanner.value = "Joined \"${conv.groupName}\"!"
+                    onJoined(conv)
+                }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not join group." }
+        }
+    }
+
+    fun joinFeaturedGroup(group: Conversation, onJoined: (Conversation) -> Unit) {
+        val me = activeUserOrFallback()
+        viewModelScope.launch {
+            messengerRepo.joinFeaturedGroup(group, me)
+                .onSuccess { conv ->
+                    _selectedConversationId.value = conv.id
+                    _actionBanner.value = "Joined \"${conv.groupName}\"!"
+                    onJoined(conv)
+                }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not join group." }
+        }
+    }
+
+    fun sendMessage(
+        conversation: Conversation,
+        text: String,
+        sharedPost: Post? = null,
+        messageType: String = "TEXT",
+        mediaData: String? = null,
+        audioData: String? = null,
+        audioDurationSec: Long = 0L,
+        mediaUri: String? = null,
+        documentName: String? = null,
+        documentMimeType: String? = null,
+        documentData: String? = null,
+        voiceTitle: String? = null,
+        replyTo: DirectMessage? = null,
+        mentionUsers: List<UserProfile> = emptyList()
+    ) {
+        val me = activeUserOrFallback()
+        viewModelScope.launch {
+            messengerRepo.sendMessage(
+                conversation = conversation,
+                sender = me,
+                text = text,
+                sharedPost = sharedPost,
+                messageType = messageType,
+                mediaData = mediaData,
+                mediaUri = mediaUri,
+                videoDurationSec = audioDurationSec,
+                documentName = documentName,
+                documentMimeType = documentMimeType,
+                documentData = documentData,
+                audioData = audioData,
+                audioDurationSec = audioDurationSec,
+                voiceTitle = voiceTitle,
+                replyTo = replyTo,
+                mentionUsers = mentionUsers
+            ).onFailure { _actionBanner.value = it.localizedMessage ?: "Message failed." }
+        }
+    }
+
+    fun toggleMessageReaction(conversationId: String, msg: DirectMessage, emoji: String) {
+        viewModelScope.launch {
+            messengerRepo.toggleMessageReaction(conversationId, msg, emoji)
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not add reaction." }
+        }
+    }
+
+    fun togglePinMessage(conversation: Conversation, msg: DirectMessage) {
+        viewModelScope.launch {
+            messengerRepo.togglePinMessage(conversation, msg)
+                .onSuccess { _actionBanner.value = if (msg.pinned) "Message unpinned." else "Message pinned!" }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not pin message." }
+        }
+    }
+
+    fun markMessagesSeen(conversation: Conversation, messages: List<DirectMessage>) {
+        viewModelScope.launch { messengerRepo.markMessagesSeen(conversation, messages) }
+    }
+
+    fun editMessage(conversationId: String, messageId: String, newText: String, isLatestMessage: Boolean) {
+        viewModelScope.launch {
+            messengerRepo.editDirectMessage(conversationId, messageId, newText, isLatestMessage)
+                .onSuccess { _actionBanner.value = "Message updated." }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not edit message." }
         }
     }
 
     fun markConversationRead(conversation: Conversation) {
         if (currentUserId !in conversation.unreadBy) return
-        viewModelScope.launch {
-            litRepo.markConversationRead(conversation)
-        }
+        viewModelScope.launch { messengerRepo.markConversationRead(conversation) }
     }
 
     fun setTypingStatus(conversation: Conversation, isTyping: Boolean) {
-        viewModelScope.launch {
-            litRepo.setTypingStatus(conversation, isTyping)
-        }
+        viewModelScope.launch { messengerRepo.setTypingStatus(conversation, isTyping) }
     }
 
-    fun deleteMessage(conversationId: String, messageId: String) {
+    fun deleteMessage(conversationId: String, messageId: String, isLatestMessage: Boolean = false) {
         viewModelScope.launch {
-            litRepo.deleteDirectMessage(conversationId, messageId).onSuccess {
-                _actionBanner.value = "Message unsent."
-            }.onFailure {
-                _actionBanner.value = it.localizedMessage ?: "Could not unsend message."
-            }
+            messengerRepo.deleteDirectMessage(conversationId, messageId, isLatestMessage)
+                .onSuccess { _actionBanner.value = "Message unsent." }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not unsend message." }
         }
     }
 
     fun toggleBlockConversation(conversation: Conversation) {
         viewModelScope.launch {
-            litRepo.toggleBlockInConversation(conversation)
+            messengerRepo.toggleConversationListFlag(conversation, "blockedBy")
                 .onSuccess { _actionBanner.value = "Conversation privacy updated." }
+        }
+    }
+
+    fun togglePinConversation(conversation: Conversation) {
+        viewModelScope.launch {
+            messengerRepo.toggleConversationListFlag(conversation, "pinnedBy")
+                .onSuccess {
+                    _actionBanner.value = if (currentUserId in conversation.pinnedBy) "Unpinned chat." else "Pinned chat to top."
+                }
+        }
+    }
+
+    fun toggleArchiveConversation(conversation: Conversation) {
+        viewModelScope.launch {
+            messengerRepo.toggleConversationListFlag(conversation, "archivedBy")
+                .onSuccess {
+                    _actionBanner.value = if (currentUserId in conversation.archivedBy) "Restored from Archive." else "Conversation archived."
+                }
+        }
+    }
+
+    fun toggleMuteConversation(conversation: Conversation) {
+        viewModelScope.launch {
+            messengerRepo.toggleConversationListFlag(conversation, "mutedBy")
+                .onSuccess {
+                    _actionBanner.value = if (currentUserId in conversation.mutedBy) "Notifications unmuted." else "Notifications muted."
+                }
+        }
+    }
+
+    fun updateGroupDetails(
+        conversation: Conversation,
+        name: String,
+        description: String,
+        announcement: String,
+        avatarData: String?
+    ) {
+        viewModelScope.launch {
+            messengerRepo.updateGroupDetails(conversation, name, description, announcement, avatarData)
+                .onSuccess { _actionBanner.value = "Group details updated!" }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Failed to update group." }
+        }
+    }
+
+    fun addMemberToGroup(conversation: Conversation, member: UserProfile) {
+        val me = activeUserOrFallback()
+        viewModelScope.launch {
+            messengerRepo.addMemberToGroup(conversation, member, me)
+                .onSuccess { _actionBanner.value = "${member.displayName} added to group." }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not add member." }
+        }
+    }
+
+    fun removeMemberFromGroup(conversation: Conversation, targetUid: String) {
+        viewModelScope.launch {
+            messengerRepo.removeMemberFromGroup(conversation, targetUid)
+                .onSuccess { _actionBanner.value = "Member removed from group." }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not remove member." }
+        }
+    }
+
+    fun setGroupMemberRole(conversation: Conversation, targetUid: String, role: String) {
+        viewModelScope.launch {
+            messengerRepo.setGroupMemberRole(conversation, targetUid, role)
+                .onSuccess { _actionBanner.value = "Member role updated to $role." }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not update role." }
+        }
+    }
+
+    fun leaveGroup(conversation: Conversation, onLeft: () -> Unit) {
+        viewModelScope.launch {
+            messengerRepo.leaveGroup(conversation)
+                .onSuccess {
+                    _selectedConversationId.value = null
+                    _actionBanner.value = "Left \"${conversation.groupName}\"."
+                    onLeft()
+                }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not leave group." }
+        }
+    }
+
+    fun createGroupPoll(
+        convId: String,
+        question: String,
+        options: List<String>,
+        allowMultiple: Boolean,
+        isAnonymous: Boolean,
+        durationHours: Long
+    ) {
+        val me = activeUserOrFallback()
+        viewModelScope.launch {
+            messengerRepo.createGroupPoll(convId, me, question, options, allowMultiple, isAnonymous, durationHours)
+                .onSuccess { _actionBanner.value = "Poll launched in group!" }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not create poll." }
+        }
+    }
+
+    fun voteInPoll(poll: GroupPoll, selectedIndices: List<Int>) {
+        viewModelScope.launch {
+            messengerRepo.voteInPoll(poll, selectedIndices)
+                .onSuccess { _actionBanner.value = "Vote recorded!" }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not record vote." }
+        }
+    }
+
+    fun closeGroupPoll(poll: GroupPoll) {
+        viewModelScope.launch {
+            messengerRepo.closeGroupPoll(poll)
+                .onSuccess { _actionBanner.value = "Poll closed." }
+        }
+    }
+
+    fun createCollaborativePoem(convId: String, title: String, theme: String, openingStanza: String) {
+        val me = activeUserOrFallback()
+        viewModelScope.launch {
+            messengerRepo.createCollaborativePoem(convId, me, title, theme, openingStanza)
+                .onSuccess { _actionBanner.value = "Collaborative poem \"$title\" started!" }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not start poem." }
+        }
+    }
+
+    fun addStanzaToPoem(poem: CollaborativePoem, lines: String) {
+        val me = activeUserOrFallback()
+        viewModelScope.launch {
+            messengerRepo.addStanzaToPoem(poem, me, lines)
+                .onSuccess { _actionBanner.value = "Stanza added to \"${poem.title}\"!" }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not add stanza." }
+        }
+    }
+
+    fun postDailyQuestion(convId: String, question: String) {
+        val me = activeUserOrFallback()
+        viewModelScope.launch {
+            messengerRepo.postDailyQuestion(convId, me, question)
+                .onSuccess { _actionBanner.value = "Question of the Day posted!" }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not post QOTD." }
+        }
+    }
+
+    fun answerDailyQuestion(qotd: GroupDailyQuestion, answer: String) {
+        val me = activeUserOrFallback()
+        viewModelScope.launch {
+            messengerRepo.answerDailyQuestion(qotd, me, answer)
+                .onSuccess { _actionBanner.value = "Response added!" }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not submit response." }
+        }
+    }
+
+    fun shareToReadingRoom(convId: String, itemType: String, refId: String, title: String, authorName: String, excerpt: String) {
+        val me = activeUserOrFallback()
+        viewModelScope.launch {
+            messengerRepo.shareToReadingRoom(convId, me, itemType, refId, title, authorName, excerpt)
+                .onSuccess { _actionBanner.value = "Shared \"$title\" to Group Reading Room!" }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not share to Reading Room." }
+        }
+    }
+
+    fun createGroupEvent(conversation: Conversation, title: String, description: String, eventType: String, scheduledAtLabel: String) {
+        val me = activeUserOrFallback()
+        viewModelScope.launch {
+            messengerRepo.createGroupEvent(conversation, me, title, description, eventType, scheduledAtLabel)
+                .onSuccess { _actionBanner.value = "Event \"$title\" scheduled!" }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not schedule event." }
+        }
+    }
+
+    fun toggleEventRsvp(event: GroupEvent) {
+        viewModelScope.launch {
+            messengerRepo.toggleEventRsvp(event)
+                .onSuccess { _actionBanner.value = "RSVP updated." }
+        }
+    }
+
+    fun requestMessageToPoem(conversation: Conversation, msg: DirectMessage, onApprovedImmediate: (String) -> Unit) {
+        val me = activeUserOrFallback()
+        viewModelScope.launch {
+            messengerRepo.requestMessageToPoem(conversation, msg, me)
+                .onSuccess { status ->
+                    if (status == "APPROVED") {
+                        onApprovedImmediate(msg.text)
+                    } else {
+                        _actionBanner.value = "Permission request sent to ${msg.senderName}!"
+                    }
+                }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not send request." }
+        }
+    }
+
+    fun respondPoemPermissionRequest(req: PoemPermissionRequest, approve: Boolean) {
+        val me = activeUserOrFallback()
+        viewModelScope.launch {
+            messengerRepo.respondPoemPermissionRequest(req, me, approve)
+                .onSuccess {
+                    _actionBanner.value = if (approve) "Permission approved!" else "Request declined."
+                }
         }
     }
 
@@ -783,6 +1224,33 @@ class AngelrynViewModel(
         _aiState.value = AiUiState.Idle
     }
 
+    fun generateAiQuiz(topic: String, difficulty: String, questionCount: Int) {
+        quizJob?.cancel()
+        quizJob = viewModelScope.launch {
+            _quizState.value = QuizUiState.Loading
+            try {
+                val game = aiRepo.generatePoetryQuiz(topic, difficulty, questionCount)
+                _quizState.value = QuizUiState.Ready(game)
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "AI Quiz generation timed out", e)
+                _quizState.value = QuizUiState.Error(
+                    "The AI Quiz Master timed out. Please check your connection and try again."
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "AI Quiz generation failed", e)
+                _quizState.value = QuizUiState.Error(e.localizedMessage ?: "Failed to create AI quiz.")
+            }
+        }
+    }
+
+    fun resetQuizState() {
+        quizJob?.cancel()
+        quizJob = null
+        _quizState.value = QuizUiState.Idle
+    }
+
     // --- ADMIN ACTIONS ---
     fun adminToggleFeaturedPost(post: Post) = viewModelScope.launch {
         litRepo.adminTogglePostFeatured(post)
@@ -806,8 +1274,50 @@ class AngelrynViewModel(
             .onSuccess { _actionBanner.value = if (user.suspended) "${user.displayName} reinstated." else "${user.displayName} suspended." }
     }
 
-    fun adminResolveReport(reportId: String, status: String) = viewModelScope.launch {
-        litRepo.adminUpdateReportStatus(reportId, status)
+    fun adminToggleUserRestricted(user: UserProfile) = viewModelScope.launch {
+        socialRepo.adminToggleUserRestricted(user)
+            .onSuccess { _actionBanner.value = if (user.restricted) "${user.displayName} unrestricted." else "${user.displayName} restricted." }
+            .onFailure { _actionBanner.value = it.localizedMessage ?: "Failed to update restriction." }
+    }
+
+    fun adminGrantFreeBlueBadge(user: UserProfile) = viewModelScope.launch {
+        socialRepo.adminSetVerificationBadgeTier(user, VerifiedBadgeTier.BLUE)
+            .onSuccess { _actionBanner.value = "Granted free Blue Verified Badge to ${user.displayName}!" }
+            .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not grant badge." }
+    }
+
+    fun adminRevokeVerificationBadge(user: UserProfile) = viewModelScope.launch {
+        socialRepo.adminSetVerificationBadgeTier(user, VerifiedBadgeTier.NONE)
+            .onSuccess { _actionBanner.value = "Revoked verification badge for ${user.displayName}." }
+            .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not revoke badge." }
+    }
+
+    fun adminToggleUserFeatured(user: UserProfile) = viewModelScope.launch {
+        socialRepo.adminToggleUserFeatured(user)
+            .onSuccess { _actionBanner.value = if (user.featured) "Removed ${user.displayName} from Featured Creators." else "Featured ${user.displayName} on Discover!" }
+            .onFailure { _actionBanner.value = it.localizedMessage ?: "Failed to update featured user." }
+    }
+
+    fun adminNominateUser(user: UserProfile, nominationTitle: String) = viewModelScope.launch {
+        socialRepo.adminNominateUser(user, nominationTitle)
+            .onSuccess { _actionBanner.value = "Nominated ${user.displayName} as \"$nominationTitle\"!" }
+            .onFailure { _actionBanner.value = it.localizedMessage ?: "Failed to nominate user." }
+    }
+
+    fun adminToggleFeaturedGroup(group: Conversation) = viewModelScope.launch {
+        messengerRepo.adminToggleFeaturedGroup(group)
+            .onSuccess { _actionBanner.value = if (group.featuredGroup) "Group unfeatured." else "\"${group.groupName}\" featured in Discover & Messenger!" }
+            .onFailure { _actionBanner.value = it.localizedMessage ?: "Failed to update featured group." }
+    }
+
+    fun adminModerateAnonymousMessage(msg: AnonymousMessage, status: String, blocked: Boolean, note: String) = viewModelScope.launch {
+        nglRepo.adminModerateAnonymousMessage(msg.id, status, blocked, note)
+            .onSuccess { _actionBanner.value = "Anonymous message safety status updated ($status)." }
+            .onFailure { _actionBanner.value = it.localizedMessage ?: "Safety moderation failed." }
+    }
+
+    fun adminResolveReport(reportId: String, status: String, note: String = "") = viewModelScope.launch {
+        litRepo.adminUpdateReportStatus(reportId, status, note)
             .onSuccess { _actionBanner.value = "Report marked $status." }
     }
 
@@ -821,9 +1331,24 @@ class AngelrynViewModel(
             .onSuccess { _actionBanner.value = "Announcement published!" }
     }
 
+    fun adminToggleAnnouncementActive(announcement: AnnouncementItem) = viewModelScope.launch {
+        litRepo.adminToggleAnnouncementActive(announcement)
+            .onSuccess { _actionBanner.value = if (announcement.active) "Announcement archived." else "Announcement activated." }
+    }
+
     fun adminCloseChallenge(challengeId: String) = viewModelScope.launch {
         litRepo.adminCloseChallenge(challengeId)
             .onSuccess { _actionBanner.value = "Challenge closed." }
+    }
+
+    fun adminSetChallengeStatus(challengeId: String, status: String) = viewModelScope.launch {
+        litRepo.adminSetChallengeStatus(challengeId, status)
+            .onSuccess { _actionBanner.value = "Challenge status set to $status." }
+    }
+
+    fun adminDeleteChallenge(challengeId: String) = viewModelScope.launch {
+        litRepo.adminDeleteChallenge(challengeId)
+            .onSuccess { _actionBanner.value = "Challenge removed." }
     }
 
     fun saveDeveloperProfile(
@@ -922,6 +1447,160 @@ class AngelrynViewModel(
     fun adjustLiveViewerCount(room: LiveRoom, delta: Long) {
         viewModelScope.launch {
             liveRepo.adjustViewerCount(room, delta)
+        }
+    }
+
+    // --- ANONYMOUS NGL MESSAGING ---
+    fun sendAnonymousMessage(
+        recipient: UserProfile,
+        messageText: String,
+        senderConsentedReveal: Boolean,
+        onSent: () -> Unit = {}
+    ) {
+        val me = activeUserOrFallback()
+        viewModelScope.launch {
+            nglRepo.sendAnonymousMessage(recipient, me, messageText, senderConsentedReveal)
+                .onSuccess {
+                    _actionBanner.value = "Anonymous whisper sent to @${recipient.username}!"
+                    onSent()
+                }
+                .onFailure {
+                    _actionBanner.value = it.localizedMessage ?: "Failed to send anonymous message."
+                }
+        }
+    }
+
+    fun replyAnonymousMessage(messageId: String, replyText: String) {
+        viewModelScope.launch {
+            nglRepo.replyAnonymousMessage(messageId, replyText)
+                .onSuccess { _actionBanner.value = "Reply saved to your anonymous note." }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Failed to save reply." }
+        }
+    }
+
+    fun toggleBlockAnonymousMessage(msg: AnonymousMessage) {
+        viewModelScope.launch {
+            nglRepo.toggleBlockAnonymousMessage(msg)
+                .onSuccess {
+                    _actionBanner.value = if (msg.blocked) "Message unblocked." else "Message blocked & hidden."
+                }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Action failed." }
+        }
+    }
+
+    fun shareAnonymousMessageAsPost(msg: AnonymousMessage, replyText: String) {
+        val author = activeUserOrFallback()
+        val bodyText = buildString {
+            append("Anonymous Whisper:\n“${msg.messageText}”")
+            if (replyText.isNotBlank()) {
+                append("\n\nMy Response:\n$replyText")
+            }
+        }
+        viewModelScope.launch {
+            socialRepo.createPost(
+                author = author,
+                postType = PostType.THOUGHT,
+                category = author.favoriteCategory.ifBlank { "Love Poems" },
+                title = "NGL Q&A • ${msg.promptQuestion.take(60)}",
+                body = bodyText,
+                hashtags = listOf("#ANGELRYN", "#NGL", "#AnonymousNotes"),
+                visibility = "PUBLIC"
+            ).onSuccess {
+                nglRepo.markAnonymousMessageShared(msg.id)
+                _actionBanner.value = "Anonymous note & reply shared to the Home feed!"
+            }.onFailure {
+                _actionBanner.value = it.localizedMessage ?: "Could not share anonymous note."
+            }
+        }
+    }
+
+    fun revealAnonymousSender(msg: AnonymousMessage) {
+        val me = activeUserOrFallback()
+        viewModelScope.launch {
+            nglRepo.revealConsentedSenderIdentity(msg, me)
+                .onSuccess { _actionBanner.value = "Sender identity revealed (sender pre-consented)." }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Cannot reveal sender identity." }
+        }
+    }
+
+    fun deleteAnonymousMessage(messageId: String) {
+        viewModelScope.launch {
+            nglRepo.deleteAnonymousMessage(messageId)
+                .onSuccess { _actionBanner.value = "Anonymous message deleted." }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Delete failed." }
+        }
+    }
+
+    fun updateNglSettings(prompt: String, allowMessages: Boolean, blockedWordsCsv: String) {
+        val words = blockedWordsCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        viewModelScope.launch {
+            nglRepo.updateNglSettings(prompt, allowMessages, words)
+                .onSuccess { _actionBanner.value = "NGL privacy & prompt updated." }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Failed to update NGL settings." }
+        }
+    }
+
+    // --- VERIFICATION & PAYMENT MANAGEMENT ---
+    fun submitVerificationRequest(
+        featureType: VerificationFeatureType,
+        paymentMethod: PaymentMethodType,
+        transactionReference: String,
+        proofImageData: String
+    ) {
+        val me = activeUserOrFallback()
+        viewModelScope.launch {
+            nglRepo.submitVerificationRequest(me, featureType, paymentMethod, transactionReference, proofImageData)
+                .onSuccess {
+                    _actionBanner.value = "₱49 payment proof submitted! Awaiting Founder confirmation."
+                }
+                .onFailure {
+                    _actionBanner.value = it.localizedMessage ?: "Failed to submit payment proof."
+                }
+        }
+    }
+
+    fun adminSavePaymentConfig(
+        gcashQrData: String,
+        gcashAccountName: String,
+        stapayQrData: String,
+        stapayAccountName: String,
+        instructions: String
+    ) {
+        viewModelScope.launch {
+            nglRepo.savePaymentConfig(gcashQrData, gcashAccountName, stapayQrData, stapayAccountName, instructions)
+                .onSuccess { _actionBanner.value = "Official payment QR codes & instructions updated." }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Failed to save payment settings." }
+        }
+    }
+
+    fun adminReviewVerificationRequest(
+        req: VerificationRequest,
+        approve: Boolean,
+        adminNote: String
+    ) {
+        viewModelScope.launch {
+            nglRepo.adminReviewVerificationRequest(req, approve, adminNote)
+                .onSuccess {
+                    _actionBanner.value = if (approve) {
+                        "Approved ${req.displayName}'s ${VerificationFeatureType.fromRaw(req.featureType).label}!"
+                    } else {
+                        "Declined ${req.displayName}'s submission."
+                    }
+                }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Review action failed." }
+        }
+    }
+
+    fun fetchPostForNotification(postId: String, onLoaded: (Post?) -> Unit) {
+        val cached = (postsState.value as? UiState.Success)?.data?.firstOrNull { it.id == postId }
+            ?: myPosts.value.firstOrNull { it.id == postId }
+        if (cached != null) {
+            onLoaded(cached)
+            return
+        }
+        viewModelScope.launch {
+            val fetched = socialRepo.fetchPostById(postId)
+            onLoaded(fetched)
         }
     }
 

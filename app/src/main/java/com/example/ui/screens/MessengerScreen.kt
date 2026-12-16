@@ -1,6 +1,15 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -8,6 +17,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,103 +39,379 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AlternateEmail
+import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.GroupAdd
+import androidx.compose.material.icons.filled.HowToVote
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.NotificationsOff
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import com.example.data.Book
+import com.example.data.CollaborativePoem
 import com.example.data.Conversation
 import com.example.data.DirectMessage
+import com.example.data.GroupDailyQuestion
+import com.example.data.GroupEvent
+import com.example.data.GroupPoll
+import com.example.data.GroupReadingItem
+import com.example.data.MESSAGE_REACTION_EMOJIS
+import com.example.data.PoemPermissionRequest
 import com.example.data.Post
 import com.example.data.UiState
 import com.example.data.UserProfile
+import com.example.data.displayTitle
+import com.example.data.formatMmSs
 import com.example.data.isCurrentlyOnline
+import com.example.data.isGroup
+import com.example.data.isGroupStaff
 import com.example.data.lastSeenLabel
 import com.example.data.relativeTimeLabel
 import com.example.ui.components.WriterAvatar
+import com.example.ui.theme.DeepNavy
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.LavenderAccent
+import com.example.ui.theme.LiteraryGold
+import com.example.ui.theme.PureWhite
+import com.example.ui.theme.RosePoetry
+import com.example.util.DocumentAttachment
+import com.example.util.MediaUtils
+import com.example.util.VoiceNotePlayer
+import com.example.util.VoiceNoteRecorder
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MessagesScreen(
     currentUserId: String,
     conversationsState: UiState<List<Conversation>>,
+    featuredGroups: List<Conversation> = emptyList(),
     writers: List<UserProfile>,
     friendIds: Set<String> = emptySet(),
     onlineWriters: List<UserProfile> = emptyList(),
     onlineWriterIds: Set<String> = emptySet(),
     writersById: Map<String, UserProfile> = emptyMap(),
     shareablePosts: List<Post> = emptyList(),
+    shareableBooks: List<Book> = emptyList(),
     selectedConversation: Conversation?,
     messages: List<DirectMessage>,
+    groupPolls: List<GroupPoll> = emptyList(),
+    collabPoems: List<CollaborativePoem> = emptyList(),
+    dailyQuestions: List<GroupDailyQuestion> = emptyList(),
+    readingRoomItems: List<GroupReadingItem> = emptyList(),
+    groupEvents: List<GroupEvent> = emptyList(),
+    poemRequests: List<PoemPermissionRequest> = emptyList(),
     pendingOutgoingIds: Set<String> = emptySet(),
     incomingRequestIds: Set<String> = emptySet(),
     onSelectConversation: (Conversation?) -> Unit,
     onStartChatWith: (UserProfile) -> Unit,
+    onCreateGroupChat: (name: String, desc: String, avatarData: String?, members: List<UserProfile>) -> Unit = { _, _, _, _ -> },
+    onJoinGroupByCode: (String) -> Unit = {},
+    onJoinFeaturedGroup: (Conversation) -> Unit = {},
     onOpenFriendsHub: () -> Unit = {},
     onAddFriend: (UserProfile) -> Unit = {},
     onAuthorClick: (String) -> Unit = {},
-    onSendMessage: (Conversation, String, Post?) -> Unit,
+    onSendMessage: (
+        conversation: Conversation,
+        text: String,
+        sharedPost: Post?,
+        messageType: String,
+        mediaData: String?,
+        audioData: String?,
+        audioDurationSec: Long,
+        mediaUri: String?,
+        documentName: String?,
+        documentMimeType: String?,
+        documentData: String?,
+        voiceTitle: String?,
+        replyTo: DirectMessage?,
+        mentionUsers: List<UserProfile>
+    ) -> Unit,
+    onToggleReaction: (conversationId: String, msg: DirectMessage, emoji: String) -> Unit = { _, _, _ -> },
+    onTogglePinMessage: (Conversation, DirectMessage) -> Unit = { _, _ -> },
+    onMarkMessagesSeen: (Conversation, List<DirectMessage>) -> Unit = { _, _ -> },
+    onEditMessage: (conversationId: String, messageId: String, newText: String, isLatestMessage: Boolean) -> Unit = { _, _, _, _ -> },
     onMarkConversationRead: (Conversation) -> Unit = {},
     onSetTypingStatus: (Conversation, Boolean) -> Unit = { _, _ -> },
-    onDeleteMessage: (String, String) -> Unit = { _, _ -> },
+    onDeleteMessage: (conversationId: String, messageId: String, isLatestMessage: Boolean) -> Unit = { _, _, _ -> },
     onToggleBlock: (Conversation) -> Unit,
-    onReportUser: (String) -> Unit
+    onTogglePinConversation: (Conversation) -> Unit = {},
+    onToggleArchiveConversation: (Conversation) -> Unit = {},
+    onToggleMuteConversation: (Conversation) -> Unit = {},
+    onUpdateGroupDetails: (Conversation, String, String, String, String?) -> Unit = { _, _, _, _, _ -> },
+    onAddMemberToGroup: (Conversation, UserProfile) -> Unit = { _, _ -> },
+    onRemoveMemberFromGroup: (Conversation, String) -> Unit = { _, _ -> },
+    onSetGroupMemberRole: (Conversation, String, String) -> Unit = { _, _, _ -> },
+    onLeaveGroup: (Conversation) -> Unit = {},
+    onCreateGroupPoll: (String, String, List<String>, Boolean, Boolean, Long) -> Unit = { _, _, _, _, _, _ -> },
+    onVotePoll: (GroupPoll, List<Int>) -> Unit = { _, _ -> },
+    onClosePoll: (GroupPoll) -> Unit = {},
+    onStartCollabPoem: (String, String, String, String) -> Unit = { _, _, _, _ -> },
+    onAddStanza: (CollaborativePoem, String) -> Unit = { _, _ -> },
+    onPostDailyQuestion: (String, String) -> Unit = { _, _ -> },
+    onAnswerDailyQuestion: (GroupDailyQuestion, String) -> Unit = { _, _ -> },
+    onShareToReadingRoom: (String, String, String, String, String, String) -> Unit = { _, _, _, _, _, _ -> },
+    onCreateGroupEvent: (Conversation, String, String, String, String) -> Unit = { _, _, _, _, _ -> },
+    onToggleEventRsvp: (GroupEvent) -> Unit = {},
+    onRequestMessageToPoem: (Conversation, DirectMessage) -> Unit = { _, _ -> },
+    onRespondPoemRequest: (PoemPermissionRequest, Boolean) -> Unit = { _, _ -> },
+    onOpenPoemDraftFromMessage: (String) -> Unit = {},
+    onReportUser: (String) -> Unit,
+    onReportGroup: (Conversation) -> Unit = {},
+    onCopyFeedback: () -> Unit = {}
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var showNewChatPicker by remember { mutableStateOf(false) }
+    var showCreateGroupDialog by remember { mutableStateOf(false) }
+    var showJoinGroupDialog by remember { mutableStateOf(false) }
     var showSharePoemPicker by remember { mutableStateOf(false) }
+    var inboxFilter by remember { mutableStateOf("All") }
     var inboxSearch by remember { mutableStateOf("") }
     var previewSharedMsg by remember { mutableStateOf<DirectMessage?>(null) }
 
     val conversationsList = (conversationsState as? UiState.Success)?.data ?: emptyList()
 
     if (selectedConversation != null) {
+        BackHandler { onSelectConversation(null) }
+
         val liveConv = conversationsList.firstOrNull { it.id == selectedConversation.id } ?: selectedConversation
-        val otherUid = liveConv.participantIds.firstOrNull { it != currentUserId }.orEmpty()
-        val otherWriter = writersById[otherUid] ?: writers.firstOrNull { it.userId == otherUid }
-        val otherName = otherWriter?.displayName
-            ?: liveConv.participantNames[otherUid]
-            ?: "Writer"
-        val isOtherOnline = otherUid in onlineWriterIds || (otherWriter?.isCurrentlyOnline() == true)
-        val isOtherTyping = otherUid in liveConv.typingBy
-        val isBlocked = liveConv.blockedBy.isNotEmpty()
-        val blockedByMe = currentUserId in liveConv.blockedBy
-        var draft by remember { mutableStateOf("") }
+        val isGroup = liveConv.isGroup()
+        val otherUid = if (isGroup) "" else liveConv.participantIds.firstOrNull { it != currentUserId }.orEmpty()
+        val otherWriter = if (otherUid.isNotBlank()) writersById[otherUid] ?: writers.firstOrNull { it.userId == otherUid } else null
+        val threadTitle = liveConv.displayTitle(currentUserId, writersById)
+
+        val typists = liveConv.typingBy.filter { it != currentUserId }.mapNotNull { uid ->
+            writersById[uid]?.displayName ?: liveConv.participantNames[uid]
+        }
+        val isOtherOnline = !isGroup && (otherUid in onlineWriterIds || (otherWriter?.isCurrentlyOnline() == true))
+        val isBlocked = !isGroup && liveConv.blockedBy.isNotEmpty()
+        val blockedByMe = !isGroup && currentUserId in liveConv.blockedBy
+        val isPinnedChat = currentUserId in liveConv.pinnedBy
+        val isArchivedChat = currentUserId in liveConv.archivedBy
+        val isMutedChat = currentUserId in liveConv.mutedBy
+
+        var draft by remember(liveConv.id) { mutableStateOf("") }
+        var showThreadSearch by remember { mutableStateOf(false) }
+        var threadSearchQuery by remember { mutableStateOf("") }
+        var showHeaderMenu by remember { mutableStateOf(false) }
+        var showGroupInfo by remember { mutableStateOf(false) }
+        var showMediaGallery by remember { mutableStateOf(false) }
+        var showCreatePoll by remember { mutableStateOf(false) }
+        var showCreativeHub by remember { mutableStateOf(false) }
+        var showVoicePoetryRecorder by remember { mutableStateOf(false) }
+        var showPollsStrip by remember(liveConv.id) { mutableStateOf(true) }
+
+        var replyingTo by remember { mutableStateOf<DirectMessage?>(null) }
+        var activeActionMessage by remember { mutableStateOf<DirectMessage?>(null) }
+        val mentionedUsers = remember(liveConv.id) { mutableStateListOf<UserProfile>() }
+        var showMentionPicker by remember { mutableStateOf(false) }
+
         var attachedPost by remember { mutableStateOf<Post?>(null) }
+        var pendingImageBase64 by remember { mutableStateOf<String?>(null) }
+        var pendingVideoThumbBase64 by remember { mutableStateOf<String?>(null) }
+        var pendingVideoUri by remember { mutableStateOf<String?>(null) }
+        var pendingVideoDurationSec by remember { mutableLongStateOf(0L) }
+        var pendingDocument by remember { mutableStateOf<DocumentAttachment?>(null) }
+        var isProcessingMedia by remember { mutableStateOf(false) }
+
+        val voiceRecorder = remember(context) { VoiceNoteRecorder(context) }
+        val voicePlayer = remember { VoiceNotePlayer() }
+        var isRecordingVoice by remember { mutableStateOf(false) }
+        var recordingElapsedSec by remember { mutableLongStateOf(0L) }
+        var pendingVoiceBase64 by remember { mutableStateOf<String?>(null) }
+        var pendingVoiceDurationSec by remember { mutableLongStateOf(0L) }
+        var playingAudioId by remember { mutableStateOf<String?>(null) }
+        var playingProgress by remember { mutableFloatStateOf(0f) }
+        var mediaError by remember { mutableStateOf<String?>(null) }
+
+        var editingMessagePair by remember { mutableStateOf<Pair<DirectMessage, Boolean>?>(null) }
+        var fullscreenImageBase64 by remember { mutableStateOf<String?>(null) }
+        var previewTextDoc by remember { mutableStateOf<Pair<String, String>?>(null) }
+
         val listState = rememberLazyListState()
+
+        val startRecordingAction: () -> Unit = {
+            voicePlayer.stop()
+            playingAudioId = null
+            pendingVoiceBase64 = null
+            mediaError = null
+            voiceRecorder.startRecording()
+                .onSuccess {
+                    recordingElapsedSec = 0L
+                    isRecordingVoice = true
+                }
+                .onFailure { err ->
+                    isRecordingVoice = false
+                    mediaError = err.localizedMessage ?: "Could not start microphone recording."
+                }
+        }
+
+        val audioPermissionLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.RequestPermission()
+        ) { granted ->
+            if (granted) startRecordingAction()
+            else mediaError = "Microphone permission is required to record audio."
+        }
+
+        val photoPicker = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.PickVisualMedia()
+        ) { uri: Uri? ->
+            if (uri != null) {
+                scope.launch {
+                    isProcessingMedia = true
+                    mediaError = null
+                    val encoded = MediaUtils.uriToCompressedBase64(context, uri, maxDim = 900, quality = 70)
+                    if (encoded != null) {
+                        pendingImageBase64 = encoded
+                        pendingVideoUri = null
+                        pendingVideoThumbBase64 = null
+                        pendingDocument = null
+                    } else {
+                        mediaError = "Could not process selected photo."
+                    }
+                    isProcessingMedia = false
+                }
+            }
+        }
+
+        val videoPicker = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.PickVisualMedia()
+        ) { uri: Uri? ->
+            if (uri != null) {
+                scope.launch {
+                    isProcessingMedia = true
+                    mediaError = null
+                    val meta = MediaUtils.processPickedVideo(context, uri)
+                    if (!meta.localUri.isNullOrBlank()) {
+                        pendingVideoUri = meta.localUri
+                        pendingVideoThumbBase64 = meta.thumbnailBase64
+                        pendingVideoDurationSec = meta.durationSec
+                        pendingImageBase64 = null
+                        pendingDocument = null
+                    } else {
+                        mediaError = "Could not process selected video."
+                    }
+                    isProcessingMedia = false
+                }
+            }
+        }
+
+        val documentPicker = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.OpenDocument()
+        ) { uri: Uri? ->
+            if (uri != null) {
+                scope.launch {
+                    isProcessingMedia = true
+                    mediaError = null
+                    MediaUtils.readDocumentAttachment(context, uri)
+                        .onSuccess { doc ->
+                            pendingDocument = doc
+                            pendingImageBase64 = null
+                            pendingVideoUri = null
+                            pendingVideoThumbBase64 = null
+                        }
+                        .onFailure { err ->
+                            mediaError = err.localizedMessage ?: "Could not attach document."
+                        }
+                    isProcessingMedia = false
+                }
+            }
+        }
+
+        LaunchedEffect(isRecordingVoice) {
+            if (isRecordingVoice) {
+                while (isRecordingVoice) {
+                    delay(500L)
+                    recordingElapsedSec += 1L
+                    if (recordingElapsedSec >= 88L) {
+                        isRecordingVoice = false
+                        val result = voiceRecorder.stopAndEncodeAsync()
+                        if (result != null) {
+                            pendingVoiceBase64 = result.first
+                            pendingVoiceDurationSec = result.second
+                        }
+                    }
+                }
+            }
+        }
+
+        LaunchedEffect(playingAudioId) {
+            while (playingAudioId != null) {
+                playingProgress = voicePlayer.currentProgressFraction()
+                if (voicePlayer.currentPlayingId == null) {
+                    playingAudioId = null
+                    playingProgress = 0f
+                }
+                delay(180L)
+            }
+        }
 
         LaunchedEffect(liveConv.id, liveConv.unreadBy) {
             if (currentUserId in liveConv.unreadBy) {
@@ -132,8 +419,9 @@ fun MessagesScreen(
             }
         }
 
-        LaunchedEffect(messages.size) {
+        LaunchedEffect(liveConv.id, messages.size) {
             if (messages.isNotEmpty()) {
+                onMarkMessagesSeen(liveConv, messages)
                 listState.animateScrollToItem(messages.lastIndex)
             }
         }
@@ -152,15 +440,33 @@ fun MessagesScreen(
         DisposableEffect(liveConv.id) {
             onDispose {
                 onSetTypingStatus(liveConv, false)
+                voiceRecorder.release()
+                voicePlayer.stop()
             }
         }
 
+        val displayedMessages = remember(messages, threadSearchQuery) {
+            val q = threadSearchQuery.trim().lowercase()
+            if (q.isEmpty()) messages
+            else messages.filter {
+                it.text.lowercase().contains(q) ||
+                    it.senderName.lowercase().contains(q) ||
+                    (it.documentName?.lowercase()?.contains(q) == true) ||
+                    (it.voiceTitle?.lowercase()?.contains(q) == true)
+            }
+        }
+
+        val pinnedMsg = remember(messages, liveConv.pinnedMessageId) {
+            messages.firstOrNull { it.id == liveConv.pinnedMessageId } ?: messages.lastOrNull { it.pinned }
+        }
+
         Column(modifier = Modifier.fillMaxSize()) {
+            // Top Thread Header
             Surface(tonalElevation = 2.dp) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                        .padding(horizontal = 4.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(onClick = { onSelectConversation(null) }) {
@@ -170,40 +476,56 @@ fun MessagesScreen(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(12.dp))
-                            .clickable(enabled = otherUid.isNotBlank()) { onAuthorClick(otherUid) }
+                            .clickable {
+                                if (isGroup) showGroupInfo = true
+                                else if (otherUid.isNotBlank()) onAuthorClick(otherUid)
+                            }
                             .padding(vertical = 2.dp, horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        WriterAvatar(
-                            displayName = otherName,
-                            avatarKey = otherWriter?.avatarKey ?: "quill_navy",
-                            avatarData = otherWriter?.avatarData,
-                            sizeDp = 40,
-                            isOnline = isOtherOnline
-                        )
+                        if (isGroup) {
+                            val gBmp = MediaUtils.rememberBase64Bitmap(liveConv.groupAvatarData)
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(LavenderAccent.copy(alpha = 0.22f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (gBmp != null) {
+                                    Image(bitmap = gBmp.asImageBitmap(), contentDescription = threadTitle, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+                                } else {
+                                    Icon(Icons.Default.Group, contentDescription = threadTitle, tint = LavenderAccent)
+                                }
+                            }
+                        } else {
+                            WriterAvatar(
+                                displayName = threadTitle,
+                                avatarKey = otherWriter?.avatarKey ?: "quill_navy",
+                                avatarData = otherWriter?.avatarData,
+                                sizeDp = 40,
+                                isOnline = isOtherOnline
+                            )
+                        }
                         Spacer(Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = otherName,
-                                style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            val presenceSubtitle = when {
+                            Text(threadTitle, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            val subtitle = when {
                                 isBlocked -> "Blocked conversation"
-                                isOtherTyping -> "Typing..."
+                                typists.isNotEmpty() -> if (isGroup) "${typists.joinToString(", ")} typing..." else "Typing..."
+                                isGroup -> "${liveConv.participantIds.size} members • Tap for Group Info"
                                 otherWriter != null -> {
                                     val base = otherWriter.lastSeenLabel()
                                     if (otherWriter.activityStatus.isNotBlank()) "$base • ${otherWriter.activityStatus}" else base
                                 }
-                                else -> "Tap to view writer profile"
+                                else -> "Tap to view profile"
                             }
                             Text(
-                                text = presenceSubtitle,
+                                text = subtitle,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = when {
                                     isBlocked -> MaterialTheme.colorScheme.error
-                                    isOtherTyping -> LavenderAccent
+                                    typists.isNotEmpty() -> LavenderAccent
                                     isOtherOnline -> EmeraldSuccess
                                     else -> MaterialTheme.colorScheme.onSurfaceVariant
                                 },
@@ -212,24 +534,165 @@ fun MessagesScreen(
                             )
                         }
                     }
-                    if (otherWriter != null && otherUid !in friendIds && otherUid !in pendingOutgoingIds && otherUid !in incomingRequestIds) {
-                        IconButton(onClick = { onAddFriend(otherWriter) }) {
-                            Icon(
-                                imageVector = Icons.Default.PersonAdd,
-                                contentDescription = "Add Friend",
-                                tint = LavenderAccent
-                            )
+
+                    IconButton(onClick = { showThreadSearch = !showThreadSearch }) {
+                        Icon(Icons.Default.Search, contentDescription = "Search messages", tint = if (showThreadSearch) LavenderAccent else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (isGroup) {
+                        IconButton(onClick = { showCreativeHub = true }, modifier = Modifier.testTag("group_creative_hub_button")) {
+                            Icon(Icons.Default.AutoAwesome, contentDescription = "Literary Group Studio", tint = LiteraryGold)
                         }
                     }
-                    IconButton(onClick = { onToggleBlock(liveConv) }) {
-                        Icon(
-                            imageVector = Icons.Default.Block,
-                            contentDescription = if (blockedByMe) "Unblock user" else "Block user",
-                            tint = if (blockedByMe) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                    IconButton(onClick = { showMediaGallery = true }) {
+                        Icon(Icons.Default.Collections, contentDescription = "Media gallery", tint = LavenderAccent)
+                    }
+                    Box {
+                        IconButton(onClick = { showHeaderMenu = true }) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "More chat options")
+                        }
+                        DropdownMenu(expanded = showHeaderMenu, onDismissRequest = { showHeaderMenu = false }) {
+                            if (isGroup) {
+                                DropdownMenuItem(
+                                    text = { Text("Group Info, Roles & Link") },
+                                    leadingIcon = { Icon(Icons.Default.Group, null) },
+                                    onClick = { showHeaderMenu = false; showGroupInfo = true }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Create Group Poll") },
+                                    leadingIcon = { Icon(Icons.Default.HowToVote, null) },
+                                    onClick = { showHeaderMenu = false; showCreatePoll = true }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Literary Studio (Poems, QOTD, Events)") },
+                                    leadingIcon = { Icon(Icons.Default.AutoAwesome, null) },
+                                    onClick = { showHeaderMenu = false; showCreativeHub = true }
+                                )
+                            } else if (otherWriter != null && otherUid !in friendIds && otherUid !in pendingOutgoingIds && otherUid !in incomingRequestIds) {
+                                DropdownMenuItem(
+                                    text = { Text("Add Friend") },
+                                    leadingIcon = { Icon(Icons.Default.PersonAdd, null) },
+                                    onClick = { showHeaderMenu = false; onAddFriend(otherWriter) }
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text(if (isPinnedChat) "Unpin Chat" else "Pin Chat") },
+                                leadingIcon = { Icon(Icons.Default.PushPin, null) },
+                                onClick = { showHeaderMenu = false; onTogglePinConversation(liveConv) }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (isMutedChat) "Unmute Notifications" else "Mute Notifications") },
+                                leadingIcon = { Icon(Icons.Default.NotificationsOff, null) },
+                                onClick = { showHeaderMenu = false; onToggleMuteConversation(liveConv) }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (isArchivedChat) "Unarchive Chat" else "Archive Chat") },
+                                leadingIcon = { Icon(Icons.Default.Archive, null) },
+                                onClick = { showHeaderMenu = false; onToggleArchiveConversation(liveConv) }
+                            )
+                            if (isGroup) {
+                                DropdownMenuItem(
+                                    text = { Text("Report Group") },
+                                    leadingIcon = { Icon(Icons.Default.Flag, null) },
+                                    onClick = { showHeaderMenu = false; onReportGroup(liveConv) }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Leave Group", color = MaterialTheme.colorScheme.error) },
+                                    leadingIcon = { Icon(Icons.Default.DeleteOutline, null, tint = MaterialTheme.colorScheme.error) },
+                                    onClick = { showHeaderMenu = false; onLeaveGroup(liveConv) }
+                                )
+                            } else {
+                                DropdownMenuItem(
+                                    text = { Text(if (blockedByMe) "Unblock User" else "Block User") },
+                                    leadingIcon = { Icon(Icons.Default.Block, null) },
+                                    onClick = { showHeaderMenu = false; onToggleBlock(liveConv) }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Report User") },
+                                    leadingIcon = { Icon(Icons.Default.Flag, null) },
+                                    onClick = { showHeaderMenu = false; onReportUser(otherUid) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (showThreadSearch) {
+                OutlinedTextField(
+                    value = threadSearchQuery,
+                    onValueChange = { threadSearchQuery = it },
+                    placeholder = { Text("Search messages in this conversation...") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (threadSearchQuery.isNotEmpty()) {
+                            IconButton(onClick = { threadSearchQuery = "" }) {
+                                Icon(Icons.Default.Close, contentDescription = "Clear search")
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+            }
+
+            if (isGroup && liveConv.groupAnnouncement.isNotBlank()) {
+                Surface(color = LavenderAccent.copy(alpha = 0.14f), modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = "📢 ${liveConv.groupAnnouncement}",
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            pinnedMsg?.let { pm ->
+                Surface(
+                    color = LiteraryGold.copy(alpha = 0.14f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.PushPin, contentDescription = null, tint = LiteraryGold, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Pinned (${pm.senderName}): ${pm.text}",
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
                     }
-                    IconButton(onClick = { onReportUser(otherUid) }) {
-                        Icon(Icons.Default.Flag, contentDescription = "Report user")
+                }
+            }
+
+            if (isGroup && groupPolls.isNotEmpty()) {
+                Surface(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f), modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Active Group Polls (${groupPolls.size})", style = MaterialTheme.typography.labelLarge, color = LavenderAccent)
+                            TextButton(onClick = { showPollsStrip = !showPollsStrip }) {
+                                Text(if (showPollsStrip) "Collapse" else "Expand")
+                            }
+                        }
+                        if (showPollsStrip) {
+                            GroupPollCard(
+                                poll = groupPolls.first(),
+                                currentUserId = currentUserId,
+                                canClose = groupPolls.first().creatorId == currentUserId || liveConv.isGroupStaff(currentUserId),
+                                onVote = { indices -> onVotePoll(groupPolls.first(), indices) },
+                                onClosePoll = { onClosePoll(groupPolls.first()) }
+                            )
+                        }
                     }
                 }
             }
@@ -239,113 +702,360 @@ fun MessagesScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp),
-                contentPadding = PaddingValues(vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(horizontal = 12.dp),
+                contentPadding = PaddingValues(vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (messages.isEmpty()) {
+                if (displayedMessages.isEmpty()) {
                     item {
                         Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 24.dp),
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text("Start your literary conversation with $otherName", style = MaterialTheme.typography.titleSmall)
-                            Row(
-                                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                listOf(
-                                    "Kumusta! Loved your latest poem ✨",
-                                    "Open for a poetry collab?",
-                                    "Greetings from ANGELRYN!"
-                                ).forEach { icebreaker ->
-                                    AssistChip(
-                                        onClick = { onSendMessage(liveConv, icebreaker, null) },
-                                        label = { Text(icebreaker) }
-                                    )
-                                }
-                            }
+                            Text(
+                                text = if (threadSearchQuery.isNotBlank()) "No messages match \"$threadSearchQuery\""
+                                else if (isGroup) "Welcome to $threadTitle! Share verses, polls, or Voice Poetry."
+                                else "Start your literary conversation with $threadTitle",
+                                style = MaterialTheme.typography.titleSmall
+                            )
                         }
                     }
                 }
 
-                items(messages, key = { it.id }) { msg ->
+                items(displayedMessages, key = { it.id }) { msg ->
                     val isMine = msg.senderId == currentUserId
                     val isLastItem = messages.lastOrNull()?.id == msg.id
-                    val isSeen = isMine && isLastItem && liveConv.lastSenderId == currentUserId && otherUid !in liveConv.unreadBy
+                    val senderProfile = writersById[msg.senderId]
+                    val senderUsername = msg.senderUsername.ifBlank { senderProfile?.username.orEmpty() }
+                    val senderDisplay = msg.senderName.ifBlank { senderProfile?.displayName ?: "Writer" }
+                    val seenOthersCount = msg.readBy.count { it != msg.senderId }
+                    val isSeenSingle = !isGroup && (otherUid in msg.readBy || (isMine && isLastItem && liveConv.lastSenderId == currentUserId && otherUid !in liveConv.unreadBy))
                     val msgTime = msg.createdAt.relativeTimeLabel()
+                    val decodedPhoto = MediaUtils.rememberBase64Bitmap(msg.mediaData)
+                    val isVoicePlaying = playingAudioId == msg.id
 
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalAlignment = if (isMine) Alignment.End else Alignment.Start
                     ) {
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
+                            verticalAlignment = Alignment.Bottom,
                             horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start
                         ) {
-                            if (isMine) {
-                                IconButton(
-                                    onClick = { onDeleteMessage(liveConv.id, msg.id) },
-                                    modifier = Modifier.size(28.dp)
+                            if (!isMine) {
+                                Box(
+                                    modifier = Modifier
+                                        .clickable(enabled = msg.senderId.isNotBlank()) { onAuthorClick(msg.senderId) }
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.DeleteOutline,
-                                        contentDescription = "Unsend message",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                                        modifier = Modifier.size(16.dp)
+                                    WriterAvatar(
+                                        displayName = senderDisplay,
+                                        avatarKey = msg.senderAvatarKey.ifBlank { senderProfile?.avatarKey ?: "quill_navy" },
+                                        avatarData = msg.senderAvatarData ?: senderProfile?.avatarData,
+                                        sizeDp = 32,
+                                        isOnline = senderProfile?.isCurrentlyOnline() == true
                                     )
                                 }
+                                Spacer(Modifier.width(8.dp))
                             }
-                            Surface(
-                                modifier = Modifier.widthIn(max = 290.dp),
-                                shape = RoundedCornerShape(18.dp),
-                                color = if (isMine) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
+
+                            Column(
+                                horizontalAlignment = if (isMine) Alignment.End else Alignment.Start
                             ) {
-                                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                                    if (!msg.sharedPostTitle.isNullOrBlank()) {
-                                        Surface(
-                                            shape = RoundedCornerShape(12.dp),
-                                            color = if (isMine) Color(0x28FFFFFF) else MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(bottom = 6.dp)
-                                                .clickable { previewSharedMsg = msg }
-                                        ) {
-                                            Column(modifier = Modifier.padding(8.dp)) {
-                                                Text(
-                                                    text = "📜 ${msg.sharedPostTitle}",
-                                                    style = MaterialTheme.typography.labelLarge,
-                                                    color = if (isMine) MaterialTheme.colorScheme.onPrimary else LavenderAccent
-                                                )
-                                                if (!msg.sharedPostExcerpt.isNullOrBlank()) {
+                                // Show sender name & @username above incoming / group messages
+                                if (!isMine || isGroup) {
+                                    Text(
+                                        text = if (senderUsername.isNotBlank()) "$senderDisplay • @$senderUsername" else senderDisplay,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = LavenderAccent,
+                                        modifier = Modifier
+                                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                                            .clickable(enabled = msg.senderId.isNotBlank()) { onAuthorClick(msg.senderId) }
+                                    )
+                                }
+
+                                Surface(
+                                    modifier = Modifier
+                                        .widthIn(max = 290.dp)
+                                        .clickable { activeActionMessage = msg },
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = if (isMine) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        if (!msg.replyToText.isNullOrBlank()) {
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = if (isMine) Color(0x28FFFFFF) else MaterialTheme.colorScheme.surface.copy(alpha = 0.7f)
+                                            ) {
+                                                Column(modifier = Modifier.fillMaxWidth().padding(7.dp)) {
                                                     Text(
-                                                        text = msg.sharedPostExcerpt,
+                                                        text = "↩ Replying to ${msg.replyToSenderName ?: "Writer"}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (isMine) PureWhite else LavenderAccent
+                                                    )
+                                                    Text(
+                                                        text = msg.replyToText,
                                                         style = MaterialTheme.typography.bodySmall,
-                                                        fontStyle = FontStyle.Italic,
-                                                        maxLines = 3,
+                                                        maxLines = 2,
                                                         overflow = TextOverflow.Ellipsis,
-                                                        color = if (isMine) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.9f)
-                                                        else MaterialTheme.colorScheme.onSurfaceVariant
+                                                        color = if (isMine) PureWhite.copy(alpha = 0.9f) else MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
                                                 }
                                             }
                                         }
+
+                                        if (!msg.sharedPostTitle.isNullOrBlank()) {
+                                            Surface(
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = if (isMine) Color(0x28FFFFFF) else MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
+                                                modifier = Modifier.fillMaxWidth().clickable { previewSharedMsg = msg }
+                                            ) {
+                                                Column(modifier = Modifier.padding(8.dp)) {
+                                                    Text("📜 ${msg.sharedPostTitle}", style = MaterialTheme.typography.labelLarge, color = if (isMine) MaterialTheme.colorScheme.onPrimary else LavenderAccent)
+                                                    if (!msg.sharedPostExcerpt.isNullOrBlank()) {
+                                                        Text(
+                                                            text = msg.sharedPostExcerpt,
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            fontStyle = FontStyle.Italic,
+                                                            maxLines = 3,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        if (msg.messageType == "VIDEO") {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 120.dp, max = 200.dp)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(DeepNavy)
+                                                    .clickable {
+                                                        msg.mediaUri?.let { uriStr ->
+                                                            runCatching {
+                                                                val intent = Intent(Intent.ACTION_VIEW).apply {
+                                                                    setDataAndType(Uri.parse(uriStr), "video/*")
+                                                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                                                }
+                                                                context.startActivity(intent)
+                                                            }.onFailure {
+                                                                mediaError = "Video saved locally by sender; no compatible player found."
+                                                            }
+                                                        }
+                                                    },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                if (decodedPhoto != null) {
+                                                    Image(
+                                                        bitmap = decodedPhoto.asImageBitmap(),
+                                                        contentDescription = "Video preview",
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier.matchParentSize()
+                                                    )
+                                                }
+                                                Surface(shape = CircleShape, color = DeepNavy.copy(alpha = 0.72f)) {
+                                                    Icon(Icons.Default.PlayArrow, contentDescription = "Play video", tint = PureWhite, modifier = Modifier.padding(10.dp))
+                                                }
+                                                Surface(
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = DeepNavy.copy(alpha = 0.85f),
+                                                    modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "🎬 ${msg.audioDurationSec.formatMmSs()}",
+                                                        color = PureWhite,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
+                                        } else if (decodedPhoto != null) {
+                                            Image(
+                                                bitmap = decodedPhoto.asImageBitmap(),
+                                                contentDescription = "Messenger picture attachment",
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 120.dp, max = 220.dp)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .clickable { fullscreenImageBase64 = msg.mediaData }
+                                            )
+                                        }
+
+                                        if (msg.messageType == "DOCUMENT" && !msg.documentData.isNullOrBlank()) {
+                                            Surface(
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = if (isMine) Color(0x28FFFFFF) else MaterialTheme.colorScheme.surface.copy(alpha = 0.75f),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                                        Icon(Icons.Default.AttachFile, null, tint = if (isMine) PureWhite else LavenderAccent, modifier = Modifier.size(18.dp))
+                                                        Spacer(Modifier.width(6.dp))
+                                                        Text(
+                                                            text = msg.documentName ?: "Document",
+                                                            style = MaterialTheme.typography.labelLarge,
+                                                            color = if (isMine) PureWhite else MaterialTheme.colorScheme.onSurface,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.weight(1f)
+                                                        )
+                                                    }
+                                                    val textPreview = MediaUtils.decodeDocumentTextPreview(msg.documentData, msg.documentMimeType)
+                                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                        TextButton(
+                                                            onClick = {
+                                                                scope.launch {
+                                                                    MediaUtils.saveDocumentToDownloads(
+                                                                        context,
+                                                                        msg.documentName ?: "document",
+                                                                        msg.documentMimeType ?: "application/octet-stream",
+                                                                        msg.documentData
+                                                                    ).onSuccess { savedName ->
+                                                                        mediaError = null
+                                                                    }.onFailure { err ->
+                                                                        mediaError = err.localizedMessage
+                                                                    }
+                                                                }
+                                                            }
+                                                        ) { Text("Save / Open", color = if (isMine) PureWhite else LavenderAccent) }
+                                                        if (textPreview != null) {
+                                                            TextButton(onClick = { previewTextDoc = (msg.documentName ?: "Document") to textPreview }) {
+                                                                Text("Preview", color = if (isMine) PureWhite else LavenderAccent)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        if ((msg.messageType == "VOICE" || msg.messageType == "VOICE_POETRY") && !msg.audioData.isNullOrBlank()) {
+                                            Surface(
+                                                shape = RoundedCornerShape(14.dp),
+                                                color = if (isMine) Color(0x28FFFFFF) else MaterialTheme.colorScheme.surface.copy(alpha = 0.75f),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                                                    if (msg.messageType == "VOICE_POETRY" && !msg.voiceTitle.isNullOrBlank()) {
+                                                        Text(
+                                                            text = "🎙️ Voice Poetry: ${msg.voiceTitle}",
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            color = if (isMine) LiteraryGold else LavenderAccent,
+                                                            fontWeight = FontWeight.Bold
+                                                        )
+                                                        Spacer(Modifier.height(4.dp))
+                                                    }
+                                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                        IconButton(
+                                                            onClick = {
+                                                                scope.launch {
+                                                                    val nowPlaying = voicePlayer.playOrPauseAsync(
+                                                                        context = context,
+                                                                        id = msg.id,
+                                                                        base64Audio = msg.audioData,
+                                                                        onCompletion = { playingAudioId = null; playingProgress = 0f },
+                                                                        onError = { err -> mediaError = err }
+                                                                    )
+                                                                    playingAudioId = if (nowPlaying) msg.id else null
+                                                                }
+                                                            },
+                                                            modifier = Modifier.minimumInteractiveComponentSize()
+                                                        ) {
+                                                            Box(
+                                                                modifier = Modifier.size(34.dp).clip(CircleShape)
+                                                                    .background(if (isMine) PureWhite.copy(alpha = 0.25f) else LavenderAccent),
+                                                                contentAlignment = Alignment.Center
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = if (isVoicePlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                                                    contentDescription = if (isVoicePlaying) "Pause audio" else "Play audio",
+                                                                    tint = PureWhite,
+                                                                    modifier = Modifier.size(18.dp)
+                                                                )
+                                                            }
+                                                        }
+                                                        Column(modifier = Modifier.weight(1f)) {
+                                                            LinearProgressIndicator(
+                                                                progress = { if (isVoicePlaying) playingProgress else 0f },
+                                                                modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(4.dp)),
+                                                                color = if (isMine) PureWhite else LavenderAccent
+                                                            )
+                                                            Spacer(Modifier.height(3.dp))
+                                                            Text(
+                                                                text = "🎤 ${msg.audioDurationSec.formatMmSs()}",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = if (isMine) PureWhite else MaterialTheme.colorScheme.onSurfaceVariant
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        if (msg.text.isNotBlank() &&
+                                            !(msg.messageType == "VOICE" && msg.text.startsWith("🎤 Voice note")) &&
+                                            !(msg.messageType == "IMAGE" && msg.text == "📷 Sent a photo") &&
+                                            !(msg.messageType == "VIDEO" && msg.text.startsWith("🎬 Sent a video")) &&
+                                            !(msg.messageType == "DOCUMENT" && msg.text.startsWith("📎 "))
+                                        ) {
+                                            Text(
+                                                text = msg.text,
+                                                color = if (isMine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                style = MaterialTheme.typography.bodyMedium
+                                            )
+                                        }
+
+                                        val metaFooter = buildString {
+                                            if (msgTime.isNotBlank()) append(msgTime)
+                                            if (msg.edited) append(" • Edited")
+                                            if (isMine) {
+                                                when {
+                                                    isGroup && seenOthersCount > 0 -> append(" • Seen by $seenOthersCount")
+                                                    isSeenSingle -> append(" • Seen")
+                                                    else -> append(" • Delivered")
+                                                }
+                                            }
+                                        }
+                                        if (metaFooter.isNotBlank()) {
+                                            Text(
+                                                text = metaFooter,
+                                                color = if (isMine) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.72f)
+                                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
+                                        }
                                     }
-                                    Text(
-                                        text = msg.text,
-                                        color = if (isMine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        style = MaterialTheme.typography.bodyMedium
-                                    )
-                                    if (msgTime.isNotBlank()) {
-                                        Text(
-                                            text = if (isSeen) "$msgTime • Seen" else msgTime,
-                                            color = if (isMine) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.72f)
-                                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-                                            style = MaterialTheme.typography.labelSmall
-                                        )
+                                }
+
+                                // Emoji Reactions pills + quick tap row
+                                if (msg.reactions.isNotEmpty()) {
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier.padding(top = 3.dp)
+                                    ) {
+                                        msg.reactions.forEach { (emoji, usersWhoReacted) ->
+                                            if (usersWhoReacted.isNotEmpty()) {
+                                                val mine = currentUserId in usersWhoReacted
+                                                Surface(
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    color = if (mine) LavenderAccent.copy(alpha = 0.25f) else MaterialTheme.colorScheme.surfaceVariant,
+                                                    border = if (mine) BorderStroke(1.dp, LavenderAccent) else null,
+                                                    modifier = Modifier.clickable { onToggleReaction(liveConv.id, msg, emoji) }
+                                                ) {
+                                                    Text(
+                                                        text = "$emoji ${usersWhoReacted.size}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -357,67 +1067,311 @@ fun MessagesScreen(
             if (isBlocked) {
                 Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        text = if (blockedByMe) "You blocked this writer. Tap the block icon above to unblock."
+                        text = if (blockedByMe) "You blocked this conversation. Tap the menu above to unblock."
                         else "Messaging is currently disabled in this thread.",
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(12.dp)
                     )
                 }
             } else {
-                attachedPost?.let { post ->
+                mediaError?.let { err ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.weight(1f))
+                            IconButton(onClick = { mediaError = null }) {
+                                Icon(Icons.Default.Close, contentDescription = "Dismiss error", modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+
+                replyingTo?.let { rMsg ->
                     Surface(
                         color = MaterialTheme.colorScheme.secondaryContainer,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
                         shape = RoundedCornerShape(12.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Attaching: ${post.title.ifBlank { post.postType }}",
-                                style = MaterialTheme.typography.labelMedium,
-                                modifier = Modifier.weight(1f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                        Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.AutoMirrored.Filled.Reply, null, tint = LavenderAccent, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Replying to ${rMsg.senderName}", style = MaterialTheme.typography.labelMedium, color = LavenderAccent)
+                                Text(rMsg.text, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            TextButton(onClick = { replyingTo = null }) { Text("Cancel") }
+                        }
+                    }
+                }
+
+                attachedPost?.let { post ->
+                    Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), shape = RoundedCornerShape(12.dp)) {
+                        Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Attaching: ${post.title.ifBlank { post.postType }}", style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             TextButton(onClick = { attachedPost = null }) { Text("Remove") }
                         }
                     }
                 }
 
+                pendingImageBase64?.let { photoB64 ->
+                    val bmp = MediaUtils.rememberBase64Bitmap(photoB64)
+                    Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), shape = RoundedCornerShape(12.dp)) {
+                        Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (bmp != null) {
+                                Image(bitmap = bmp.asImageBitmap(), contentDescription = "Pending picture", contentScale = ContentScale.Crop, modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)))
+                            }
+                            Text("Photo ready to send", style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
+                            TextButton(onClick = { pendingImageBase64 = null }) { Text("Remove") }
+                        }
+                    }
+                }
+
+                pendingVideoUri?.let {
+                    Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), shape = RoundedCornerShape(12.dp)) {
+                        Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Videocam, null, tint = LavenderAccent)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Video attached (${pendingVideoDurationSec.formatMmSs()})", style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
+                            TextButton(onClick = { pendingVideoUri = null; pendingVideoThumbBase64 = null }) { Text("Remove") }
+                        }
+                    }
+                }
+
+                pendingDocument?.let { doc ->
+                    Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), shape = RoundedCornerShape(12.dp)) {
+                        Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.AttachFile, null, tint = LavenderAccent)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Document: ${doc.name} (${doc.sizeBytes / 1024} KB)", style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            TextButton(onClick = { pendingDocument = null }) { Text("Remove") }
+                        }
+                    }
+                }
+
+                if (isProcessingMedia) {
+                    Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Preparing attachment...", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+
+                if (isRecordingVoice) {
+                    val recSeconds = recordingElapsedSec / 2L
+                    Surface(
+                        color = RosePoetry.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, RosePoetry.copy(alpha = 0.5f)),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.GraphicEq, contentDescription = null, tint = RosePoetry)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Recording Voice • ${recSeconds.formatMmSs()} / 00:45", style = MaterialTheme.typography.labelLarge, color = RosePoetry)
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                TextButton(onClick = { voiceRecorder.release(); isRecordingVoice = false }) { Text("Cancel") }
+                                Button(
+                                    onClick = {
+                                        isRecordingVoice = false
+                                        scope.launch {
+                                            val encoded = voiceRecorder.stopAndEncodeAsync()
+                                            if (encoded != null) {
+                                                pendingVoiceBase64 = encoded.first
+                                                pendingVoiceDurationSec = encoded.second
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("messenger_stop_voice_button")
+                                ) {
+                                    Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Review")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                pendingVoiceBase64?.let { voiceB64 ->
+                    val isPreviewPlaying = playingAudioId == "draft_preview"
+                    Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                IconButton(
+                                    onClick = {
+                                        scope.launch {
+                                            val started = voicePlayer.playOrPauseAsync(context, "draft_preview", voiceB64, { playingAudioId = null; playingProgress = 0f }, { err -> mediaError = err })
+                                            playingAudioId = if (started) "draft_preview" else null
+                                        }
+                                    }
+                                ) {
+                                    Box(modifier = Modifier.size(36.dp).clip(CircleShape).background(LavenderAccent), contentAlignment = Alignment.Center) {
+                                        Icon(if (isPreviewPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, contentDescription = "Preview voice message", tint = PureWhite)
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Voice Note Ready (${pendingVoiceDurationSec.formatMmSs()})", style = MaterialTheme.typography.labelLarge)
+                                    LinearProgressIndicator(progress = { if (isPreviewPlaying) playingProgress else 0f }, modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(4.dp)))
+                                }
+                            }
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = {
+                                        voicePlayer.stop()
+                                        playingAudioId = null
+                                        pendingVoiceBase64 = null
+                                        val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                                        if (hasMic) startRecordingAction() else audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    },
+                                    modifier = Modifier.weight(1f).testTag("messenger_fix_voice_button")
+                                ) {
+                                    Icon(Icons.Default.Refresh, null, Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Fix Voice")
+                                }
+                                TextButton(onClick = { voicePlayer.stop(); playingAudioId = null; pendingVoiceBase64 = null }) { Text("Discard") }
+                                Button(
+                                    onClick = {
+                                        voicePlayer.stop()
+                                        playingAudioId = null
+                                        onSendMessage(
+                                            liveConv, draft, null, "VOICE", null, voiceB64, pendingVoiceDurationSec,
+                                            null, null, null, null, null, replyingTo, mentionedUsers.toList()
+                                        )
+                                        pendingVoiceBase64 = null
+                                        draft = ""
+                                        replyingTo = null
+                                        mentionedUsers.clear()
+                                    },
+                                    modifier = Modifier.testTag("messenger_send_voice_button")
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.Send, null, Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Send")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Attachment & Group Tools Strip
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(12.dp),
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(onClick = { showSharePoemPicker = true }) {
-                        Icon(
-                            imageVector = Icons.Default.AutoStories,
-                            contentDescription = "Share poem in Messenger",
-                            tint = LavenderAccent
-                        )
+                        Icon(Icons.Default.AutoStories, contentDescription = "Share poem", tint = LavenderAccent)
                     }
+                    IconButton(
+                        onClick = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                        modifier = Modifier.testTag("messenger_photo_button")
+                    ) {
+                        Icon(Icons.Default.Image, contentDescription = "Send picture", tint = LavenderAccent)
+                    }
+                    IconButton(
+                        onClick = { videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
+                        modifier = Modifier.testTag("messenger_video_button")
+                    ) {
+                        Icon(Icons.Default.Videocam, contentDescription = "Send video", tint = LavenderAccent)
+                    }
+                    IconButton(
+                        onClick = { documentPicker.launch(arrayOf("*/*")) },
+                        modifier = Modifier.testTag("messenger_document_button")
+                    ) {
+                        Icon(Icons.Default.AttachFile, contentDescription = "Send document", tint = LavenderAccent)
+                    }
+                    IconButton(
+                        onClick = {
+                            if (isRecordingVoice) {
+                                isRecordingVoice = false
+                                scope.launch {
+                                    val encoded = voiceRecorder.stopAndEncodeAsync()
+                                    if (encoded != null) {
+                                        pendingVoiceBase64 = encoded.first
+                                        pendingVoiceDurationSec = encoded.second
+                                    }
+                                }
+                            } else {
+                                val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                                if (hasMic) startRecordingAction() else audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                        },
+                        modifier = Modifier.testTag("messenger_voice_button")
+                    ) {
+                        Icon(Icons.Default.Mic, contentDescription = "Record voice", tint = if (isRecordingVoice) RosePoetry else LavenderAccent)
+                    }
+                    if (isGroup) {
+                        IconButton(onClick = { showVoicePoetryRecorder = true }) {
+                            Icon(Icons.Default.GraphicEq, contentDescription = "Record Voice Poetry", tint = LiteraryGold)
+                        }
+                        IconButton(onClick = { showCreatePoll = true }) {
+                            Icon(Icons.Default.HowToVote, contentDescription = "Create group poll", tint = LavenderAccent)
+                        }
+                        IconButton(onClick = { showMentionPicker = true }) {
+                            Icon(Icons.Default.AlternateEmail, contentDescription = "Mention member", tint = LavenderAccent)
+                        }
+                    }
+                }
+
+                // Compose Input Row
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     OutlinedTextField(
                         value = draft,
                         onValueChange = { draft = it },
-                        placeholder = { Text("Message $otherName...") },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("messenger_draft_input"),
+                        placeholder = { Text("Message $threadTitle...") },
+                        modifier = Modifier.weight(1f).testTag("messenger_draft_input"),
                         maxLines = 3
                     )
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(6.dp))
                     IconButton(
                         onClick = {
-                            if (draft.trim().isNotEmpty() || attachedPost != null) {
-                                onSendMessage(liveConv, draft, attachedPost)
+                            val hasPhoto = pendingImageBase64 != null
+                            val hasVideo = pendingVideoUri != null
+                            val hasDoc = pendingDocument != null
+                            if (hasPhoto || hasVideo || hasDoc || draft.trim().isNotEmpty() || attachedPost != null) {
+                                val mType = when {
+                                    hasVideo -> "VIDEO"
+                                    hasPhoto -> "IMAGE"
+                                    hasDoc -> "DOCUMENT"
+                                    else -> "TEXT"
+                                }
+                                onSendMessage(
+                                    liveConv,
+                                    draft,
+                                    attachedPost,
+                                    mType,
+                                    pendingImageBase64 ?: pendingVideoThumbBase64,
+                                    null,
+                                    pendingVideoDurationSec,
+                                    pendingVideoUri,
+                                    pendingDocument?.name,
+                                    pendingDocument?.mimeType,
+                                    pendingDocument?.base64Data,
+                                    null,
+                                    replyingTo,
+                                    mentionedUsers.toList()
+                                )
                                 draft = ""
                                 attachedPost = null
+                                pendingImageBase64 = null
+                                pendingVideoThumbBase64 = null
+                                pendingVideoUri = null
+                                pendingVideoDurationSec = 0L
+                                pendingDocument = null
+                                replyingTo = null
+                                mentionedUsers.clear()
                             }
                         },
                         modifier = Modifier.testTag("messenger_send_button")
@@ -428,45 +1382,239 @@ fun MessagesScreen(
             }
         }
 
-        if (showSharePoemPicker) {
+        // Message Actions Bottom Dialog (React, Reply, Pin, Message->Poem, Edit, Unsend)
+        activeActionMessage?.let { target ->
+            val isMine = target.senderId == currentUserId
+            val isLatest = messages.lastOrNull()?.id == target.id
             AlertDialog(
-                onDismissRequest = { showSharePoemPicker = false },
-                title = { Text("Share a Literary Piece") },
+                onDismissRequest = { activeActionMessage = null },
+                title = { Text("Message Options") },
                 text = {
-                    if (shareablePosts.isEmpty()) {
-                        Text("No poems or posts available to share yet.")
-                    } else {
-                        LazyColumn(
-                            modifier = Modifier.heightIn(max = 320.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(target.text, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            items(shareablePosts.take(15), key = { it.id }) { post ->
-                                Card(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            attachedPost = post
-                                            showSharePoemPicker = false
-                                        },
-                                    shape = RoundedCornerShape(12.dp)
-                                ) {
-                                    Column(modifier = Modifier.padding(10.dp)) {
-                                        Text(post.title.ifBlank { post.postType }, style = MaterialTheme.typography.titleSmall)
-                                        Text(
-                                            text = post.body,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                            style = MaterialTheme.typography.bodySmall
-                                        )
+                            MESSAGE_REACTION_EMOJIS.forEach { emoji ->
+                                OutlinedButton(
+                                    onClick = {
+                                        onToggleReaction(liveConv.id, target, emoji)
+                                        activeActionMessage = null
                                     }
+                                ) { Text(emoji) }
+                            }
+                        }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = { replyingTo = target; activeActionMessage = null }) { Text("Reply") }
+                            OutlinedButton(onClick = { onTogglePinMessage(liveConv, target); activeActionMessage = null }) {
+                                Text(if (target.pinned) "Unpin" else "Pin")
+                            }
+                            if (target.messageType == "TEXT" || target.text.isNotBlank()) {
+                                OutlinedButton(onClick = { onRequestMessageToPoem(liveConv, target); activeActionMessage = null }) {
+                                    Text("Message → Poem")
+                                }
+                            }
+                            if (isMine && target.messageType != "VOICE" && target.messageType != "VOICE_POETRY") {
+                                OutlinedButton(onClick = { editingMessagePair = target to isLatest; activeActionMessage = null }) {
+                                    Text("Edit")
+                                }
+                            }
+                            if (isMine) {
+                                OutlinedButton(onClick = { onDeleteMessage(liveConv.id, target.id, isLatest); activeActionMessage = null }) {
+                                    Text("Unsend", color = MaterialTheme.colorScheme.error)
                                 }
                             }
                         }
                     }
                 },
-                confirmButton = {
-                    TextButton(onClick = { showSharePoemPicker = false }) { Text("Close") }
+                confirmButton = { TextButton(onClick = { activeActionMessage = null }) { Text("Close") } }
+            )
+        }
+
+        if (showMentionPicker && isGroup) {
+            AlertDialog(
+                onDismissRequest = { showMentionPicker = false },
+                title = { Text("Mention Group Member") },
+                text = {
+                    LazyColumn(modifier = Modifier.heightIn(max = 260.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(liveConv.participantIds.filter { it != currentUserId }, key = { "m_$it" }) { uid ->
+                            val w = writersById[uid] ?: UserProfile(userId = uid, displayName = liveConv.participantNames[uid] ?: "Writer", username = "writer")
+                            Row(
+                                modifier = Modifier.fillMaxWidth().clickable {
+                                    draft = if (draft.isBlank()) "@${w.username} " else "$draft @${w.username} "
+                                    if (mentionedUsers.none { it.userId == w.userId }) mentionedUsers.add(w)
+                                    showMentionPicker = false
+                                }.padding(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                WriterAvatar(displayName = w.displayName, avatarKey = w.avatarKey, avatarData = w.avatarData, sizeDp = 32)
+                                Spacer(Modifier.width(8.dp))
+                                Text("${w.displayName} (@${w.username})")
+                            }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { showMentionPicker = false }) { Text("Close") } }
+            )
+        }
+
+        if (showGroupInfo && isGroup) {
+            GroupInfoDialog(
+                conversation = liveConv,
+                currentUserId = currentUserId,
+                writers = writers,
+                writersById = writersById,
+                onDismiss = { showGroupInfo = false },
+                onUpdateGroupDetails = { name, desc, ann, avatar -> onUpdateGroupDetails(liveConv, name, desc, ann, avatar) },
+                onAddMember = { m -> onAddMemberToGroup(liveConv, m) },
+                onRemoveMember = { uid -> onRemoveMemberFromGroup(liveConv, uid) },
+                onSetMemberRole = { uid, role -> onSetGroupMemberRole(liveConv, uid, role) },
+                onToggleMute = { onToggleMuteConversation(liveConv) },
+                onReportGroup = { showGroupInfo = false; onReportGroup(liveConv) },
+                onLeaveGroup = { showGroupInfo = false; onLeaveGroup(liveConv) },
+                onCopyFeedback = onCopyFeedback
+            )
+        }
+
+        if (showMediaGallery) {
+            GroupMediaGalleryDialog(
+                messages = messages,
+                onInspectImage = { fullscreenImageBase64 = it },
+                onSaveDocument = { m ->
+                    m.documentData?.let { b64 ->
+                        scope.launch {
+                            MediaUtils.saveDocumentToDownloads(context, m.documentName ?: "doc", m.documentMimeType ?: "*/*", b64)
+                        }
+                    }
+                },
+                onDismiss = { showMediaGallery = false }
+            )
+        }
+
+        if (showCreatePoll && isGroup) {
+            CreatePollDialog(
+                onDismiss = { showCreatePoll = false },
+                onCreatePoll = { q, opts, multi, anon, hours ->
+                    onCreateGroupPoll(liveConv.id, q, opts, multi, anon, hours)
+                    showCreatePoll = false
                 }
+            )
+        }
+
+        if (showCreativeHub && isGroup) {
+            GroupCreativeHubDialog(
+                conversation = liveConv,
+                currentUserId = currentUserId,
+                collabPoems = collabPoems,
+                dailyQuestions = dailyQuestions,
+                readingRoomItems = readingRoomItems,
+                groupEvents = groupEvents,
+                poemRequests = poemRequests,
+                shareablePosts = shareablePosts,
+                shareableBooks = shareableBooks,
+                onStartCollabPoem = { t, th, st -> onStartCollabPoem(liveConv.id, t, th, st) },
+                onAddStanza = onAddStanza,
+                onPostDailyQuestion = { q -> onPostDailyQuestion(liveConv.id, q) },
+                onAnswerDailyQuestion = onAnswerDailyQuestion,
+                onShareToReadingRoom = { itemType, refId, title, authorName, excerpt ->
+                    onShareToReadingRoom(liveConv.id, itemType, refId, title, authorName, excerpt)
+                },
+                onCreateGroupEvent = { t, d, et, w -> onCreateGroupEvent(liveConv, t, d, et, w) },
+                onToggleEventRsvp = onToggleEventRsvp,
+                onRespondPoemRequest = onRespondPoemRequest,
+                onOpenPoemDraftFromMessage = onOpenPoemDraftFromMessage,
+                onDismiss = { showCreativeHub = false }
+            )
+        }
+
+        if (showVoicePoetryRecorder && isGroup) {
+            VoicePoetryRecorderDialog(
+                onDismiss = { showVoicePoetryRecorder = false },
+                onSendVoicePoetry = { vTitle, audioB64, durSec ->
+                    onSendMessage(
+                        liveConv,
+                        "🎙️ Voice Poetry: $vTitle",
+                        null,
+                        "VOICE_POETRY",
+                        null,
+                        audioB64,
+                        durSec,
+                        null, null, null, null, vTitle, replyingTo, mentionedUsers.toList()
+                    )
+                    showVoicePoetryRecorder = false
+                    replyingTo = null
+                }
+            )
+        }
+
+        editingMessagePair?.let { (targetMsg, isLatest) ->
+            var editedText by remember(targetMsg.id) { mutableStateOf(targetMsg.text) }
+            AlertDialog(
+                onDismissRequest = { editingMessagePair = null },
+                title = { Text("Edit Message") },
+                text = {
+                    OutlinedTextField(
+                        value = editedText,
+                        onValueChange = { editedText = it },
+                        label = { Text("Message text") },
+                        maxLines = 5,
+                        modifier = Modifier.fillMaxWidth().testTag("messenger_edit_input")
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = { onEditMessage(liveConv.id, targetMsg.id, editedText.trim(), isLatest); editingMessagePair = null },
+                        enabled = editedText.trim().isNotEmpty(),
+                        modifier = Modifier.testTag("messenger_save_edit_button")
+                    ) { Text("Save Change") }
+                },
+                dismissButton = { TextButton(onClick = { editingMessagePair = null }) { Text("Cancel") } }
+            )
+        }
+
+        previewTextDoc?.let { (docTitle, docBody) ->
+            AlertDialog(
+                onDismissRequest = { previewTextDoc = null },
+                title = { Text(docTitle) },
+                text = { Text(docBody, style = MaterialTheme.typography.bodySmall) },
+                confirmButton = { TextButton(onClick = { previewTextDoc = null }) { Text("Close") } }
+            )
+        }
+
+        fullscreenImageBase64?.let { b64 ->
+            val fullBmp = MediaUtils.rememberBase64Bitmap(b64)
+            BackHandler { fullscreenImageBase64 = null }
+            Surface(modifier = Modifier.fillMaxSize(), color = DeepNavy.copy(alpha = 0.96f)) {
+                Box(modifier = Modifier.fillMaxSize().clickable { fullscreenImageBase64 = null }, contentAlignment = Alignment.Center) {
+                    if (fullBmp != null) {
+                        Image(bitmap = fullBmp.asImageBitmap(), contentDescription = "Full photo", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().padding(16.dp))
+                    }
+                    IconButton(onClick = { fullscreenImageBase64 = null }, modifier = Modifier.align(Alignment.TopEnd).padding(16.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "Close photo", tint = PureWhite)
+                    }
+                }
+            }
+        }
+
+        if (showSharePoemPicker) {
+            AlertDialog(
+                onDismissRequest = { showSharePoemPicker = false },
+                title = { Text("Share a Literary Piece") },
+                text = {
+                    if (shareablePosts.isEmpty()) Text("No poems or posts available yet.")
+                    else LazyColumn(modifier = Modifier.heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(shareablePosts.take(15), key = { it.id }) { post ->
+                            Card(modifier = Modifier.fillMaxWidth().clickable { attachedPost = post; showSharePoemPicker = false }, shape = RoundedCornerShape(12.dp)) {
+                                Column(modifier = Modifier.padding(10.dp)) {
+                                    Text(post.title.ifBlank { post.postType }, style = MaterialTheme.typography.titleSmall)
+                                    Text(post.body, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { showSharePoemPicker = false }) { Text("Close") } }
             )
         }
 
@@ -477,27 +1625,17 @@ fun MessagesScreen(
                 title = { Text(fullPost?.title?.ifBlank { fullPost.postType } ?: (shared.sharedPostTitle ?: "Shared Verse")) },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        fullPost?.let {
-                            Text(
-                                text = "By ${it.authorName} • ${it.category}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = LavenderAccent
-                            )
-                        }
-                        Text(
-                            text = fullPost?.body ?: shared.sharedPostExcerpt.orEmpty(),
-                            style = MaterialTheme.typography.bodyMedium
-                        )
+                        fullPost?.let { Text("By ${it.authorName} • ${it.category}", style = MaterialTheme.typography.labelSmall, color = LavenderAccent) }
+                        Text(fullPost?.body ?: shared.sharedPostExcerpt.orEmpty(), style = MaterialTheme.typography.bodyMedium)
                     }
                 },
-                confirmButton = {
-                    TextButton(onClick = { previewSharedMsg = null }) { Text("Close") }
-                }
+                confirmButton = { TextButton(onClick = { previewSharedMsg = null }) { Text("Close") } }
             )
         }
         return
     }
 
+    // --- MESSENGER INBOX & GROUP HUB ---
     val activePeople = remember(onlineWriters, writers, friendIds, currentUserId) {
         val base = (onlineWriters + writers.filter { it.userId in friendIds })
             .distinctBy { it.userId }
@@ -509,13 +1647,24 @@ fun MessagesScreen(
     }
 
     val q = inboxSearch.trim().lowercase()
-    val filteredConvs = remember(conversationsList, q, writersById, currentUserId) {
-        if (q.isEmpty()) conversationsList
-        else conversationsList.filter { conv ->
-            val otherUid = conv.participantIds.firstOrNull { it != currentUserId }.orEmpty()
-            val otherName = writersById[otherUid]?.displayName ?: conv.participantNames[otherUid] ?: ""
-            otherName.lowercase().contains(q) || conv.lastMessageText.lowercase().contains(q)
-        }
+    val filteredConvs = remember(conversationsList, q, writersById, currentUserId, inboxFilter) {
+        conversationsList.filter { conv ->
+            val archived = currentUserId in conv.archivedBy
+            val pinned = currentUserId in conv.pinnedBy
+            val matchesFilter = when (inboxFilter) {
+                "Archived" -> archived
+                "Pinned" -> pinned && !archived
+                "Groups" -> conv.isGroup() && !archived
+                else -> !archived
+            }
+            val title = conv.displayTitle(currentUserId, writersById).lowercase()
+            val matchesQ = q.isEmpty() || title.contains(q) || conv.lastMessageText.lowercase().contains(q)
+            matchesFilter && matchesQ
+        }.sortedWith(
+            compareByDescending<Conversation> { currentUserId in it.pinnedBy }
+                .thenByDescending { currentUserId in it.unreadBy }
+                .thenByDescending { it.updatedAt?.seconds ?: 0L }
+        )
     }
 
     LazyColumn(
@@ -524,30 +1673,38 @@ fun MessagesScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Messenger", style = MaterialTheme.typography.headlineMedium)
-                    Text(
-                        text = "Chat live, share verses & see who's active",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedButton(onClick = onOpenFriendsHub) {
-                        Text("Friends")
-                    }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("ANGELRYN Messenger", style = MaterialTheme.typography.headlineMedium)
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Button(
                         onClick = { showNewChatPicker = true },
                         modifier = Modifier.testTag("messenger_new_chat_button")
                     ) {
                         Icon(Icons.Default.PersonAdd, null, Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Chat")
+                        Text("New Chat")
+                    }
+                    Button(
+                        onClick = { showCreateGroupDialog = true },
+                        modifier = Modifier.testTag("messenger_new_group_button")
+                    ) {
+                        Icon(Icons.Default.GroupAdd, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("New Group")
+                    }
+                    OutlinedButton(
+                        onClick = { showJoinGroupDialog = true },
+                        modifier = Modifier.testTag("messenger_join_code_button")
+                    ) {
+                        Icon(Icons.Default.Link, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Join Code")
+                    }
+                    OutlinedButton(onClick = onOpenFriendsHub) {
+                        Text("Friends")
                     }
                 }
             }
@@ -562,32 +1719,44 @@ fun MessagesScreen(
                             val isOnline = person.userId in onlineWriterIds || person.isCurrentlyOnline()
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier
-                                    .width(72.dp)
-                                    .clickable { onStartChatWith(person) }
+                                modifier = Modifier.width(72.dp).clickable { onStartChatWith(person) }
                             ) {
-                                Box(
-                                    modifier = if (isOnline) {
-                                        Modifier
-                                            .border(2.dp, EmeraldSuccess, CircleShape)
-                                            .padding(3.dp)
-                                    } else Modifier
-                                ) {
-                                    WriterAvatar(
-                                        displayName = person.displayName,
-                                        avatarKey = person.avatarKey,
-                                        avatarData = person.avatarData,
-                                        sizeDp = 48,
-                                        isOnline = isOnline
-                                    )
+                                Box(modifier = if (isOnline) Modifier.border(2.dp, EmeraldSuccess, CircleShape).padding(3.dp) else Modifier) {
+                                    WriterAvatar(displayName = person.displayName, avatarKey = person.avatarKey, avatarData = person.avatarData, sizeDp = 48, isOnline = isOnline)
                                 }
                                 Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = person.displayName.substringBefore(" "),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Text(person.displayName.substringBefore(" "), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (featuredGroups.isNotEmpty()) {
+            item {
+                Text("Featured Community Circles", style = MaterialTheme.typography.titleSmall, color = LiteraryGold, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(6.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(featuredGroups, key = { "fg_${it.id}" }) { fg ->
+                        val isMember = currentUserId in fg.participantIds
+                        Card(
+                            modifier = Modifier.width(220.dp),
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, LiteraryGold.copy(alpha = 0.5f))
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(fg.groupName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${fg.participantIds.size} members • Featured", style = MaterialTheme.typography.labelSmall, color = LiteraryGold)
+                                if (fg.groupDescription.isNotBlank()) {
+                                    Text(fg.groupDescription, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                }
+                                Button(
+                                    onClick = { if (isMember) onSelectConversation(fg) else onJoinFeaturedGroup(fg) },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(if (isMember) "Open Circle" else "Join Group")
+                                }
                             }
                         }
                     }
@@ -600,112 +1769,110 @@ fun MessagesScreen(
                 value = inboxSearch,
                 onValueChange = { inboxSearch = it },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search conversations") },
-                placeholder = { Text("Search Messenger conversations...") },
+                placeholder = { Text("Search private chats, groups, or messages...") },
                 singleLine = true,
                 shape = RoundedCornerShape(22.dp),
                 modifier = Modifier.fillMaxWidth()
             )
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("All", "Groups", "Pinned", "Archived").forEach { f ->
+                    FilterChip(selected = inboxFilter == f, onClick = { inboxFilter = f }, label = { Text(f) })
+                }
+            }
         }
 
         when (conversationsState) {
             is UiState.Loading -> item {
-                Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                }
+                Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             }
             is UiState.Error -> item { Text(conversationsState.message, color = MaterialTheme.colorScheme.error) }
             is UiState.Success -> {
                 if (filteredConvs.isEmpty()) {
                     item {
                         EmptyLiteraryState(
-                            title = if (inboxSearch.isBlank()) "Messenger is Ready" else "No Matching Chats",
-                            subtitle = "Tap any active friend above or tap Chat to message a fellow poet.",
-                            actionLabel = "Message a Friend or Writer",
+                            title = if (inboxFilter == "All" && inboxSearch.isBlank()) "Messenger is Ready" else "No Matching Chats",
+                            subtitle = "Start a private chat, create a writing group, or join a featured poetry circle.",
+                            actionLabel = "Start Chat",
                             onAction = { showNewChatPicker = true }
                         )
                     }
                 } else {
                     items(filteredConvs, key = { it.id }) { conv ->
-                        val otherUid = conv.participantIds.firstOrNull { it != currentUserId }.orEmpty()
-                        val otherWriter = writersById[otherUid] ?: writers.firstOrNull { it.userId == otherUid }
-                        val otherName = otherWriter?.displayName ?: conv.participantNames[otherUid] ?: "Writer"
-                        val isOtherOnline = otherUid in onlineWriterIds || (otherWriter?.isCurrentlyOnline() == true)
+                        val isGroup = conv.isGroup()
+                        val otherUid = if (isGroup) "" else conv.participantIds.firstOrNull { it != currentUserId }.orEmpty()
+                        val otherWriter = if (otherUid.isNotBlank()) writersById[otherUid] ?: writers.firstOrNull { it.userId == otherUid } else null
+                        val title = conv.displayTitle(currentUserId, writersById)
+                        val isOtherOnline = !isGroup && (otherUid in onlineWriterIds || (otherWriter?.isCurrentlyOnline() == true))
                         val isUnread = currentUserId in conv.unreadBy
-                        val isOtherTyping = otherUid in conv.typingBy
+                        val isPinned = currentUserId in conv.pinnedBy
+                        val isMuted = currentUserId in conv.mutedBy
+                        val isTyping = conv.typingBy.any { it != currentUserId }
                         val timeText = conv.updatedAt.relativeTimeLabel()
 
                         Card(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onSelectConversation(conv) },
+                            modifier = Modifier.fillMaxWidth().clickable { onSelectConversation(conv) },
                             shape = RoundedCornerShape(16.dp),
                             colors = CardDefaults.cardColors(
                                 containerColor = if (isUnread) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
                                 else MaterialTheme.colorScheme.surface
                             ),
-                            border = BorderStroke(
-                                1.dp,
-                                if (isUnread) LavenderAccent.copy(alpha = 0.5f)
-                                else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
-                            )
+                            border = BorderStroke(1.dp, if (isUnread) LavenderAccent.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
                         ) {
-                            Row(
-                                modifier = Modifier.padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                WriterAvatar(
-                                    displayName = otherName,
-                                    avatarKey = otherWriter?.avatarKey ?: "quill_navy",
-                                    avatarData = otherWriter?.avatarData,
-                                    sizeDp = 46,
-                                    isOnline = isOtherOnline
-                                )
+                            Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                if (isGroup) {
+                                    val gBmp = MediaUtils.rememberBase64Bitmap(conv.groupAvatarData)
+                                    Box(
+                                        modifier = Modifier.size(46.dp).clip(CircleShape).background(LavenderAccent.copy(alpha = 0.2f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (gBmp != null) {
+                                            Image(bitmap = gBmp.asImageBitmap(), contentDescription = title, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+                                        } else {
+                                            Icon(Icons.Default.Group, contentDescription = title, tint = LavenderAccent)
+                                        }
+                                    }
+                                } else {
+                                    WriterAvatar(displayName = title, avatarKey = otherWriter?.avatarKey ?: "quill_navy", avatarData = otherWriter?.avatarData, sizeDp = 46, isOnline = isOtherOnline)
+                                }
                                 Spacer(Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = otherName,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = if (isUnread) FontWeight.Bold else FontWeight.Medium,
-                                            modifier = Modifier.weight(1f),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                        Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                                            if (isPinned) {
+                                                Icon(Icons.Default.PushPin, contentDescription = "Pinned", tint = LiteraryGold, modifier = Modifier.size(14.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                            }
+                                            if (isMuted) {
+                                                Icon(Icons.Default.NotificationsOff, contentDescription = "Muted", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                            }
+                                            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = if (isUnread) FontWeight.Bold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
                                         Text(
                                             text = if (isOtherOnline) "Active now" else timeText,
                                             style = MaterialTheme.typography.labelSmall,
                                             color = if (isOtherOnline) EmeraldSuccess else MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
+                                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                         Text(
                                             text = when {
-                                                isOtherTyping -> "Typing..."
+                                                isTyping -> "Typing..."
                                                 conv.lastMessageText.isNotBlank() -> conv.lastMessageText
+                                                isGroup -> "${conv.participantIds.size} members • Tap to open circle"
                                                 else -> "Tap to start chatting..."
                                             },
                                             style = MaterialTheme.typography.bodySmall,
                                             fontWeight = if (isUnread) FontWeight.SemiBold else FontWeight.Normal,
-                                            color = if (isOtherTyping) LavenderAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            color = if (isTyping) LavenderAccent else MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f)
                                         )
                                         if (isUnread) {
                                             Spacer(Modifier.width(6.dp))
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(9.dp)
-                                                    .clip(CircleShape)
-                                                    .background(LavenderAccent)
-                                            )
+                                            Box(modifier = Modifier.size(9.dp).clip(CircleShape).background(LavenderAccent))
                                         }
                                     }
                                 }
@@ -719,69 +1886,59 @@ fun MessagesScreen(
 
     if (showNewChatPicker) {
         val candidates = remember(writers, friendIds, onlineWriterIds, currentUserId) {
-            writers
-                .filter { it.userId != currentUserId }
-                .sortedWith(
-                    compareByDescending<UserProfile> { it.userId in friendIds }
-                        .thenByDescending { it.userId in onlineWriterIds || it.isCurrentlyOnline() }
-                        .thenByDescending { it.points }
-                )
+            writers.filter { it.userId != currentUserId }
+                .sortedWith(compareByDescending<UserProfile> { it.userId in friendIds }.thenByDescending { it.userId in onlineWriterIds || it.isCurrentlyOnline() }.thenByDescending { it.points })
         }
         AlertDialog(
             onDismissRequest = { showNewChatPicker = false },
-            title = { Text("Start a Messenger Chat") },
+            title = { Text("Start a Private Chat") },
             text = {
-                if (candidates.isEmpty()) {
-                    Text("No other public writers available yet.")
-                } else {
-                    LazyColumn(modifier = Modifier.heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(candidates, key = { it.userId }) { writer ->
-                            val isWriterOnline = writer.userId in onlineWriterIds || writer.isCurrentlyOnline()
-                            val isFriend = writer.userId in friendIds
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable {
-                                        showNewChatPicker = false
-                                        onStartChatWith(writer)
-                                    }
-                                    .padding(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                WriterAvatar(
-                                    displayName = writer.displayName,
-                                    avatarKey = writer.avatarKey,
-                                    avatarData = writer.avatarData,
-                                    sizeDp = 38,
-                                    isOnline = isWriterOnline
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = if (isFriend) "${writer.displayName} • Friend" else writer.displayName,
-                                        style = MaterialTheme.typography.titleSmall
-                                    )
-                                    val sub = buildString {
-                                        append("@${writer.username} • ${writer.lastSeenLabel()}")
-                                        if (writer.activityStatus.isNotBlank()) {
-                                            append(" • ${writer.activityStatus}")
-                                        }
-                                    }
-                                    Text(
-                                        text = sub,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (isWriterOnline) EmeraldSuccess else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                if (candidates.isEmpty()) Text("No other public writers available yet.")
+                else LazyColumn(modifier = Modifier.heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(candidates, key = { it.userId }) { writer ->
+                        val isWriterOnline = writer.userId in onlineWriterIds || writer.isCurrentlyOnline()
+                        val isFriend = writer.userId in friendIds
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable {
+                                showNewChatPicker = false
+                                onStartChatWith(writer)
+                            }.padding(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            WriterAvatar(displayName = writer.displayName, avatarKey = writer.avatarKey, avatarData = writer.avatarData, sizeDp = 38, isOnline = isWriterOnline)
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(if (isFriend) "${writer.displayName} • Friend" else writer.displayName, style = MaterialTheme.typography.titleSmall)
+                                Text("@${writer.username} • ${writer.lastSeenLabel()}", style = MaterialTheme.typography.bodySmall, color = if (isWriterOnline) EmeraldSuccess else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
                 }
             },
             confirmButton = { TextButton(onClick = { showNewChatPicker = false }) { Text("Close") } }
+        )
+    }
+
+    if (showCreateGroupDialog) {
+        CreateGroupDialog(
+            currentUserId = currentUserId,
+            writers = writers,
+            friendIds = friendIds,
+            onDismiss = { showCreateGroupDialog = false },
+            onCreateGroup = { name, desc, avatarData, members ->
+                showCreateGroupDialog = false
+                onCreateGroupChat(name, desc, avatarData, members)
+            }
+        )
+    }
+
+    if (showJoinGroupDialog) {
+        JoinGroupInviteDialog(
+            onDismiss = { showJoinGroupDialog = false },
+            onJoinByCode = { code ->
+                showJoinGroupDialog = false
+                onJoinGroupByCode(code)
+            }
         )
     }
 }

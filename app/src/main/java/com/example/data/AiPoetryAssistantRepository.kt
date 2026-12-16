@@ -6,6 +6,7 @@ import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.QuotaExceededException
 import com.google.firebase.ai.type.RequestTimeoutException
+import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.ServerException
 import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
@@ -19,7 +20,9 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
 
 private const val AI_TAG = "AiPoetryAssistant"
 private const val PRIMARY_TIMEOUT_MS = 25_000L
@@ -78,6 +81,56 @@ class AiPoetryAssistantRepository {
         createModel(modelName = "gemini-3.5-flash-lite", level = ThinkingLevel.MINIMAL)
     }
 
+    private val quizSchema by lazy {
+        Schema.obj(
+            properties = mapOf(
+                "title" to Schema.string(description = "Catchy title for the literary quiz"),
+                "questions" to Schema.array(
+                    items = Schema.obj(
+                        properties = mapOf(
+                            "question" to Schema.string(description = "The multiple choice question"),
+                            "options" to Schema.array(
+                                items = Schema.string(),
+                                description = "Exactly 4 distinct answer choices"
+                            ),
+                            "correctIndex" to Schema.integer(description = "0-based index (0..3) of the correct option"),
+                            "explanation" to Schema.string(description = "Brief literary explanation for why the answer is correct")
+                        )
+                    ),
+                    description = "Array of quiz questions"
+                )
+            )
+        )
+    }
+
+    private fun createQuizModel(modelName: String, level: ThinkingLevel): GenerativeModel =
+        Firebase.ai.generativeModel(
+            modelName = modelName,
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = quizSchema
+                maxOutputTokens = 4096
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = level
+                }
+            },
+            systemInstruction = content {
+                text(
+                    "You are the ANGELRYN Interactive Literary Quiz Master. Generate engaging, accurate, " +
+                        "well-crafted multiple-choice quizzes about poetry, literature, creative writing, and Filipino literary heritage. " +
+                        "Every question must have exactly 4 distinct options and a valid correctIndex from 0 to 3."
+                )
+            }
+        )
+
+    private val primaryQuizModel by lazy {
+        createQuizModel(modelName = "gemini-4-hydrogen", level = ThinkingLevel.LOW)
+    }
+
+    private val fallbackQuizModel by lazy {
+        createQuizModel(modelName = "gemini-3.5-flash-lite", level = ThinkingLevel.MINIMAL)
+    }
+
     private fun isTransientAiFailure(e: Exception): Boolean {
         if (e is RequestTimeoutException || e is QuotaExceededException) return true
         if (e is ServerException) {
@@ -91,9 +144,13 @@ class AiPoetryAssistantRepository {
         return false
     }
 
-    private suspend fun <T> runWithFallback(block: suspend (GenerativeModel) -> T): T {
+    private suspend fun <T> runWithFallback(
+        primary: GenerativeModel = primaryModel,
+        fallback: GenerativeModel = fallbackModel,
+        block: suspend (GenerativeModel) -> T
+    ): T {
         try {
-            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primaryModel) }
+            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary) }
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
             Log.w(AI_TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back", e)
@@ -103,7 +160,7 @@ class AiPoetryAssistantRepository {
             if (!isTransientAiFailure(e)) throw e
             Log.w(AI_TAG, "Primary model hit transient error; falling back", e)
         }
-        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallbackModel) }
+        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
     }
 
     fun streamAssistance(
@@ -149,5 +206,71 @@ class AiPoetryAssistantRepository {
             AiTaskKind.TRANSLATE_POETRY ->
                 "Translate this poetry into $targetLanguage while preserving its poetic meter, metaphor, and emotional resonance:\n\n$trimmed"
         }
+    }
+
+    suspend fun generatePoetryQuiz(
+        topic: String,
+        difficulty: String,
+        questionCount: Int
+    ): AiQuizGame = withContext(Dispatchers.IO) {
+        val safeTopic = topic.trim().ifBlank { "Filipino & Global Poetry Classics" }.take(600)
+        val safeCount = questionCount.coerceIn(3, 10)
+        val prompt = """
+            Create an interactive $difficulty-difficulty multiple-choice quiz with exactly $safeCount questions on:
+            "$safeTopic"
+
+            If the user provided a poem or verse excerpt, base questions on its themes, imagery, tone, and literary devices.
+            Ensure each question has exactly 4 concise answer options, one accurate correctIndex (0..3), and a brief inspiring explanation.
+        """.trimIndent()
+
+        val jsonString = runWithFallback(
+            primary = primaryQuizModel,
+            fallback = fallbackQuizModel
+        ) { model ->
+            val buffer = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                val delta = chunk.text
+                if (!delta.isNullOrEmpty()) {
+                    buffer.append(delta)
+                }
+            }
+            buffer.toString()
+        }
+
+        if (jsonString.isBlank()) {
+            throw IllegalStateException("AI Quiz Master returned an empty response. Please try again.")
+        }
+
+        val root = JSONObject(jsonString)
+        val title = root.optString("title", "ANGELRYN Literary Quiz").ifBlank { "ANGELRYN Literary Quiz" }
+        val qArr = root.getJSONArray("questions")
+        val questions = buildList {
+            for (i in 0 until qArr.length()) {
+                val item = qArr.getJSONObject(i)
+                val qText = item.optString("question").trim()
+                val optsArr = item.getJSONArray("options")
+                val options = (0 until optsArr.length()).map { idx -> optsArr.getString(idx).trim() }.filter { it.isNotEmpty() }
+                if (qText.isNotEmpty() && options.size >= 2) {
+                    val safeOpts = options.take(4)
+                    val correctIdx = item.optInt("correctIndex", 0).coerceIn(0, safeOpts.lastIndex)
+                    val explanation = item.optString("explanation", "").trim()
+                    add(
+                        AiQuizQuestion(
+                            question = qText,
+                            options = safeOpts,
+                            correctIndex = correctIdx,
+                            explanation = explanation
+                        )
+                    )
+                }
+            }
+        }
+        require(questions.isNotEmpty()) { "Could not generate valid quiz questions. Please try another topic." }
+        AiQuizGame(
+            title = title,
+            topic = safeTopic,
+            difficulty = difficulty,
+            questions = questions
+        )
     }
 }

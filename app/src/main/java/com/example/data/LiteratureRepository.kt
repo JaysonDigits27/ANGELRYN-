@@ -268,21 +268,25 @@ class LiteratureRepository(
             if (book.authorId != uid) {
                 val notifId = "n_${UUID.randomUUID().toString().replace("-", "").take(14)}"
                 runCatching {
+                    val payload = mutableMapOf<String, Any>(
+                        "recipientId" to book.authorId,
+                        "actorId" to uid,
+                        "actorName" to reviewer.displayName.ifBlank { "Reader" }.take(80),
+                        "actorUsername" to reviewer.username.take(40),
+                        "actorAvatarKey" to reviewer.avatarKey.ifBlank { "quill_navy" }.take(60),
+                        "type" to NotificationType.BOOK_REVIEW.name,
+                        "message" to "${reviewer.displayName} rated \"${book.title}\" $clampedRating/5.",
+                        "targetId" to book.id,
+                        "readStatus" to false,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    reviewer.avatarData?.takeIf { it.isNotBlank() }?.let {
+                        payload["actorAvatarData"] = it.take(195000)
+                    }
                     db.collection("users").document(book.authorId)
                         .collection("notifications").document(notifId)
-                        .set(
-                            mapOf(
-                                "recipientId" to book.authorId,
-                                "actorId" to uid,
-                                "actorName" to reviewer.displayName.ifBlank { "Reader" }.take(80),
-                                "type" to NotificationType.BOOK_REVIEW.name,
-                                "message" to "${reviewer.displayName} rated \"${book.title}\" $clampedRating/5.",
-                                "targetId" to book.id,
-                                "readStatus" to false,
-                                "createdAt" to FieldValue.serverTimestamp(),
-                                "updatedAt" to FieldValue.serverTimestamp()
-                            )
-                        ).await()
+                        .set(payload).await()
                 }
             }
             Result.success(Unit)
@@ -521,17 +525,34 @@ class LiteratureRepository(
         conversation: Conversation,
         sender: UserProfile,
         text: String,
-        sharedPost: Post? = null
+        sharedPost: Post? = null,
+        messageType: String = "TEXT",
+        mediaData: String? = null,
+        audioData: String? = null,
+        audioDurationSec: Long = 0L
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val msgId = "m_${UUID.randomUUID().toString().replace("-", "").take(14)}"
         val path = "conversations/${conversation.id}/messages/$msgId"
         return try {
             val trimmed = text.trim()
-            val messageText = trimmed.ifEmpty {
-                sharedPost?.let { "Shared a literary piece: ${it.title.ifBlank { it.postType }}" } ?: ""
+            val normalizedType = when {
+                !audioData.isNullOrBlank() -> "VOICE"
+                !mediaData.isNullOrBlank() -> "IMAGE"
+                messageType in listOf("TEXT", "IMAGE", "VOICE") -> messageType
+                else -> "TEXT"
             }
-            require(messageText.isNotEmpty()) { "Message cannot be empty." }
+            val messageText = trimmed.ifEmpty {
+                when {
+                    normalizedType == "VOICE" -> "🎤 Voice note (${audioDurationSec.formatMmSs()})"
+                    normalizedType == "IMAGE" -> "📷 Sent a photo"
+                    sharedPost != null -> "Shared a literary piece: ${sharedPost.title.ifBlank { sharedPost.postType }}"
+                    else -> ""
+                }
+            }
+            require(messageText.isNotEmpty() || !mediaData.isNullOrBlank() || !audioData.isNullOrBlank()) {
+                "Message cannot be empty."
+            }
             require(conversation.blockedBy.isEmpty()) { "Messaging is disabled while a participant is blocked." }
 
             val payload = mutableMapOf<String, Any?>(
@@ -540,10 +561,16 @@ class LiteratureRepository(
                 "senderName" to sender.displayName.ifBlank { "Poet" }.take(80),
                 "participantIds" to conversation.participantIds,
                 "text" to messageText.take(2000),
+                "messageType" to normalizedType,
+                "mediaData" to mediaData?.take(255000),
+                "audioData" to audioData?.take(255000),
+                "audioDurationSec" to if (normalizedType == "VOICE") audioDurationSec.coerceIn(0L, 120L) else 0L,
+                "edited" to false,
                 "sharedPostId" to sharedPost?.id?.take(128),
                 "sharedPostTitle" to sharedPost?.title?.ifBlank { sharedPost.postType }?.take(160),
                 "sharedPostExcerpt" to sharedPost?.body?.trim()?.take(240),
-                "createdAt" to FieldValue.serverTimestamp()
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
             ).filterValues { it != null } as Map<String, Any>
 
             db.collection("conversations").document(conversation.id)
@@ -567,21 +594,25 @@ class LiteratureRepository(
             if (!otherUid.isNullOrBlank()) {
                 val notifId = "n_${UUID.randomUUID().toString().replace("-", "").take(14)}"
                 runCatching {
+                    val payload = mutableMapOf<String, Any>(
+                        "recipientId" to otherUid,
+                        "actorId" to uid,
+                        "actorName" to sender.displayName.ifBlank { "A writer" }.take(80),
+                        "actorUsername" to sender.username.take(40),
+                        "actorAvatarKey" to sender.avatarKey.ifBlank { "quill_navy" }.take(60),
+                        "type" to NotificationType.MESSAGE.name,
+                        "message" to "${sender.displayName} sent you a message: \"${messageText.take(80)}\"",
+                        "targetId" to conversation.id,
+                        "readStatus" to false,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    sender.avatarData?.takeIf { it.isNotBlank() }?.let {
+                        payload["actorAvatarData"] = it.take(195000)
+                    }
                     db.collection("users").document(otherUid)
                         .collection("notifications").document(notifId)
-                        .set(
-                            mapOf(
-                                "recipientId" to otherUid,
-                                "actorId" to uid,
-                                "actorName" to sender.displayName.ifBlank { "A writer" }.take(80),
-                                "type" to NotificationType.MESSAGE.name,
-                                "message" to "${sender.displayName} sent you a message: \"${messageText.take(80)}\"",
-                                "targetId" to conversation.id,
-                                "readStatus" to false,
-                                "createdAt" to FieldValue.serverTimestamp(),
-                                "updatedAt" to FieldValue.serverTimestamp()
-                            )
-                        ).await()
+                        .set(payload).await()
                 }
             }
             Result.success(Unit)
@@ -589,6 +620,45 @@ class LiteratureRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun editDirectMessage(
+        conversationId: String,
+        messageId: String,
+        newText: String,
+        isLatestMessage: Boolean = false
+    ): Result<Unit> {
+        val path = "conversations/$conversationId/messages/$messageId"
+        return try {
+            requireUserId()
+            val cleanText = newText.trim().take(2000)
+            require(cleanText.isNotEmpty()) { "Edited message cannot be empty." }
+            db.collection("conversations").document(conversationId)
+                .collection("messages").document(messageId)
+                .update(
+                    mapOf(
+                        "text" to cleanText,
+                        "edited" to true,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            if (isLatestMessage) {
+                runCatching {
+                    db.collection("conversations").document(conversationId).update(
+                        mapOf(
+                            "lastMessageText" to cleanText.take(500),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }
@@ -639,13 +709,27 @@ class LiteratureRepository(
         }
     }
 
-    suspend fun deleteDirectMessage(conversationId: String, messageId: String): Result<Unit> {
+    suspend fun deleteDirectMessage(
+        conversationId: String,
+        messageId: String,
+        isLatestMessage: Boolean = false
+    ): Result<Unit> {
         val path = "conversations/$conversationId/messages/$messageId"
         return try {
             requireUserId()
             db.collection("conversations").document(conversationId)
                 .collection("messages").document(messageId)
                 .delete().await()
+            if (isLatestMessage) {
+                runCatching {
+                    db.collection("conversations").document(conversationId).update(
+                        mapOf(
+                            "lastMessageText" to "Message unsent",
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -759,13 +843,15 @@ class LiteratureRepository(
         ).await()
     }
 
-    suspend fun adminUpdateReportStatus(reportId: String, status: String): Result<Unit> = runAdminWrite("reports/$reportId") {
-        db.collection("reports").document(reportId).update(
-            mapOf(
-                "status" to status,
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-        ).await()
+    suspend fun adminUpdateReportStatus(reportId: String, status: String, adminNote: String = ""): Result<Unit> = runAdminWrite("reports/$reportId") {
+        val payload = mutableMapOf<String, Any>(
+            "status" to status,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        if (adminNote.isNotBlank()) {
+            payload["adminNote"] = adminNote.trim().take(500)
+        }
+        db.collection("reports").document(reportId).update(payload).await()
     }
 
     suspend fun adminCreateCategory(name: String): Result<Unit> {
@@ -796,6 +882,13 @@ class LiteratureRepository(
         }
     }
 
+    suspend fun adminToggleAnnouncementActive(announcement: AnnouncementItem): Result<Unit> =
+        runAdminWrite("announcements/${announcement.id}") {
+            db.collection("announcements").document(announcement.id).update(
+                mapOf("active" to !announcement.active)
+            ).await()
+        }
+
     suspend fun adminCloseChallenge(challengeId: String): Result<Unit> = runAdminWrite("challenges/$challengeId") {
         db.collection("challenges").document(challengeId).update(
             mapOf(
@@ -803,6 +896,20 @@ class LiteratureRepository(
                 "updatedAt" to FieldValue.serverTimestamp()
             )
         ).await()
+    }
+
+    suspend fun adminSetChallengeStatus(challengeId: String, status: String): Result<Unit> = runAdminWrite("challenges/$challengeId") {
+        val normalized = if (status == "ACTIVE") "ACTIVE" else "CLOSED"
+        db.collection("challenges").document(challengeId).update(
+            mapOf(
+                "status" to normalized,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+    }
+
+    suspend fun adminDeleteChallenge(challengeId: String): Result<Unit> = runAdminWrite("challenges/$challengeId") {
+        db.collection("challenges").document(challengeId).delete().await()
     }
 
     suspend fun bootstrapOfficialChallengesIfEmpty(): Result<Unit> {

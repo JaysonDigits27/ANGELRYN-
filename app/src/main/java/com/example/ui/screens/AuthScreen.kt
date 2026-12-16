@@ -53,6 +53,7 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.auth.GoogleSignInButton
 import com.example.auth.attemptAutoSignIn
+import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.delay
 import com.example.data.APP_TAGLINE
 import com.example.data.BRAND_IDENTITY
@@ -111,7 +112,8 @@ fun AuthScreen(
     }
 
     LaunchedEffect(Unit) {
-        delay(250L)
+        withFrameNanos { }
+        delay(750L)
         attemptAutoSignIn(
             context = context,
             credentialManager = credentialManager,

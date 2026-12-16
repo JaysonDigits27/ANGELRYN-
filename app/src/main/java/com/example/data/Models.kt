@@ -6,11 +6,20 @@ import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
 
-const val FOUNDER_ADMIN_EMAIL = "jaysonangeles549@gmail.com"
+const val FOUNDER_PRIMARY_EMAIL = "angelesjayso333@gmail.com"
+val FOUNDER_ADMIN_EMAILS = setOf(FOUNDER_PRIMARY_EMAIL)
+fun isFounderAdminEmail(email: String?): Boolean =
+    !email.isNullOrBlank() && FOUNDER_ADMIN_EMAILS.any { it.equals(email.trim(), ignoreCase = true) }
+
+const val FOUNDER_NAME = "Jayson Angeles"
+const val FOUNDER_USERNAME = "JayBenta Digits"
+const val FOUNDER_ROLE = "Founder & Publisher of ANGELRYN"
 const val FOUNDER_DISPLAY_CREDIT = "Jayson Angeles AKA JayBenta Digits"
 const val BRAND_IDENTITY = "Gawang Pinoy"
 const val APP_TAGLINE = "Where Words Find Their Way."
 const val APP_SHARE_URL = "https://ais-pre-wqeyjaf5cngcdzjtp5najc-820823566768.asia-east1.run.app"
+const val VERIFICATION_FEE_PHP = 49
+const val DEFAULT_NGL_PROMPT = "Send me an anonymous verse, confession, or honest note!"
 
 val DEFAULT_POETRY_CATEGORIES = listOf(
     "Love Poems",
@@ -120,11 +129,59 @@ enum class NotificationType(val label: String) {
     CHALLENGE("Challenge"),
     FRIEND_REQUEST("Friend Request"),
     FRIEND_ACCEPT("Friend Accepted"),
-    MESSAGE("Direct Message");
+    MESSAGE("Direct Message"),
+    ANONYMOUS_MESSAGE("Anonymous Whisper"),
+    VERIFICATION("Verification Update"),
+    GROUP_INVITE("Group Chat"),
+    GROUP_EVENT("Group Event"),
+    POEM_PERMISSION("Message-to-Poem"),
+    ADMIN_NOTICE("Founder Notice");
 
     companion object {
         fun fromRaw(raw: String): NotificationType =
             entries.firstOrNull { it.name == raw } ?: LIKE
+    }
+}
+
+enum class VerifiedBadgeTier {
+    NONE,
+    BLUE,
+    GOLD;
+
+    companion object {
+        fun fromRaw(raw: String?): VerifiedBadgeTier =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: NONE
+    }
+}
+
+enum class VerificationFeatureType(val label: String, val pricePhp: Int) {
+    BLUE_BADGE("Blue Verified Badge", 49),
+    ANON_IDENTITY_REVEAL("Anonymous Identity Disclosure", 49);
+
+    companion object {
+        fun fromRaw(raw: String): VerificationFeatureType =
+            entries.firstOrNull { it.name == raw } ?: BLUE_BADGE
+    }
+}
+
+enum class PaymentMethodType(val label: String) {
+    GCASH("GCash"),
+    STAPAY("StaPay");
+
+    companion object {
+        fun fromRaw(raw: String): PaymentMethodType =
+            entries.firstOrNull { it.name == raw } ?: GCASH
+    }
+}
+
+enum class VerificationStatus(val label: String) {
+    PENDING("Pending Admin Review"),
+    APPROVED("Approved"),
+    REJECTED("Rejected");
+
+    companion object {
+        fun fromRaw(raw: String): VerificationStatus =
+            entries.firstOrNull { it.name == raw } ?: PENDING
     }
 }
 
@@ -148,11 +205,15 @@ data class UserProfile(
     val userId: String = "",
     val username: String = "",
     val displayName: String = "",
+    val nickname: String = "",
+    val gender: String = "",
+    val location: String = "",
     val bio: String = "",
     val favoriteCategory: String = "Filipino Poetry",
     val avatarKey: String = "quill_navy",
     val avatarData: String? = null,
     val coverTheme: String = "midnight_lavender",
+    val coverData: String? = null,
     val publicAccount: Boolean = true,
     val followersCount: Long = 0L,
     val followingCount: Long = 0L,
@@ -162,12 +223,22 @@ data class UserProfile(
     val points: Long = 0L,
     val badges: List<String> = emptyList(),
     val suspended: Boolean = false,
+    val restricted: Boolean = false,
+    val featured: Boolean = false,
+    val nominatedTitle: String = "",
+    val verifiedBadgeTier: String = "NONE",
+    val anonymousRevealUnlocked: Boolean = false,
+    val nglPrompt: String = DEFAULT_NGL_PROMPT,
+    val allowAnonymousMessages: Boolean = true,
+    val nglBlockedWords: List<String> = emptyList(),
     val online: Boolean = false,
     val activityStatus: String = "",
     @ServerTimestamp val lastActiveAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
+
+fun UserProfile.badgeTier(): VerifiedBadgeTier = VerifiedBadgeTier.fromRaw(verifiedBadgeTier)
 
 private const val ONLINE_FRESHNESS_WINDOW_MS = 5 * 60 * 1000L
 
@@ -199,6 +270,12 @@ fun Timestamp?.relativeTimeLabel(nowMillis: Long = System.currentTimeMillis()): 
         diffSec < 604800L -> "${diffSec / 86400L}d ago"
         else -> "${diffSec / 604800L}w ago"
     }
+}
+
+fun Timestamp?.dateTimeLabel(): String {
+    val ts = this ?: return "Just now"
+    val fmt = java.text.SimpleDateFormat("MMM d, yyyy • h:mm a", java.util.Locale.getDefault())
+    return fmt.format(ts.toDate())
 }
 
 @Keep
@@ -371,9 +448,13 @@ data class NotificationItem(
     val recipientId: String = "",
     val actorId: String = "",
     val actorName: String = "",
+    val actorUsername: String = "",
+    val actorAvatarKey: String = "quill_navy",
+    val actorAvatarData: String? = null,
     val type: String = NotificationType.LIKE.name,
     val message: String = "",
     val targetId: String = "",
+    val secondaryTargetId: String = "",
     val readStatus: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -383,6 +464,7 @@ data class NotificationItem(
 @IgnoreExtraProperties
 data class Conversation(
     @DocumentId val id: String = "",
+    val conversationType: String = "DIRECT",
     val participantIds: List<String> = emptyList(),
     val participantNames: Map<String, String> = emptyMap(),
     val lastMessageText: String = "",
@@ -390,9 +472,35 @@ data class Conversation(
     val blockedBy: List<String> = emptyList(),
     val unreadBy: List<String> = emptyList(),
     val typingBy: List<String> = emptyList(),
+    val pinnedBy: List<String> = emptyList(),
+    val archivedBy: List<String> = emptyList(),
+    val mutedBy: List<String> = emptyList(),
+    val groupName: String = "",
+    val groupDescription: String = "",
+    val groupAnnouncement: String = "",
+    val groupAvatarData: String? = null,
+    val inviteCode: String = "",
+    val createdBy: String = "",
+    val adminIds: List<String> = emptyList(),
+    val moderatorIds: List<String> = emptyList(),
+    val featuredGroup: Boolean = false,
+    val pinnedMessageId: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
+
+fun Conversation.isGroup(): Boolean = conversationType == "GROUP"
+fun Conversation.isGroupAdmin(uid: String): Boolean =
+    isGroup() && (uid == createdBy || uid in adminIds)
+fun Conversation.isGroupStaff(uid: String): Boolean =
+    isGroup() && (uid == createdBy || uid in adminIds || uid in moderatorIds)
+fun Conversation.displayTitle(currentUserId: String, writersById: Map<String, UserProfile> = emptyMap()): String {
+    if (isGroup()) return groupName.ifBlank { "Literary Circle" }
+    val otherUid = participantIds.firstOrNull { it != currentUserId }.orEmpty()
+    return writersById[otherUid]?.displayName ?: participantNames[otherUid] ?: "Writer"
+}
+
+val MESSAGE_REACTION_EMOJIS = listOf("❤️", "✨", "🔥", "😂", "👏", "🥹")
 
 @Keep
 @IgnoreExtraProperties
@@ -401,12 +509,150 @@ data class DirectMessage(
     val conversationId: String = "",
     val senderId: String = "",
     val senderName: String = "",
+    val senderUsername: String = "",
+    val senderAvatarKey: String = "quill_navy",
+    val senderAvatarData: String? = null,
     val participantIds: List<String> = emptyList(),
     val text: String = "",
+    val messageType: String = "TEXT",
+    val mediaData: String? = null,
+    val mediaUri: String? = null,
+    val documentName: String? = null,
+    val documentMimeType: String? = null,
+    val documentData: String? = null,
+    val audioData: String? = null,
+    val audioDurationSec: Long = 0L,
+    val voiceTitle: String? = null,
+    val replyToMessageId: String? = null,
+    val replyToText: String? = null,
+    val replyToSenderName: String? = null,
+    val reactions: Map<String, List<String>> = emptyMap(),
+    val mentionUserIds: List<String> = emptyList(),
+    val readBy: List<String> = emptyList(),
+    val pinned: Boolean = false,
+    val edited: Boolean = false,
     val sharedPostId: String? = null,
     val sharedPostTitle: String? = null,
     val sharedPostExcerpt: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class GroupPoll(
+    @DocumentId val id: String = "",
+    val conversationId: String = "",
+    val creatorId: String = "",
+    val creatorName: String = "",
+    val question: String = "",
+    val options: List<String> = emptyList(),
+    val allowMultiple: Boolean = false,
+    val isAnonymous: Boolean = false,
+    val closesAtMs: Long = 0L,
+    val closed: Boolean = false,
+    val votesByUser: Map<String, List<Int>> = emptyMap(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+fun GroupPoll.isClosedNow(nowMs: Long = System.currentTimeMillis()): Boolean =
+    closed || (closesAtMs > 0L && nowMs > closesAtMs)
+
+@Keep
+@IgnoreExtraProperties
+data class PoemStanza(
+    val id: String = "",
+    val authorId: String = "",
+    val authorName: String = "",
+    val lines: String = "",
+    val createdAtMs: Long = 0L
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CollaborativePoem(
+    @DocumentId val id: String = "",
+    val conversationId: String = "",
+    val title: String = "",
+    val theme: String = "",
+    val creatorId: String = "",
+    val creatorName: String = "",
+    val stanzas: List<PoemStanza> = emptyList(),
+    val completed: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class DailyQuestionResponse(
+    val id: String = "",
+    val userId: String = "",
+    val userName: String = "",
+    val responseText: String = "",
+    val createdAtMs: Long = 0L
+)
+
+@Keep
+@IgnoreExtraProperties
+data class GroupDailyQuestion(
+    @DocumentId val id: String = "",
+    val conversationId: String = "",
+    val authorId: String = "",
+    val authorName: String = "",
+    val question: String = "",
+    val responses: List<DailyQuestionResponse> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class GroupReadingItem(
+    @DocumentId val id: String = "",
+    val conversationId: String = "",
+    val sharedById: String = "",
+    val sharedByName: String = "",
+    val itemType: String = "POEM",
+    val refId: String = "",
+    val title: String = "",
+    val authorName: String = "",
+    val excerpt: String = "",
+    val currentReaderCount: Long = 1L,
     @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class GroupEvent(
+    @DocumentId val id: String = "",
+    val conversationId: String = "",
+    val creatorId: String = "",
+    val creatorName: String = "",
+    val title: String = "",
+    val description: String = "",
+    val eventType: String = "Poetry Session",
+    val scheduledAtLabel: String = "",
+    val attendeeIds: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class PoemPermissionRequest(
+    @DocumentId val id: String = "",
+    val conversationId: String = "",
+    val messageId: String = "",
+    val messageText: String = "",
+    val authorId: String = "",
+    val authorName: String = "",
+    val requesterId: String = "",
+    val requesterName: String = "",
+    val status: String = "PENDING",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
 @Keep
@@ -445,6 +691,7 @@ data class ReportItem(
     val targetOwnerId: String = "",
     val reason: String = "",
     val status: String = "OPEN",
+    val adminNote: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -606,4 +853,75 @@ data class LiveChatMessage(
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
+data class AiQuizQuestion(
+    val question: String,
+    val options: List<String>,
+    val correctIndex: Int,
+    val explanation: String
+)
 
+data class AiQuizGame(
+    val title: String,
+    val topic: String,
+    val difficulty: String,
+    val questions: List<AiQuizQuestion>
+)
+
+@Keep
+@IgnoreExtraProperties
+data class AnonymousMessage(
+    @DocumentId val id: String = "",
+    val recipientId: String = "",
+    val recipientUsername: String = "",
+    val recipientName: String = "",
+    val promptQuestion: String = DEFAULT_NGL_PROMPT,
+    val messageText: String = "",
+    val blocked: Boolean = false,
+    val repliedText: String = "",
+    @ServerTimestamp val repliedAt: Timestamp? = null,
+    val isSharedAsPost: Boolean = false,
+    val senderConsentedReveal: Boolean = false,
+    val identityRevealed: Boolean = false,
+    val revealedSenderId: String = "",
+    val revealedSenderName: String = "",
+    val revealedSenderUsername: String = "",
+    val revealedSenderAvatarKey: String = "quill_navy",
+    val moderationStatus: String = "ACTIVE",
+    val adminSafetyNote: String = "",
+    val safetyDigest: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class VerificationRequest(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val username: String = "",
+    val displayName: String = "",
+    val featureType: String = VerificationFeatureType.BLUE_BADGE.name,
+    val amountPhp: Long = VERIFICATION_FEE_PHP.toLong(),
+    val paymentMethod: String = PaymentMethodType.GCASH.name,
+    val transactionReference: String = "",
+    val proofImageData: String = "",
+    val status: String = VerificationStatus.PENDING.name,
+    val adminNote: String = "",
+    val reviewedBy: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+    @ServerTimestamp val reviewedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class PaymentConfig(
+    @DocumentId val id: String = "official",
+    val gcashQrData: String = "",
+    val gcashAccountName: String = "JA***N A. (+63 994 110 ••••)",
+    val stapayQrData: String = "",
+    val stapayAccountName: String = "",
+    val instructions: String = "Scan the official ANGELRYN QR code via GCash or StaPay, pay exactly ₱49.00, enter your reference number, and upload your receipt screenshot for manual verification.",
+    val feeAmountPhp: Long = VERIFICATION_FEE_PHP.toLong(),
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)

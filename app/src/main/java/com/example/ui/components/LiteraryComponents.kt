@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
@@ -44,12 +45,17 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -57,6 +63,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -72,6 +80,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -97,11 +106,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.APP_TAGLINE
 import com.example.data.AiTaskKind
+import com.example.data.BRAND_IDENTITY
 import com.example.data.Comment
+import com.example.data.DeveloperProfile
+import com.example.data.FOUNDER_DISPLAY_CREDIT
+import com.example.data.FOUNDER_NAME
+import com.example.data.FOUNDER_PRIMARY_EMAIL
+import com.example.data.FOUNDER_ROLE
+import com.example.data.FOUNDER_USERNAME
 import com.example.data.Post
 import com.example.data.PostType
 import com.example.data.ReactionType
+import com.example.data.VerifiedBadgeTier
 import com.example.data.formatMmSs
 import com.example.data.relativeTimeLabel
 import com.example.ui.theme.DancingScriptFamily
@@ -179,6 +197,224 @@ fun WriterAvatar(
             )
         }
     }
+}
+
+val BlueVerifiedColor = Color(0xFF1D9BF0)
+val GoldBadgeBg = Color(0xFFFFF3C4)
+val BlueBadgeBg = Color(0xFFE0F2FE)
+
+@Composable
+fun VerifiedBadgeIcon(
+    tier: VerifiedBadgeTier,
+    sizeDp: Int = 18,
+    showLabel: Boolean = false,
+    onClick: (() -> Unit)? = null
+) {
+    if (tier == VerifiedBadgeTier.NONE) return
+    val isGold = tier == VerifiedBadgeTier.GOLD
+    val iconColor = if (isGold) Color(0xFFD97706) else BlueVerifiedColor
+    val pillBg = if (isGold) GoldBadgeBg else BlueBadgeBg
+    val pillBorder = if (isGold) LiteraryGold else BlueVerifiedColor.copy(alpha = 0.6f)
+    val labelText = if (isGold) "Founder" else "Verified"
+
+    if (showLabel) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = pillBg,
+            border = BorderStroke(1.dp, pillBorder),
+            modifier = Modifier
+                .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
+                .testTag(if (isGold) "founder_gold_badge_pill" else "blue_verified_badge_pill")
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = if (isGold) Icons.Default.WorkspacePremium else Icons.Default.Verified,
+                    contentDescription = if (isGold) "Founder Gold Verified Badge" else "Blue Verified Badge",
+                    tint = iconColor,
+                    modifier = Modifier.size(sizeDp.dp)
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = labelText,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isGold) Color(0xFF92400E) else Color(0xFF0369A1)
+                )
+            }
+        }
+    } else {
+        Box(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(if (isGold) LiteraryGold.copy(alpha = 0.22f) else BlueVerifiedColor.copy(alpha = 0.14f))
+                .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
+                .padding(2.dp)
+                .testTag(if (isGold) "founder_gold_badge_icon" else "blue_verified_badge_icon"),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = if (isGold) Icons.Default.WorkspacePremium else Icons.Default.Verified,
+                contentDescription = if (isGold) "Official Founder Gold Verified Badge" else "Blue Verified Badge",
+                tint = iconColor,
+                modifier = Modifier.size(sizeDp.dp)
+            )
+        }
+    }
+}
+
+@Composable
+fun FounderOfficialBadgeDialog(
+    developerProfile: DeveloperProfile,
+    founderAvatarData: String? = null,
+    onOpenFullDeveloperProfile: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                VerifiedBadgeIcon(tier = VerifiedBadgeTier.GOLD, sizeDp = 24)
+                Column {
+                    Text(
+                        text = "OFFICIAL FOUNDER SEAL",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color(0xFFB45309),
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "ANGELRYN • $BRAND_IDENTITY",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = GoldBadgeBg.copy(alpha = 0.55f),
+                    border = BorderStroke(1.dp, LiteraryGold)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        WriterAvatar(
+                            displayName = developerProfile.name.ifBlank { FOUNDER_NAME },
+                            avatarKey = "sampaguita_gold",
+                            avatarData = founderAvatarData ?: developerProfile.avatarData,
+                            sizeDp = 58
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = FOUNDER_NAME,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = DeepNavy
+                            )
+                            Text(
+                                text = "Username: $FOUNDER_USERNAME",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color(0xFF92400E)
+                            )
+                            Text(
+                                text = FOUNDER_ROLE,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DeepNavy
+                            )
+                        }
+                    }
+                }
+
+                Text(
+                    text = "Official Origin: $BRAND_IDENTITY • Verified Founder Seal",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.secondary
+                )
+                Text(
+                    text = "Official ANGELRYN Identity: \"$APP_TAGLINE\" — ${developerProfile.aboutAngelryn}",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Text(
+                    text = "Developer Info (${developerProfile.origin}): ${developerProfile.shortBio}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "This permanent Gold Verification Badge belongs exclusively to the official founder & publisher account.",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontStyle = FontStyle.Italic,
+                    color = Color(0xFF92400E)
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onDismiss()
+                    onOpenFullDeveloperProfile()
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = LiteraryGold, contentColor = DeepNavy)
+            ) {
+                Text("View Full Founder Story")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        }
+    )
+}
+
+@Composable
+fun BlueVerifiedInfoDialog(
+    displayName: String,
+    username: String,
+    onOpenVerificationCenter: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                VerifiedBadgeIcon(tier = VerifiedBadgeTier.BLUE, sizeDp = 22)
+                Text("Blue Verified Account", style = MaterialTheme.typography.titleMedium)
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "$displayName (@$username) holds an official ANGELRYN Blue Verified Badge.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Text(
+                    text = "Blue Badges are reviewed and manually confirmed by the Founder after ₱49 GCash/StaPay payment verification.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = {
+                onDismiss()
+                onOpenVerificationCenter()
+            }) {
+                Text("Get Verified (₱49)")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        }
+    )
 }
 
 @Composable
@@ -273,6 +509,8 @@ fun PostCard(
     isFollowingAuthor: Boolean,
     isAuthorOnline: Boolean = false,
     authorAvatarData: String? = null,
+    authorBadgeTier: VerifiedBadgeTier = VerifiedBadgeTier.NONE,
+    onBadgeClick: ((VerifiedBadgeTier) -> Unit)? = null,
     onAuthorClick: (String) -> Unit,
     onFollowAuthor: (() -> Unit)? = null,
     onCopyText: (() -> Unit)? = null,
@@ -283,6 +521,7 @@ fun PostCard(
     onReportClick: () -> Unit,
     onEditClick: (() -> Unit)? = null,
     onDeleteClick: (() -> Unit)? = null,
+    onChangeVisibility: ((String) -> Unit)? = null,
     onReadFullClick: (() -> Unit)? = null,
     onWatchReelClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -292,6 +531,9 @@ fun PostCard(
     val postType = PostType.fromRaw(post.postType)
     val decodedImage = MediaUtils.rememberBase64Bitmap(post.mediaData)
     var showReactionBar by remember { mutableStateOf(false) }
+    var showMoreMenu by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+    val isPrivate = post.visibility == "PRIVATE"
 
     Card(
         modifier = modifier
@@ -326,10 +568,19 @@ fun PostCard(
                             text = post.authorName,
                             style = MaterialTheme.typography.titleSmall,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
+                        if (authorBadgeTier != VerifiedBadgeTier.NONE) {
+                            Spacer(modifier = Modifier.width(5.dp))
+                            VerifiedBadgeIcon(
+                                tier = authorBadgeTier,
+                                sizeDp = 15,
+                                onClick = onBadgeClick?.let { handler -> { handler(authorBadgeTier) } }
+                            )
+                        }
                         if (post.featured) {
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
                             Icon(
                                 imageVector = Icons.Default.Star,
                                 contentDescription = "Featured",
@@ -348,24 +599,143 @@ fun PostCard(
                 }
 
                 if (post.authorId != currentUserId && !isFollowingAuthor && onFollowAuthor != null) {
-                    TextButton(
-                        onClick = onFollowAuthor,
-                        modifier = Modifier.minimumInteractiveComponentSize()
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clickable { onFollowAuthor() }
                     ) {
-                        Text("+ Follow", style = MaterialTheme.typography.labelMedium)
+                        Text(
+                            text = "+ Follow",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
                     }
+                    Spacer(Modifier.width(4.dp))
                 }
 
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.secondaryContainer
                 ) {
                     Text(
-                        text = postType.label,
-                        style = MaterialTheme.typography.labelMedium,
+                        text = if (isPrivate) "🔒 Private" else postType.label,
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
+                }
+
+                Box {
+                    IconButton(
+                        onClick = { showMoreMenu = true },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("post_more_button_${post.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.MoreVert,
+                            contentDescription = "Post options"
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showMoreMenu,
+                        onDismissRequest = { showMoreMenu = false }
+                    ) {
+                        if (post.authorId == currentUserId) {
+                            if (onEditClick != null) {
+                                DropdownMenuItem(
+                                    text = { Text("Edit Post") },
+                                    leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        onEditClick()
+                                    }
+                                )
+                            }
+                            if (onChangeVisibility != null) {
+                                val nextVis = if (isPrivate) "PUBLIC" else "PRIVATE"
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            if (isPrivate) "Make Public (Everyone)" else "Make Private (Only Me)"
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = if (isPrivate) Icons.Default.Public else Icons.Default.Lock,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        onChangeVisibility(nextVis)
+                                    }
+                                )
+                            }
+                            if (onDeleteClick != null) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            "Delete Post",
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Default.DeleteOutline,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
+                                    },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        showDeleteConfirm = true
+                                    }
+                                )
+                            }
+                        } else {
+                            if (onFollowAuthor != null) {
+                                DropdownMenuItem(
+                                    text = { Text(if (isFollowingAuthor) "Unfollow Author" else "Follow Author") },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        onFollowAuthor()
+                                    }
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text("Report Post", color = MaterialTheme.colorScheme.error) },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Default.Flag,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                },
+                                onClick = {
+                                    showMoreMenu = false
+                                    onReportClick()
+                                }
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text("Copy Text") },
+                            leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) },
+                            onClick = {
+                                showMoreMenu = false
+                                val copyBlock = buildString {
+                                    if (post.title.isNotBlank()) append("${post.title}\n\n")
+                                    append(post.body)
+                                    append("\n\n— ${post.authorName} on ANGELRYN")
+                                }
+                                clipboard.setText(AnnotatedString(copyBlock))
+                                onCopyText?.invoke()
+                            }
+                        )
+                    }
                 }
             }
 
@@ -570,33 +940,43 @@ fun PostCard(
             }
 
             if (showReactionBar) {
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 Surface(
-                    shape = RoundedCornerShape(24.dp),
+                    shape = RoundedCornerShape(22.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     tonalElevation = 2.dp
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         ReactionType.entries.forEach { r ->
-                            TextButton(
-                                onClick = {
-                                    onReact(r)
-                                    showReactionBar = false
-                                }
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clickable {
+                                        onReact(r)
+                                        showReactionBar = false
+                                    }
                             ) {
-                                Text("${r.emoji} ${r.label}", style = MaterialTheme.typography.labelMedium)
+                                Text(
+                                    text = "${r.emoji} ${r.label}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                )
                             }
                         }
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(10.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
+            Spacer(modifier = Modifier.height(2.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -604,41 +984,72 @@ fun PostCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val activeReaction = userReaction?.let { ReactionType.fromRaw(it) }
-                TextButton(
-                    onClick = { onReact(activeReaction ?: ReactionType.HEART) },
-                    modifier = Modifier.minimumInteractiveComponentSize()
-                ) {
-                    Icon(
-                        imageVector = if (activeReaction != null) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                        contentDescription = "React to post",
-                        tint = if (activeReaction != null) RosePoetry else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = if (activeReaction != null) "${activeReaction.emoji} ${post.likesCount}" else "${post.likesCount}",
-                        color = if (activeReaction != null) RosePoetry else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (activeReaction != null) RosePoetry.copy(alpha = 0.12f) else Color.Transparent,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clickable { onReact(activeReaction ?: ReactionType.HEART) }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = if (activeReaction != null) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                contentDescription = "Like post",
+                                tint = if (activeReaction != null) RosePoetry else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = if (activeReaction != null) "${activeReaction.emoji} ${post.likesCount}" else "${post.likesCount}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (activeReaction != null) RosePoetry else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color.Transparent,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clickable { showReactionBar = !showReactionBar }
+                    ) {
+                        Text(
+                            text = if (showReactionBar) "Close" else "Mood+",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp)
+                        )
+                    }
                 }
 
-                TextButton(
-                    onClick = { showReactionBar = !showReactionBar },
-                    modifier = Modifier.minimumInteractiveComponentSize()
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color.Transparent,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clickable { onCommentClick() }
                 ) {
-                    Text("React", style = MaterialTheme.typography.labelMedium)
-                }
-
-                TextButton(
-                    onClick = onCommentClick,
-                    modifier = Modifier.minimumInteractiveComponentSize()
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.ChatBubbleOutline,
-                        contentDescription = "Comments",
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("${post.commentsCount}")
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ChatBubbleOutline,
+                            contentDescription = "Comments",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "${post.commentsCount}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
 
                 IconButton(
@@ -648,25 +1059,8 @@ fun PostCard(
                     Icon(
                         imageVector = if (isBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
                         contentDescription = "Bookmark poem",
-                        tint = if (isBookmarked) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                IconButton(
-                    onClick = {
-                        val copyBlock = buildString {
-                            if (post.title.isNotBlank()) append("${post.title}\n\n")
-                            append(post.body)
-                            append("\n\n— ${post.authorName} on ANGELRYN")
-                        }
-                        clipboard.setText(AnnotatedString(copyBlock))
-                        onCopyText?.invoke()
-                    },
-                    modifier = Modifier.minimumInteractiveComponentSize()
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.ContentCopy,
-                        contentDescription = "Copy text"
+                        tint = if (isBookmarked) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
 
@@ -686,47 +1080,38 @@ fun PostCard(
                 ) {
                     Icon(
                         imageVector = Icons.Default.Share,
-                        contentDescription = "Share post"
+                        contentDescription = "Share post",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
                     )
-                }
-
-                if (post.authorId == currentUserId && onEditClick != null) {
-                    IconButton(
-                        onClick = onEditClick,
-                        modifier = Modifier.minimumInteractiveComponentSize()
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Edit,
-                            contentDescription = "Edit post",
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-
-                if (post.authorId == currentUserId && onDeleteClick != null) {
-                    IconButton(
-                        onClick = onDeleteClick,
-                        modifier = Modifier.minimumInteractiveComponentSize()
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.DeleteOutline,
-                            contentDescription = "Delete post",
-                            tint = MaterialTheme.colorScheme.error
-                        )
-                    }
-                } else if (post.authorId != currentUserId) {
-                    IconButton(
-                        onClick = onReportClick,
-                        modifier = Modifier.minimumInteractiveComponentSize()
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Flag,
-                            contentDescription = "Report post"
-                        )
-                    }
                 }
             }
         }
+    }
+
+    if (showDeleteConfirm && onDeleteClick != null) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("Delete Post?") },
+            text = {
+                Text("Are you sure you want to permanently delete \"${post.title.ifBlank { postType.label }}\"? This cannot be undone.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDeleteClick()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.testTag("confirm_delete_post_${post.id}")
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancel") }
+            }
+        )
     }
 }
 
@@ -735,11 +1120,22 @@ fun PostCard(
 fun CommentsBottomSheet(
     post: Post,
     comments: List<Comment>,
+    highlightedCommentId: String? = null,
     onDismiss: () -> Unit,
     onSendComment: (String, String?) -> Unit
 ) {
     var draft by remember { mutableStateOf("") }
     var replyingTo by remember { mutableStateOf<Comment?>(null) }
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(highlightedCommentId, comments.size) {
+        if (!highlightedCommentId.isNullOrBlank() && comments.isNotEmpty()) {
+            val idx = comments.indexOfFirst { it.id == highlightedCommentId }
+            if (idx >= 0) {
+                listState.animateScrollToItem(idx)
+            }
+        }
+    }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -763,6 +1159,7 @@ fun CommentsBottomSheet(
                 )
             } else {
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 320.dp),
@@ -770,14 +1167,29 @@ fun CommentsBottomSheet(
                 ) {
                     items(comments, key = { it.id }) { comment ->
                         val isReply = !comment.parentCommentId.isNullOrBlank()
+                        val isHighlighted = !highlightedCommentId.isNullOrBlank() && comment.id == highlightedCommentId
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(start = if (isReply) 24.dp else 0.dp),
                             shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant
+                            color = if (isHighlighted) {
+                                LavenderAccent.copy(alpha = 0.22f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            },
+                            border = if (isHighlighted) BorderStroke(1.5.dp, LavenderAccent) else null
                         ) {
                             Column(modifier = Modifier.padding(12.dp)) {
+                                if (isHighlighted) {
+                                    Text(
+                                        text = "★ Highlighted comment",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = LavenderAccent,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Spacer(Modifier.height(2.dp))
+                                }
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -907,6 +1319,8 @@ fun PostComposerSheet(
     categories: List<String>,
     aiState: AiUiState,
     initialPostType: PostType = PostType.POEM,
+    initialTitle: String = "",
+    initialBody: String = "",
     initialChallengeId: String? = null,
     initialChallengeTitle: String? = null,
     onRunAi: (AiTaskKind, String, String) -> Unit,
@@ -923,7 +1337,8 @@ fun PostComposerSheet(
         mediaUri: String?,
         videoDurationSec: Long,
         bookTitle: String?,
-        aiAssisted: Boolean
+        aiAssisted: Boolean,
+        visibility: String
     ) -> Unit
 ) {
     val context = LocalContext.current
@@ -931,11 +1346,12 @@ fun PostComposerSheet(
 
     var postType by remember { mutableStateOf(initialPostType) }
     var category by remember { mutableStateOf(categories.firstOrNull() ?: "Love Poems") }
-    var title by remember { mutableStateOf("") }
-    var body by remember { mutableStateOf("") }
+    var title by remember(initialTitle) { mutableStateOf(initialTitle) }
+    var body by remember(initialBody) { mutableStateOf(initialBody) }
     var hashtagsInput by remember { mutableStateOf("#ANGELRYN #Poetry") }
     var bookTitle by remember { mutableStateOf("") }
     var aiAssisted by remember { mutableStateOf(false) }
+    var visibility by remember { mutableStateOf("PUBLIC") }
     var pickedMediaType by remember { mutableStateOf("NONE") }
     var pickedMediaData by remember { mutableStateOf<String?>(null) }
     var pickedVideoUri by remember { mutableStateOf<String?>(null) }
@@ -1294,6 +1710,26 @@ fun PostComposerSheet(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Audience:", style = MaterialTheme.typography.labelLarge)
+                FilterChip(
+                    selected = visibility == "PUBLIC",
+                    onClick = { visibility = "PUBLIC" },
+                    leadingIcon = { Icon(Icons.Default.Public, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    label = { Text("Public") }
+                )
+                FilterChip(
+                    selected = visibility == "PRIVATE",
+                    onClick = { visibility = "PRIVATE" },
+                    leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    label = { Text("Private") }
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1325,7 +1761,8 @@ fun PostComposerSheet(
                         pickedVideoUri,
                         finalDuration,
                         bookTitle.takeIf { it.isNotBlank() },
-                        aiAssisted
+                        aiAssisted,
+                        visibility
                     )
                 },
                 enabled = body.trim().isNotEmpty() && !isProcessingMedia,

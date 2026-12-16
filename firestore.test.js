@@ -308,11 +308,11 @@ test("Private messaging: participant isolation and non-participant denial", asyn
 
 test("Admin & Email Spoofing Guard: verified admin email succeeds, unverified spoof fails", async () => {
   const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
-    email: "jaysonangeles549@gmail.com",
+    email: "angelesjayso333@gmail.com",
     email_verified: true,
   }).firestore();
   const spoofDb = testEnv.authenticatedContext("spoof_uid", {
-    email: "jaysonangeles549@gmail.com",
+    email: "angelesjayso333@gmail.com",
     email_verified: false,
   }).firestore();
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
@@ -351,7 +351,7 @@ test("Admin & Email Spoofing Guard: verified admin email succeeds, unverified sp
 
 test("Developer Profile: admin writes public and private docs, readers view public profile only", async () => {
   const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
-    email: "jaysonangeles549@gmail.com",
+    email: "angelesjayso333@gmail.com",
     email_verified: true,
   }).firestore();
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
@@ -737,6 +737,795 @@ test("Live Poetry Stage & 1v1 PK Battle: create, opponent join, verse updates, g
     bobDb.collection("live_rooms").doc("live_pk_1").collection("messages").where("roomId", "==", "live_pk_1").get()
   );
 });
+
+test("Facebook-style profile details (nickname, gender, location, coverData) update & bounds validation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const now = pastDate(1000);
+
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validProfilePayload(ALICE_UID)));
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      nickname: "Binibining Tala",
+      gender: "Female",
+      location: "Manila, Philippines",
+      coverData: "base64coverphoto",
+      updatedAt: now,
+    })
+  );
+
+  // Oversized location (> 80 chars) is rejected
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      location: "x".repeat(90),
+      updatedAt: now,
+    })
+  );
+});
+
+test("Posts: PRIVATE visibility creation, owner toggle PUBLIC<->PRIVATE, cross-user isolation, and owner delete", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = pastDate(1000);
+
+  // Create a PRIVATE post
+  await assertSucceeds(
+    aliceDb.collection("posts").doc("post_priv_1").set({
+      ...validPostPayload(ALICE_UID),
+      visibility: "PRIVATE",
+    })
+  );
+
+  // Owner can read own PRIVATE post, other users cannot read it
+  await assertSucceeds(aliceDb.collection("posts").doc("post_priv_1").get());
+  await assertFails(bobDb.collection("posts").doc("post_priv_1").get());
+
+  // Owner toggles visibility to PUBLIC, then Bob can read it
+  await assertSucceeds(
+    aliceDb.collection("posts").doc("post_priv_1").update({
+      visibility: "PUBLIC",
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(bobDb.collection("posts").doc("post_priv_1").get());
+
+  // Non-owner cannot delete Alice's post; owner can delete
+  await assertFails(bobDb.collection("posts").doc("post_priv_1").delete());
+  await assertSucceeds(aliceDb.collection("posts").doc("post_priv_1").delete());
+});
+
+test("Messenger multimedia (IMAGE, VOICE), sender edit, non-sender edit denial, and unsend", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = pastDate(2000);
+
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc("conv_mv").set({
+      participantIds: [ALICE_UID, BOB_UID],
+      participantNames: { [ALICE_UID]: "Alice", [BOB_UID]: "Bob" },
+      lastMessageText: "",
+      lastSenderId: "",
+      blockedBy: [],
+      unreadBy: [],
+      typingBy: [],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Send IMAGE message
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc("conv_mv").collection("messages").doc("m_img").set({
+      conversationId: "conv_mv",
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      participantIds: [ALICE_UID, BOB_UID],
+      text: "Check this verse card",
+      messageType: "IMAGE",
+      mediaData: "base64image",
+      edited: false,
+      createdAt: now,
+    })
+  );
+
+  // Send VOICE message
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc("conv_mv").collection("messages").doc("m_voice").set({
+      conversationId: "conv_mv",
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      participantIds: [ALICE_UID, BOB_UID],
+      text: "Voice message (0:08)",
+      messageType: "VOICE",
+      audioData: "base64audio",
+      audioDurationSec: 8,
+      edited: false,
+      createdAt: now,
+    })
+  );
+
+  // Sender can edit own message; receiver cannot edit Alice's message
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc("conv_mv").collection("messages").doc("m_img").update({
+      text: "Updated photo caption",
+      edited: true,
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertFails(
+    bobDb.collection("conversations").doc("conv_mv").collection("messages").doc("m_img").update({
+      text: "Tampered",
+      edited: true,
+      updatedAt: pastDate(400),
+    })
+  );
+
+  // Sender can unsend VOICE message
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc("conv_mv").collection("messages").doc("m_voice").delete()
+  );
+});
+
+test("Founder Gold Badge & dual founder email permissions vs regular user tampering prevention", async () => {
+  const founderPrimaryDb = testEnv.authenticatedContext("founder_primary", {
+    email: "angelesjayso333@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const founderAltDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: "jaysonangeles549@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: "alice@example.com",
+    email_verified: true,
+  }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, {
+    email: "bob@example.com",
+    email_verified: true,
+  }).firestore();
+  const now = pastDate(1000);
+
+  // Regular user cannot self-assign BLUE or GOLD verifiedBadgeTier or anonymousRevealUnlocked on create
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      ...validProfilePayload(ALICE_UID),
+      verifiedBadgeTier: "BLUE",
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      ...validProfilePayload(ALICE_UID),
+      verifiedBadgeTier: "GOLD",
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      ...validProfilePayload(ALICE_UID),
+      anonymousRevealUnlocked: true,
+    })
+  );
+
+  // Regular user creates normal profile, cannot escalate badge or disclosure later
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validProfilePayload(ALICE_UID)));
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      verifiedBadgeTier: "BLUE",
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      anonymousRevealUnlocked: true,
+      updatedAt: now,
+    })
+  );
+
+  // Primary founder email (angelesjayso333@gmail.com) can create GOLD profile and update payment_config
+  await assertSucceeds(
+    founderPrimaryDb.collection("users").doc("founder_primary").set({
+      ...validProfilePayload("founder_primary", "jaybenta_digits", "Jayson Angeles"),
+      verifiedBadgeTier: "GOLD",
+    })
+  );
+  await assertSucceeds(
+    founderPrimaryDb.collection("payment_config").doc("official").set({
+      gcashQrData: "real_gcash_qr_base64_data",
+      gcashAccountName: "Jayson Angeles",
+      stapayQrData: "",
+      stapayAccountName: "Jayson Angeles",
+      instructions: "Pay ₱49 via official QR and upload receipt.",
+      feeAmountPhp: 49,
+      updatedAt: now,
+    })
+  );
+
+  // Unrelated email (jaysonangeles549@gmail.com) MUST NOT have admin permissions
+  await assertFails(
+    founderAltDb.collection("payment_config").doc("official").update({
+      stapayQrData: "real_stapay_qr_base64_data",
+      stapayAccountName: "Jayson Angeles StaPay",
+      instructions: "Updated instructions",
+      feeAmountPhp: 49,
+      updatedAt: pastDate(500),
+    })
+  );
+  // Founder (angelesjayso333@gmail.com) updates StaPay config
+  await assertSucceeds(
+    founderPrimaryDb.collection("payment_config").doc("official").update({
+      stapayQrData: "real_stapay_qr_base64_data",
+      stapayAccountName: "Jayson Angeles StaPay",
+      instructions: "Updated instructions",
+      feeAmountPhp: 49,
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Non-admin user can read payment_config/official, cannot list or write it
+  await assertSucceeds(bobDb.collection("payment_config").doc("official").get());
+  await assertFails(bobDb.collection("payment_config").get());
+  await assertFails(
+    bobDb.collection("payment_config").doc("official").update({
+      gcashQrData: "attacker_qr",
+      instructions: "Send money to me",
+      feeAmountPhp: 49,
+      updatedAt: pastDate(400),
+    })
+  );
+});
+
+test("Paid ₱49 Verification Requests: duplicate guard, manual founder review, separate Blue Badge & Reveal unlocks", async () => {
+  const founderDb = testEnv.authenticatedContext("founder_primary", {
+    email: "angelesjayso333@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = pastDate(2000);
+
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validProfilePayload(ALICE_UID)));
+
+  // Non-deterministic ID (attempting duplicate request) fails
+  await assertFails(
+    aliceDb.collection("verification_requests").doc("random_dup_id").set({
+      userId: ALICE_UID,
+      username: "alice_ink",
+      displayName: "Alice Rivera",
+      featureType: "BLUE_BADGE",
+      amountPhp: 49,
+      paymentMethod: "GCASH",
+      transactionReference: "GC123456789",
+      proofImageData: "base64receiptimage_valid_payload_12345",
+      status: "PENDING",
+      adminNote: "",
+      reviewedBy: "",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // User cannot self-approve
+  await assertFails(
+    aliceDb.collection("verification_requests").doc(`${ALICE_UID}_BLUE_BADGE`).set({
+      userId: ALICE_UID,
+      username: "alice_ink",
+      displayName: "Alice Rivera",
+      featureType: "BLUE_BADGE",
+      amountPhp: 49,
+      paymentMethod: "GCASH",
+      transactionReference: "GC123456789",
+      proofImageData: "base64receiptimage_valid_payload_12345",
+      status: "APPROVED",
+      adminNote: "",
+      reviewedBy: "",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Valid Blue Badge request succeeds
+  await assertSucceeds(
+    aliceDb.collection("verification_requests").doc(`${ALICE_UID}_BLUE_BADGE`).set({
+      userId: ALICE_UID,
+      username: "alice_ink",
+      displayName: "Alice Rivera",
+      featureType: "BLUE_BADGE",
+      amountPhp: 49,
+      paymentMethod: "GCASH",
+      transactionReference: "GC123456789",
+      proofImageData: "base64receiptimage_valid_payload_12345",
+      status: "PENDING",
+      adminNote: "",
+      reviewedBy: "",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // User cannot overwrite a PENDING submission or read someone else's request
+  await assertFails(
+    aliceDb.collection("verification_requests").doc(`${ALICE_UID}_BLUE_BADGE`).update({
+      paymentMethod: "STAPAY",
+      transactionReference: "SP999",
+      proofImageData: "base64receiptimage_new_payload_12345",
+      status: "PENDING",
+      adminNote: "",
+      reviewedBy: "",
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(bobDb.collection("verification_requests").doc(`${ALICE_UID}_BLUE_BADGE`).get());
+
+  // Founder rejects first, then Alice can resubmit, then Founder approves
+  await assertSucceeds(
+    founderDb.collection("verification_requests").doc(`${ALICE_UID}_BLUE_BADGE`).update({
+      status: "REJECTED",
+      adminNote: "Blurry screenshot",
+      reviewedBy: "founder_primary",
+      reviewedAt: pastDate(900),
+      updatedAt: pastDate(900),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("verification_requests").doc(`${ALICE_UID}_BLUE_BADGE`).update({
+      paymentMethod: "GCASH",
+      transactionReference: "GC999888777",
+      proofImageData: "base64receiptimage_clear_payload_12345",
+      status: "PENDING",
+      adminNote: "",
+      reviewedBy: "",
+      updatedAt: pastDate(800),
+    })
+  );
+  await assertSucceeds(
+    founderDb.collection("verification_requests").doc(`${ALICE_UID}_BLUE_BADGE`).update({
+      status: "APPROVED",
+      adminNote: "Verified GCash ref",
+      reviewedBy: "founder_primary",
+      reviewedAt: pastDate(700),
+      updatedAt: pastDate(700),
+    })
+  );
+
+  // Founder grants Blue Badge on user doc, keeps anonymousRevealUnlocked untouched (separate ₱49 feature)
+  await assertSucceeds(
+    founderDb.collection("users").doc(ALICE_UID).update({
+      verifiedBadgeTier: "BLUE",
+      updatedAt: pastDate(600),
+    })
+  );
+});
+
+test("Anonymous NGL Messaging: privacy isolation, strict no-secret-identity guard, consented reveal, and ANONYMOUS_MESSAGE notifications", async () => {
+  const founderDb = testEnv.authenticatedContext("founder_primary", {
+    email: "angelesjayso333@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = pastDate(2000);
+
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validProfilePayload(ALICE_UID)));
+  await assertSucceeds(bobDb.collection("users").doc(BOB_UID).set(validProfilePayload(BOB_UID, "bob_ink", "Bob Santos")));
+
+  // Strictly anonymous message MUST NOT secretly attach revealedSenderId or revealedSenderName
+  await assertFails(
+    bobDb.collection("anonymous_messages").doc("ngl_bad_secret").set({
+      recipientId: ALICE_UID,
+      recipientUsername: "alice_ink",
+      recipientName: "Alice Rivera",
+      promptQuestion: "Send me an anonymous verse",
+      messageText: "Secretly tracking sender fails",
+      blocked: false,
+      repliedText: "",
+      isSharedAsPost: false,
+      senderConsentedReveal: false,
+      identityRevealed: false,
+      revealedSenderId: BOB_UID,
+      revealedSenderName: "Bob Santos",
+      revealedSenderUsername: "bob_ink",
+      revealedSenderAvatarKey: "quill_navy",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Strictly anonymous message succeeds with empty revealed fields
+  await assertSucceeds(
+    bobDb.collection("anonymous_messages").doc("ngl_strict_1").set({
+      recipientId: ALICE_UID,
+      recipientUsername: "alice_ink",
+      recipientName: "Alice Rivera",
+      promptQuestion: "Send me an anonymous verse",
+      messageText: "Your midnight verses healed me.",
+      blocked: false,
+      repliedText: "",
+      isSharedAsPost: false,
+      senderConsentedReveal: false,
+      identityRevealed: false,
+      revealedSenderId: "",
+      revealedSenderName: "",
+      revealedSenderUsername: "",
+      revealedSenderAvatarKey: "quill_navy",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Consented message from Bob to Alice
+  await assertSucceeds(
+    bobDb.collection("anonymous_messages").doc("ngl_consented_2").set({
+      recipientId: ALICE_UID,
+      recipientUsername: "alice_ink",
+      recipientName: "Alice Rivera",
+      promptQuestion: "Send me an anonymous verse",
+      messageText: "Loved your poetry reading!",
+      blocked: false,
+      repliedText: "",
+      isSharedAsPost: false,
+      senderConsentedReveal: true,
+      identityRevealed: false,
+      revealedSenderId: BOB_UID,
+      revealedSenderName: "Bob Santos",
+      revealedSenderUsername: "bob_ink",
+      revealedSenderAvatarKey: "quill_navy",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Sender Bob cannot read Alice's NGL inbox or edit/delete
+  await assertFails(bobDb.collection("anonymous_messages").doc("ngl_strict_1").get());
+  await assertFails(bobDb.collection("anonymous_messages").where("recipientId", "==", ALICE_UID).get());
+  await assertFails(bobDb.collection("anonymous_messages").doc("ngl_strict_1").delete());
+
+  // Alice can reply & block her inbox messages, and report ANON_MESSAGE
+  await assertSucceeds(
+    aliceDb.collection("anonymous_messages").doc("ngl_strict_1").update({
+      repliedText: "Thank you for reading with an open heart.",
+      repliedAt: pastDate(1000),
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("reports").doc("rep_ngl_1").set({
+      reporterId: ALICE_UID,
+      targetType: "ANON_MESSAGE",
+      targetId: "ngl_strict_1",
+      targetOwnerId: "",
+      reason: "Testing NGL message report flow",
+      status: "OPEN",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Alice cannot reveal strict anonymous message even if disclosure was unlocked, nor reveal consented before paying
+  await assertFails(
+    aliceDb.collection("anonymous_messages").doc("ngl_consented_2").update({
+      identityRevealed: true,
+      updatedAt: pastDate(900),
+    })
+  );
+
+  // Founder unlocks Alice's ₱49 Anonymous Identity Disclosure
+  await assertSucceeds(
+    founderDb.collection("users").doc(ALICE_UID).update({
+      anonymousRevealUnlocked: true,
+      updatedAt: pastDate(800),
+    })
+  );
+
+  // Still cannot reveal strict anonymous message without sender consent
+  await assertFails(
+    aliceDb.collection("anonymous_messages").doc("ngl_strict_1").update({
+      identityRevealed: true,
+      updatedAt: pastDate(700),
+    })
+  );
+
+  // Can reveal consented message now that both sender consented AND recipient unlocked ₱49 disclosure
+  await assertSucceeds(
+    aliceDb.collection("anonymous_messages").doc("ngl_consented_2").update({
+      identityRevealed: true,
+      updatedAt: pastDate(600),
+    })
+  );
+
+  // Anonymous NGL notification with secondaryTargetId & comment notification succeed; spoofed actorAvatarData on ANONYMOUS_MESSAGE fails
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("notifications").doc("n_anon_bad").set({
+      recipientId: ALICE_UID,
+      actorId: "anonymous",
+      actorName: "Anonymous Whisper",
+      actorUsername: "anonymous",
+      actorAvatarKey: "anonymous",
+      actorAvatarData: "leaked_avatar",
+      type: "ANONYMOUS_MESSAGE",
+      message: "New anonymous note",
+      targetId: "ngl_strict_1",
+      readStatus: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("users").doc(ALICE_UID).collection("notifications").doc("n_anon_ok").set({
+      recipientId: ALICE_UID,
+      actorId: "anonymous",
+      actorName: "Anonymous Whisper",
+      actorUsername: "anonymous",
+      actorAvatarKey: "anonymous",
+      type: "ANONYMOUS_MESSAGE",
+      message: "New anonymous NGL note!",
+      targetId: "ngl_strict_1",
+      readStatus: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("users").doc(ALICE_UID).collection("notifications").doc("n_comment_ok").set({
+      recipientId: ALICE_UID,
+      actorId: BOB_UID,
+      actorName: "Bob Santos",
+      actorUsername: "bob_ink",
+      actorAvatarKey: "quill_navy",
+      type: "COMMENT",
+      message: "Bob commented on your poem.",
+      targetId: "post_1",
+      secondaryTargetId: "comment_1",
+      readStatus: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+});
+
+test("Group Chats, Invite-Code Joining, Polls (Duplicate Vote Guard), Creative Studio Features, and Message-to-Poem Permission", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = pastDate(2000);
+
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validProfilePayload(ALICE_UID)));
+  await assertSucceeds(bobDb.collection("users").doc(BOB_UID).set(validProfilePayload(BOB_UID, "bob_ink", "Bob Santos")));
+
+  // Alice creates a Group Circle
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc("grp_1").set({
+      conversationType: "GROUP",
+      participantIds: [ALICE_UID],
+      participantNames: { [ALICE_UID]: "Alice Rivera" },
+      lastMessageText: "Group created",
+      lastSenderId: ALICE_UID,
+      blockedBy: [],
+      unreadBy: [],
+      typingBy: [],
+      pinnedBy: [],
+      archivedBy: [],
+      mutedBy: [],
+      groupName: "Midnight Poets Circle",
+      groupDescription: "Tagalog & English verse workshop",
+      groupAnnouncement: "",
+      inviteCode: "ANG-7788",
+      createdBy: ALICE_UID,
+      adminIds: [ALICE_UID],
+      moderatorIds: [],
+      featuredGroup: false,
+      pinnedMessageId: "",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Regular user cannot set featuredGroup = true
+  await assertFails(
+    aliceDb.collection("conversations").doc("grp_1").update({
+      featuredGroup: true,
+      updatedAt: pastDate(1500),
+    })
+  );
+
+  // Bob joins via shareable invite code (only participantIds, participantNames, updatedAt)
+  await assertSucceeds(
+    bobDb.collection("conversations").doc("grp_1").update({
+      participantIds: [ALICE_UID, BOB_UID],
+      participantNames: { [ALICE_UID]: "Alice Rivera", [BOB_UID]: "Bob Santos" },
+      updatedAt: pastDate(1400),
+    })
+  );
+
+  // Group Poll: create, Bob votes once (succeeds), Bob tries voting second time (fails!)
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc("grp_1").collection("polls").doc("poll_1").set({
+      conversationId: "grp_1",
+      creatorId: ALICE_UID,
+      creatorName: "Alice Rivera",
+      question: "Theme for tonight's Poetry Together?",
+      options: ["Moonlight", "Ocean"],
+      allowMultiple: false,
+      isAnonymous: false,
+      closesAtMs: Date.now() + 86400000,
+      closed: false,
+      votesByUser: {},
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("conversations").doc("grp_1").collection("polls").doc("poll_1").update({
+      votesByUser: { [BOB_UID]: [0] },
+      updatedAt: pastDate(1200),
+    })
+  );
+  await assertFails(
+    bobDb.collection("conversations").doc("grp_1").collection("polls").doc("poll_1").update({
+      votesByUser: { [BOB_UID]: [1] },
+      updatedAt: pastDate(1100),
+    })
+  );
+
+  // Collaborative Poem, QOTD, Reading Room, Group Event, and Message-to-Poem permission flow
+  await assertSucceeds(
+    bobDb.collection("conversations").doc("grp_1").collection("collab_poems").doc("cp_1").set({
+      conversationId: "grp_1",
+      title: "Stars Over Manila",
+      theme: "Filipino Poetry",
+      creatorId: BOB_UID,
+      creatorName: "Bob Santos",
+      stanzas: [{ id: "st_1", authorId: BOB_UID, authorName: "Bob Santos", lines: "Sa ilalim ng buwan...", createdAtMs: Date.now() }],
+      completed: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc("grp_1").collection("daily_questions").doc("qotd_1").set({
+      conversationId: "grp_1",
+      authorId: ALICE_UID,
+      authorName: "Alice Rivera",
+      question: "What line stays with you today?",
+      responses: [],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("conversations").doc("grp_1").collection("reading_room").doc("rr_1").set({
+      conversationId: "grp_1",
+      sharedById: BOB_UID,
+      sharedByName: "Bob Santos",
+      itemType: "POEM",
+      refId: "post_1",
+      title: "Tala sa Dilim",
+      authorName: "Alice Rivera",
+      excerpt: "Sa pagitan ng mga bituin...",
+      currentReaderCount: 1,
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc("grp_1").collection("events").doc("ev_1").set({
+      conversationId: "grp_1",
+      creatorId: ALICE_UID,
+      creatorName: "Alice Rivera",
+      title: "Open Mic Verse Night",
+      description: "Share two original stanzas live",
+      eventType: "Poetry Session",
+      scheduledAtLabel: "Sat 8:00 PM",
+      attendeeIds: [ALICE_UID],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Alice requests permission to turn Bob's message into a poem; Bob approves
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc("grp_1").collection("poem_requests").doc("pr_1").set({
+      conversationId: "grp_1",
+      messageId: "msg_1",
+      messageText: "Rain writes sonnets on my tin roof.",
+      authorId: BOB_UID,
+      authorName: "Bob Santos",
+      requesterId: ALICE_UID,
+      requesterName: "Alice Rivera",
+      status: "PENDING",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  // Alice cannot approve her own request
+  await assertFails(
+    aliceDb.collection("conversations").doc("grp_1").collection("poem_requests").doc("pr_1").update({
+      status: "APPROVED",
+      updatedAt: pastDate(1000),
+    })
+  );
+  // Author Bob can approve
+  await assertSucceeds(
+    bobDb.collection("conversations").doc("grp_1").collection("poem_requests").doc("pr_1").update({
+      status: "APPROVED",
+      updatedAt: pastDate(900),
+    })
+  );
+});
+
+test("Founder Exclusive Control Panel: free Blue Badge grant/revoke, nominations, featuring users & groups, and NGL safety moderation", async () => {
+  const founderDb = testEnv.authenticatedContext("founder_primary", {
+    email: "angelesjayso333@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = pastDate(2000);
+
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validProfilePayload(ALICE_UID)));
+  await assertSucceeds(bobDb.collection("users").doc(BOB_UID).set(validProfilePayload(BOB_UID, "bob_ink", "Bob Santos")));
+
+  // Regular user cannot nominate/feature/restrict/grant badges
+  await assertFails(
+    aliceDb.collection("users").doc(BOB_UID).update({
+      verifiedBadgeTier: "BLUE",
+      featured: true,
+      nominatedTitle: "Makata Laureate",
+      restricted: true,
+      updatedAt: pastDate(1500),
+    })
+  );
+
+  // Exclusive Founder can grant free Blue Badge, nominate, feature, restrict, and revoke
+  await assertSucceeds(
+    founderDb.collection("users").doc(BOB_UID).update({
+      verifiedBadgeTier: "BLUE",
+      featured: true,
+      nominatedTitle: "Makata Laureate",
+      restricted: true,
+      updatedAt: pastDate(1400),
+    })
+  );
+  await assertSucceeds(
+    founderDb.collection("users").doc(BOB_UID).update({
+      verifiedBadgeTier: "NONE",
+      updatedAt: pastDate(1300),
+    })
+  );
+
+  // Founder can moderate anonymous message content without revealing sender
+  await assertSucceeds(
+    bobDb.collection("anonymous_messages").doc("ngl_mod_1").set({
+      recipientId: ALICE_UID,
+      recipientUsername: "alice_ink",
+      recipientName: "Alice Rivera",
+      promptQuestion: "Send me an anonymous verse",
+      messageText: "Reported test message",
+      blocked: false,
+      moderationStatus: "ACTIVE",
+      adminSafetyNote: "",
+      safetyDigest: "1234abcd5678ef90",
+      repliedText: "",
+      isSharedAsPost: false,
+      senderConsentedReveal: false,
+      identityRevealed: false,
+      revealedSenderId: "",
+      revealedSenderName: "",
+      revealedSenderUsername: "",
+      revealedSenderAvatarKey: "quill_navy",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    founderDb.collection("anonymous_messages").doc("ngl_mod_1").update({
+      moderationStatus: "REMOVED",
+      blocked: true,
+      adminSafetyNote: "Removed under anti-harassment policy.",
+      updatedAt: pastDate(1100),
+    })
+  );
+});
+
+
+
 
 
 

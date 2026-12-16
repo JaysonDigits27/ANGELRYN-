@@ -59,6 +59,7 @@ import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Publish
+import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Stop
@@ -116,6 +117,8 @@ import com.example.data.QUOTE_FONT_STYLES
 import com.example.data.ReactionType
 import com.example.data.UiState
 import com.example.data.UserProfile
+import com.example.data.VerifiedBadgeTier
+import com.example.data.badgeTier
 import com.example.data.formatMmSs
 import com.example.ui.components.PostCard
 import com.example.ui.components.QuoteCardVisual
@@ -1160,7 +1163,11 @@ fun ChallengesScreen(
     onCommentClick: (Post) -> Unit,
     onBookmarkClick: (Post) -> Unit,
     onShareClick: (Post) -> Unit,
-    onReportClick: (Post) -> Unit
+    onReportClick: (Post) -> Unit,
+    onChangeVisibility: ((Post, String) -> Unit)? = null,
+    onDeletePost: ((Post) -> Unit)? = null,
+    onOpenQuizGame: () -> Unit = {},
+    onBadgeClick: (VerifiedBadgeTier, UserProfile?) -> Unit = { _, _ -> }
 ) {
     var selectedChallenge by remember { mutableStateOf<Challenge?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
@@ -1194,10 +1201,17 @@ fun ChallengesScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                OutlinedButton(onClick = { showCreateDialog = true }) {
-                    Icon(Icons.Default.Add, null, Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("New")
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(onClick = onOpenQuizGame) {
+                        Icon(Icons.Default.Quiz, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("AI Quiz")
+                    }
+                    OutlinedButton(onClick = { showCreateDialog = true }) {
+                        Icon(Icons.Default.Add, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("New")
+                    }
                 }
             }
         }
@@ -1274,6 +1288,8 @@ fun ChallengesScreen(
             }
         } else {
             items(entries, key = { "ch_ent_${it.id}" }) { post ->
+                val authorProfile = writersById[post.authorId]
+                val authorBadge = authorProfile?.badgeTier() ?: VerifiedBadgeTier.NONE
                 PostCard(
                     post = post,
                     currentUserId = currentUserId,
@@ -1281,14 +1297,18 @@ fun ChallengesScreen(
                     isBookmarked = bookmarks.any { it.postId == post.id },
                     isFollowingAuthor = post.authorId in followingIds,
                     isAuthorOnline = post.authorId in onlineWriterIds,
-                    authorAvatarData = writersById[post.authorId]?.avatarData,
+                    authorAvatarData = authorProfile?.avatarData,
+                    authorBadgeTier = authorBadge,
+                    onBadgeClick = { tier -> onBadgeClick(tier, authorProfile) },
                     onAuthorClick = onAuthorClick,
                     onCopyText = onCopyFeedback,
                     onReact = { r -> onReact(post, r) },
                     onCommentClick = { onCommentClick(post) },
                     onBookmarkClick = { onBookmarkClick(post) },
                     onShareClick = { onShareClick(post) },
-                    onReportClick = { onReportClick(post) }
+                    onReportClick = { onReportClick(post) },
+                    onChangeVisibility = if (post.authorId == currentUserId && onChangeVisibility != null) ({ vis -> onChangeVisibility(post, vis) }) else null,
+                    onDeleteClick = if (post.authorId == currentUserId && onDeletePost != null) ({ onDeletePost(post) }) else null
                 )
             }
         }

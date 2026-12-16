@@ -2,6 +2,7 @@ package com.example.util
 
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -12,10 +13,13 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.media.MediaMetadataRetriever
+import android.media.MediaPlayer
+import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
@@ -24,6 +28,7 @@ import android.util.LruCache
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.core.content.res.ResourcesCompat
 import com.example.R
 import kotlinx.coroutines.Dispatchers
@@ -31,6 +36,7 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.security.MessageDigest
 
 data class VideoMediaMetadata(
     val localUri: String?,
@@ -38,7 +44,97 @@ data class VideoMediaMetadata(
     val durationSec: Long
 )
 
+data class DocumentAttachment(
+    val name: String,
+    val mimeType: String,
+    val base64Data: String,
+    val sizeBytes: Int
+)
+
 object MediaUtils {
+
+    fun sha256Short(input: String): String = runCatching {
+        val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
+        digest.joinToString("") { "%02x".format(it) }.take(16)
+    }.getOrDefault("")
+
+    suspend fun readDocumentAttachment(context: Context, uri: Uri): Result<DocumentAttachment> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val cr = context.contentResolver
+                var displayName = "document"
+                cr.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (idx >= 0) {
+                            displayName = cursor.getString(idx)?.takeIf { it.isNotBlank() } ?: displayName
+                        }
+                    }
+                }
+                val mime = cr.getType(uri) ?: "application/octet-stream"
+                val bytes = cr.openInputStream(uri)?.use { it.readBytes() }
+                    ?: error("Could not read selected file.")
+                require(bytes.isNotEmpty()) { "Selected document is empty." }
+                require(bytes.size <= 195_000) { "Document exceeds 195 KB cloud sync limit. Please choose a smaller PDF or text file." }
+                val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                require(b64.length <= 275_000) { "Encoded document is too large for chat delivery." }
+                DocumentAttachment(
+                    name = displayName.take(150),
+                    mimeType = mime.take(110),
+                    base64Data = b64,
+                    sizeBytes = bytes.size
+                )
+            }
+        }
+
+    fun decodeDocumentTextPreview(base64: String?, mimeType: String?): String? {
+        if (base64.isNullOrBlank()) return null
+        val isText = mimeType?.startsWith("text/") == true || mimeType?.contains("json") == true
+        if (!isText) return null
+        return runCatching {
+            val bytes = Base64.decode(base64, Base64.DEFAULT)
+            String(bytes, Charsets.UTF_8).take(1200)
+        }.getOrNull()
+    }
+
+    suspend fun saveDocumentToDownloads(
+        context: Context,
+        name: String,
+        mimeType: String,
+        base64Data: String
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val bytes = Base64.decode(base64Data, Base64.DEFAULT)
+            val cleanName = name.replace(Regex("[^a-zA-Z0-9._\\-]"), "_").ifBlank { "angelryn_doc" }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, cleanName)
+                    put(MediaStore.Downloads.MIME_TYPE, mimeType.ifBlank { "application/octet-stream" })
+                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/ANGELRYN")
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: error("Could not create Downloads entry.")
+                context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                values.clear()
+                values.put(MediaStore.Downloads.IS_PENDING, 0)
+                context.contentResolver.update(uri, values, null, null)
+                runCatching {
+                    val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(uri, mimeType.ifBlank { "*/*" })
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(viewIntent)
+                }
+                cleanName
+            } else {
+                val dir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "ANGELRYN").apply { mkdirs() }
+                val file = File(dir, cleanName)
+                FileOutputStream(file).use { it.write(bytes) }
+                cleanName
+            }
+        }
+    }
 
     fun formatDurationMmSs(totalSeconds: Long): String {
         val safe = totalSeconds.coerceAtLeast(0L)
@@ -136,8 +232,12 @@ object MediaUtils {
             (value.allocationByteCount / 1024).coerceAtLeast(1)
     }
 
-    private fun cacheKey(base64: String): String =
-        "${base64.length}_${base64.take(24)}_${base64.takeLast(16)}_${base64.hashCode()}"
+    private fun cacheKey(base64: String): String {
+        val len = base64.length
+        val midStart = (len / 2).coerceIn(0, (len - 1).coerceAtLeast(0))
+        val midSlice = if (len > 48) base64.substring(midStart, minOf(len, midStart + 24)) else ""
+        return "${len}_${base64.take(24)}_${midSlice}_${base64.takeLast(24)}"
+    }
 
     fun getCachedBitmap(base64: String?): Bitmap? {
         if (base64.isNullOrBlank()) return null
@@ -150,7 +250,15 @@ object MediaUtils {
         bitmapCache.get(key)?.let { return it }
         return runCatching {
             val bytes = Base64.decode(base64, Base64.DEFAULT)
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.also { bmp ->
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            var sampleSize = 1
+            val maxDim = 1080
+            while ((bounds.outWidth / sampleSize) > maxDim || (bounds.outHeight / sampleSize) > maxDim) {
+                sampleSize *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)?.also { bmp ->
                 bitmapCache.put(key, bmp)
             }
         }.getOrNull()
@@ -166,12 +274,12 @@ object MediaUtils {
 
     @Composable
     fun rememberBase64Bitmap(base64: String?): Bitmap? {
-        val cached = getCachedBitmap(base64)
+        val cached = remember(base64) { getCachedBitmap(base64) }
         val bitmap by produceState<Bitmap?>(initialValue = cached, key1 = base64) {
             value = if (base64.isNullOrBlank()) {
                 null
             } else {
-                getCachedBitmap(base64) ?: decodeBase64BitmapAsync(base64)
+                cached ?: decodeBase64BitmapAsync(base64)
             }
         }
         return bitmap
@@ -320,4 +428,186 @@ object MediaUtils {
             fileName
         }
     }
+
+    fun encodeAudioFileToBase64(file: File, maxBase64Chars: Int = 250_000): String? = runCatching {
+        if (!file.exists()) return@runCatching null
+        val bytes = file.readBytes()
+        if (bytes.isEmpty()) return@runCatching null
+        val encoded = Base64.encodeToString(bytes, Base64.NO_WRAP)
+        if (encoded.length > maxBase64Chars) null else encoded
+    }.getOrNull()
+
+    fun decodeBase64AudioToFile(context: Context, key: String, base64: String): File? = runCatching {
+        val safeKey = key.replace(Regex("[^a-zA-Z0-9_]"), "_").take(32)
+        val outFile = File(context.cacheDir, "voice_${safeKey}_${base64.hashCode()}.m4a")
+        if (!outFile.exists() || outFile.length() == 0L) {
+            val bytes = Base64.decode(base64, Base64.DEFAULT)
+            FileOutputStream(outFile).use { it.write(bytes) }
+        }
+        outFile
+    }.getOrNull()
 }
+
+class VoiceNoteRecorder(private val context: Context) {
+    private var recorder: MediaRecorder? = null
+    private var outputFile: File? = null
+    private var startedAtMs: Long = 0L
+
+    fun startRecording(): Result<File> = runCatching {
+        release()
+        val file = File(context.cacheDir, "voice_draft_${System.currentTimeMillis()}.m4a")
+        val mr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            MediaRecorder(context)
+        } else {
+            @Suppress("DEPRECATION")
+            MediaRecorder()
+        }
+        mr.setAudioSource(MediaRecorder.AudioSource.MIC)
+        mr.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+        mr.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+        mr.setAudioSamplingRate(16000)
+        mr.setAudioEncodingBitRate(24000)
+        mr.setMaxDuration(45_000)
+        mr.setOutputFile(file.absolutePath)
+        mr.prepare()
+        mr.start()
+        recorder = mr
+        outputFile = file
+        startedAtMs = System.currentTimeMillis()
+        file
+    }
+
+    fun stopAndEncode(): Pair<String, Long>? {
+        val elapsedSec = ((System.currentTimeMillis() - startedAtMs + 400L) / 1000L).coerceIn(1L, 45L)
+        runCatching { recorder?.stop() }
+        runCatching { recorder?.release() }
+        recorder = null
+        val file = outputFile
+        outputFile = null
+        val base64 = file?.let { MediaUtils.encodeAudioFileToBase64(it) }
+        runCatching { file?.delete() }
+        return if (!base64.isNullOrBlank()) base64 to elapsedSec else null
+    }
+
+    suspend fun stopAndEncodeAsync(): Pair<String, Long>? = withContext(Dispatchers.IO) {
+        stopAndEncode()
+    }
+
+    fun release() {
+        runCatching { recorder?.stop() }
+        runCatching { recorder?.release() }
+        recorder = null
+        outputFile?.let { runCatching { it.delete() } }
+        outputFile = null
+    }
+}
+
+class VoiceNotePlayer {
+    private var player: MediaPlayer? = null
+    var currentPlayingId: String? = null
+        private set
+
+    suspend fun playOrPauseAsync(
+        context: Context,
+        id: String,
+        base64Audio: String,
+        onCompletion: () -> Unit,
+        onError: (String) -> Unit
+    ): Boolean {
+        if (currentPlayingId == id && player != null) {
+            val active = player
+            return if (active?.isPlaying == true) {
+                active.pause()
+                false
+            } else {
+                active?.start()
+                true
+            }
+        }
+        stop()
+        val file = withContext(Dispatchers.IO) {
+            MediaUtils.decodeBase64AudioToFile(context, id, base64Audio)
+        }
+        if (file == null) {
+            onError("Could not decode voice note audio.")
+            return false
+        }
+        return runCatching {
+            val mp = withContext(Dispatchers.IO) {
+                MediaPlayer().apply {
+                    setDataSource(file.absolutePath)
+                    setOnCompletionListener {
+                        currentPlayingId = null
+                        onCompletion()
+                    }
+                    prepare()
+                }
+            }
+            mp.start()
+            player = mp
+            currentPlayingId = id
+            true
+        }.getOrElse { err ->
+            onError(err.localizedMessage ?: "Audio playback failed.")
+            false
+        }
+    }
+
+    fun playOrPause(
+        context: Context,
+        id: String,
+        base64Audio: String,
+        onCompletion: () -> Unit,
+        onError: (String) -> Unit
+    ): Boolean {
+        if (currentPlayingId == id && player != null) {
+            val active = player
+            if (active?.isPlaying == true) {
+                active.pause()
+                return false
+            } else {
+                active?.start()
+                return true
+            }
+        }
+        stop()
+        val file = MediaUtils.decodeBase64AudioToFile(context, id, base64Audio)
+        if (file == null) {
+            onError("Could not decode voice note audio.")
+            return false
+        }
+        return runCatching {
+            val mp = MediaPlayer().apply {
+                setDataSource(file.absolutePath)
+                setOnCompletionListener {
+                    currentPlayingId = null
+                    onCompletion()
+                }
+                prepare()
+                start()
+            }
+            player = mp
+            currentPlayingId = id
+            true
+        }.getOrElse { err ->
+            onError(err.localizedMessage ?: "Audio playback failed.")
+            false
+        }
+    }
+
+    fun currentProgressFraction(): Float {
+        val mp = player ?: return 0f
+        return runCatching {
+            val dur = mp.duration
+            if (dur > 0) (mp.currentPosition.toFloat() / dur.toFloat()).coerceIn(0f, 1f) else 0f
+        }.getOrDefault(0f)
+    }
+
+    fun stop() {
+        runCatching { player?.stop() }
+        runCatching { player?.release() }
+        player = null
+        currentPlayingId = null
+    }
+}
+

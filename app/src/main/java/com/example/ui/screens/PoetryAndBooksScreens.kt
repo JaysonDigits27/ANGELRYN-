@@ -27,7 +27,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
@@ -35,6 +37,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -46,6 +49,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -76,12 +81,15 @@ import com.example.data.ReactionType
 import com.example.data.ReadingProgress
 import com.example.data.UiState
 import com.example.data.UserProfile
+import com.example.data.VerifiedBadgeTier
+import com.example.data.badgeTier
 import com.example.ui.components.EditPostDialog
 import com.example.ui.components.PostCard
 import com.example.ui.theme.LavenderAccent
 import com.example.ui.theme.LiteraryGold
 import com.example.ui.theme.LoraSerifFamily
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PoetryLibraryScreen(
     currentUserId: String,
@@ -93,6 +101,9 @@ fun PoetryLibraryScreen(
     blockedUserIds: List<String> = emptyList(),
     onlineWriterIds: Set<String> = emptySet(),
     writersById: Map<String, UserProfile> = emptyMap(),
+    feedRefreshSeed: Int = 0,
+    isRefreshing: Boolean = false,
+    onRefreshFeed: () -> Unit = {},
     onComposePoem: () -> Unit,
     onCopyFeedback: () -> Unit = {},
     onAuthorClick: (String) -> Unit,
@@ -102,121 +113,165 @@ fun PoetryLibraryScreen(
     onShareClick: (Post) -> Unit,
     onReportClick: (Post) -> Unit,
     onEditPost: ((Post, String, String, String, List<String>) -> Unit)? = null,
-    onDeletePost: ((Post) -> Unit)? = null
+    onChangeVisibility: ((Post, String) -> Unit)? = null,
+    onDeletePost: ((Post) -> Unit)? = null,
+    onBadgeClick: (VerifiedBadgeTier, UserProfile?) -> Unit = { _, _ -> }
 ) {
     var search by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("All") }
     var readerPost by remember { mutableStateOf<Post?>(null) }
     var editingPost by remember { mutableStateOf<Post?>(null) }
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text("Poetry Library", style = MaterialTheme.typography.headlineMedium)
-                    Text(
-                        text = "Love, Heartbreak, Filipino, Ilocano, Tagalog & English Verse",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Button(onClick = onComposePoem) {
-                    Icon(Icons.Default.Add, null, Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Publish")
-                }
-            }
-        }
-
-        item {
-            OutlinedTextField(
-                value = search,
-                onValueChange = { search = it },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search poems") },
-                placeholder = { Text("Search by title, author, category, or keyword...") },
-                singleLine = true,
-                shape = RoundedCornerShape(22.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("poetry_search_input")
+    val rawSuccessPosts = (postsState as? UiState.Success)?.data
+    val poems = remember(rawSuccessPosts, blockedUserIds, selectedCategory, search, feedRefreshSeed) {
+        val base = rawSuccessPosts.orEmpty().filter { post ->
+            if (post.authorId in blockedUserIds) return@filter false
+            val isPoemType = post.postType in listOf(
+                PostType.POEM.name,
+                PostType.CHALLENGE_ENTRY.name,
+                PostType.QUOTE.name,
+                PostType.SHORT_STORY.name
             )
+            val catMatch = selectedCategory == "All" || post.category.equals(selectedCategory, ignoreCase = true)
+            val q = search.trim().lowercase()
+            val queryMatch = q.isEmpty() ||
+                post.title.lowercase().contains(q) ||
+                post.body.lowercase().contains(q) ||
+                post.authorName.lowercase().contains(q) ||
+                post.category.lowercase().contains(q)
+            isPoemType && catMatch && queryMatch
         }
+        rotateAndShufflePosts(base, feedRefreshSeed)
+    }
 
-        item {
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                FilterChip(
-                    selected = selectedCategory == "All",
-                    onClick = { selectedCategory = "All" },
-                    label = { Text("All Categories") }
-                )
-                categories.forEach { cat ->
-                    FilterChip(
-                        selected = selectedCategory == cat,
-                        onClick = { selectedCategory = cat },
-                        label = { Text(cat) }
-                    )
-                }
-            }
-        }
-
-        when (postsState) {
-            is UiState.Loading -> item {
-                Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                }
-            }
-            is UiState.Error -> item {
-                Text(postsState.message, color = MaterialTheme.colorScheme.error)
-            }
-            is UiState.Success -> {
-                val poems = postsState.data.filter { post ->
-                    if (post.authorId in blockedUserIds) return@filter false
-                    val isPoemType = post.postType in listOf(
-                        PostType.POEM.name,
-                        PostType.CHALLENGE_ENTRY.name,
-                        PostType.QUOTE.name,
-                        PostType.SHORT_STORY.name
-                    )
-                    val catMatch = selectedCategory == "All" || post.category.equals(selectedCategory, ignoreCase = true)
-                    val q = search.trim().lowercase()
-                    val queryMatch = q.isEmpty() ||
-                        post.title.lowercase().contains(q) ||
-                        post.body.lowercase().contains(q) ||
-                        post.authorName.lowercase().contains(q) ||
-                        post.category.lowercase().contains(q)
-                    isPoemType && catMatch && queryMatch
-                }
-
-                if (poems.isEmpty()) {
-                    item {
-                        EmptyLiteraryState(
-                            title = "No poems in $selectedCategory yet",
-                            subtitle = "Write the opening piece for this collection and earn your poet badge!",
-                            actionLabel = "Write a Poem",
-                            onAction = onComposePoem
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = onRefreshFeed,
+        modifier = Modifier.fillMaxSize()
+    ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Poetry Library", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "Love, Heartbreak, Filipino & English Verse",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                } else {
-                    items(poems, key = { "lib_${it.id}" }) { poem ->
-                        PostCard(
-                            post = poem,
-                            currentUserId = currentUserId,
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = androidx.compose.foundation.shape.CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clickable { onRefreshFeed() }
+                        ) {
+                            Box(modifier = Modifier.padding(9.dp), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Default.Refresh, contentDescription = "Refresh poetry feed", modifier = Modifier.size(18.dp))
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clickable { onComposePoem() }
+                                .testTag("poetry_write_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Default.Create, null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Write", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimary)
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                OutlinedTextField(
+                    value = search,
+                    onValueChange = { search = it },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search poems") },
+                    placeholder = { Text("Search by title, author, category, or keyword...") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(22.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("poetry_search_input")
+                )
+            }
+
+            item {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = selectedCategory == "All",
+                        onClick = { selectedCategory = "All" },
+                        label = { Text("All", style = MaterialTheme.typography.labelMedium) }
+                    )
+                    categories.forEach { cat ->
+                        FilterChip(
+                            selected = selectedCategory == cat,
+                            onClick = { selectedCategory = cat },
+                            label = { Text(cat, style = MaterialTheme.typography.labelMedium) }
+                        )
+                    }
+                }
+            }
+
+            when (postsState) {
+                is UiState.Loading -> item {
+                    Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
+                }
+                is UiState.Error -> item {
+                    Text(postsState.message, color = MaterialTheme.colorScheme.error)
+                }
+                is UiState.Success -> {
+                    if (poems.isEmpty()) {
+                        item {
+                            EmptyLiteraryState(
+                                title = "No poems in $selectedCategory yet",
+                                subtitle = "Write the opening piece for this collection and earn your poet badge!",
+                                actionLabel = "Write a Poem",
+                                onAction = onComposePoem
+                            )
+                        }
+                    } else {
+                        items(poems, key = { "lib_${it.id}" }) { poem ->
+                            val authorProfile = writersById[poem.authorId]
+                            val authorBadge = authorProfile?.badgeTier() ?: VerifiedBadgeTier.NONE
+                            PostCard(
+                                post = poem,
+                                currentUserId = currentUserId,
                             userReaction = likedPosts[poem.id],
                             isBookmarked = bookmarks.any { it.postId == poem.id },
                             isFollowingAuthor = poem.authorId in followingIds,
                             isAuthorOnline = poem.authorId in onlineWriterIds,
-                            authorAvatarData = writersById[poem.authorId]?.avatarData,
+                            authorAvatarData = authorProfile?.avatarData,
+                            authorBadgeTier = authorBadge,
+                            onBadgeClick = { tier -> onBadgeClick(tier, authorProfile) },
                             onAuthorClick = onAuthorClick,
                             onCopyText = onCopyFeedback,
                             onReact = { r -> onReact(poem, r) },
@@ -225,6 +280,7 @@ fun PoetryLibraryScreen(
                             onShareClick = { onShareClick(poem) },
                             onReportClick = { onReportClick(poem) },
                             onEditClick = if (poem.authorId == currentUserId && onEditPost != null) ({ editingPost = poem }) else null,
+                            onChangeVisibility = if (poem.authorId == currentUserId && onChangeVisibility != null) ({ vis -> onChangeVisibility(poem, vis) }) else null,
                             onDeleteClick = if (poem.authorId == currentUserId && onDeletePost != null) ({ onDeletePost(poem) }) else null,
                             onReadFullClick = { readerPost = poem }
                         )
@@ -232,6 +288,7 @@ fun PoetryLibraryScreen(
                 }
             }
         }
+    }
     }
 
     readerPost?.let { post ->

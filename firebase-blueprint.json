@@ -8,11 +8,15 @@
         "userId": { "type": "string", "description": "Authenticated Firebase UID" },
         "username": { "type": "string", "description": "Unique handle without spaces" },
         "displayName": { "type": "string", "description": "Writer display name" },
+        "nickname": { "type": "string", "description": "Optional nickname" },
+        "gender": { "type": "string", "description": "Optional gender identity" },
+        "location": { "type": "string", "description": "City or region" },
         "bio": { "type": "string", "description": "Personal literary biography" },
         "favoriteCategory": { "type": "string", "description": "Preferred poetry category" },
         "avatarKey": { "type": "string", "description": "Selected avatar preset key" },
         "avatarData": { "type": "string", "description": "Optional compressed avatar JPEG base64" },
         "coverTheme": { "type": "string", "description": "Profile cover gradient/illustration key" },
+        "coverData": { "type": "string", "description": "Optional compressed cover JPEG base64" },
         "publicAccount": { "type": "boolean", "description": "True if discoverable publicly" },
         "followersCount": { "type": "integer" },
         "followingCount": { "type": "integer" },
@@ -22,6 +26,14 @@
         "points": { "type": "integer" },
         "badges": { "type": "array", "description": "Earned writer achievement badge IDs" },
         "suspended": { "type": "boolean" },
+        "restricted": { "type": "boolean", "description": "Founder restriction flag limiting posting/messaging" },
+        "featured": { "type": "boolean", "description": "Founder-featured writer on Discover" },
+        "nominatedTitle": { "type": "string", "description": "Founder nomination title for outstanding creators" },
+        "verifiedBadgeTier": { "type": "string", "enum": ["NONE", "BLUE", "GOLD"], "description": "Verification badge tier (Founder GOLD or paid/granted BLUE)" },
+        "anonymousRevealUnlocked": { "type": "boolean", "description": "True if separate P49 sender-approved anonymous reveal feature is unlocked" },
+        "nglPrompt": { "type": "string", "description": "Custom NGL anonymous question prompt" },
+        "allowAnonymousMessages": { "type": "boolean", "description": "Whether user accepts incoming anonymous NGL messages" },
+        "nglBlockedWords": { "type": "array", "description": "User-filtered inappropriate keywords for NGL inbox" },
         "online": { "type": "boolean", "description": "True when the writer is actively online" },
         "activityStatus": { "type": "string", "description": "Short live writing mood or status" },
         "lastActiveAt": { "type": "string", "format": "date-time", "description": "Last heartbeat timestamp" },
@@ -74,7 +86,7 @@
         "bookId": { "type": "string" },
         "bookTitle": { "type": "string" },
         "aiAssisted": { "type": "boolean" },
-        "visibility": { "type": "string", "enum": ["PUBLIC", "FOLLOWERS", "HIDDEN"] },
+        "visibility": { "type": "string", "enum": ["PUBLIC", "PRIVATE", "FOLLOWERS", "HIDDEN"] },
         "featured": { "type": "boolean" },
         "likesCount": { "type": "integer" },
         "commentsCount": { "type": "integer" },
@@ -235,15 +247,19 @@
     },
     "NotificationItem": {
       "title": "NotificationItem",
-      "description": "In-app notification for follows, likes, comments, reviews, and challenges.",
+      "description": "Interactive in-app notification for follows, likes, comments, reviews, messages, mentions, groups, anonymous whispers, and verification updates.",
       "type": "object",
       "properties": {
         "recipientId": { "type": "string" },
         "actorId": { "type": "string" },
         "actorName": { "type": "string" },
-        "type": { "type": "string", "enum": ["FOLLOW", "LIKE", "COMMENT", "REPLY", "BOOK_REVIEW", "MENTION", "CHALLENGE", "FRIEND_REQUEST", "FRIEND_ACCEPT", "MESSAGE"] },
+        "actorUsername": { "type": "string" },
+        "actorAvatarKey": { "type": "string" },
+        "actorAvatarData": { "type": "string" },
+        "type": { "type": "string", "enum": ["FOLLOW", "LIKE", "COMMENT", "REPLY", "BOOK_REVIEW", "MENTION", "CHALLENGE", "FRIEND_REQUEST", "FRIEND_ACCEPT", "MESSAGE", "ANONYMOUS_MESSAGE", "VERIFICATION", "GROUP_INVITE", "GROUP_EVENT", "POEM_PERMISSION", "ADMIN_NOTICE"] },
         "message": { "type": "string" },
         "targetId": { "type": "string" },
+        "secondaryTargetId": { "type": "string" },
         "readStatus": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -252,9 +268,10 @@
     },
     "Conversation": {
       "title": "Conversation",
-      "description": "Private 1-to-1 messaging thread between two users.",
+      "description": "Private 1-to-1 or community Group Chat conversation thread with creative features.",
       "type": "object",
       "properties": {
+        "conversationType": { "type": "string", "enum": ["DIRECT", "GROUP"] },
         "participantIds": { "type": "array" },
         "participantNames": { "type": "object" },
         "lastMessageText": { "type": "string" },
@@ -262,6 +279,19 @@
         "blockedBy": { "type": "array" },
         "unreadBy": { "type": "array" },
         "typingBy": { "type": "array" },
+        "pinnedBy": { "type": "array" },
+        "archivedBy": { "type": "array" },
+        "mutedBy": { "type": "array" },
+        "groupName": { "type": "string" },
+        "groupDescription": { "type": "string" },
+        "groupAnnouncement": { "type": "string" },
+        "groupAvatarData": { "type": "string" },
+        "inviteCode": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "adminIds": { "type": "array" },
+        "moderatorIds": { "type": "array" },
+        "featuredGroup": { "type": "boolean" },
+        "pinnedMessageId": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -269,20 +299,147 @@
     },
     "DirectMessage": {
       "title": "DirectMessage",
-      "description": "Private message within a conversation.",
+      "description": "Message inside a private or group conversation supporting text, image, video, document, voice poetry, reactions, replies, mentions, and read receipts.",
       "type": "object",
       "properties": {
         "conversationId": { "type": "string" },
         "senderId": { "type": "string" },
         "senderName": { "type": "string" },
+        "senderUsername": { "type": "string" },
+        "senderAvatarKey": { "type": "string" },
+        "senderAvatarData": { "type": "string" },
         "participantIds": { "type": "array" },
         "text": { "type": "string" },
+        "messageType": { "type": "string", "enum": ["TEXT", "IMAGE", "VIDEO", "DOCUMENT", "VOICE", "VOICE_POETRY", "SYSTEM"] },
+        "mediaData": { "type": "string" },
+        "mediaUri": { "type": "string" },
+        "documentName": { "type": "string" },
+        "documentMimeType": { "type": "string" },
+        "documentData": { "type": "string" },
+        "audioData": { "type": "string" },
+        "audioDurationSec": { "type": "integer" },
+        "voiceTitle": { "type": "string" },
+        "replyToMessageId": { "type": "string" },
+        "replyToText": { "type": "string" },
+        "replyToSenderName": { "type": "string" },
+        "reactions": { "type": "object" },
+        "mentionUserIds": { "type": "array" },
+        "readBy": { "type": "array" },
+        "pinned": { "type": "boolean" },
+        "edited": { "type": "boolean" },
         "sharedPostId": { "type": "string" },
         "sharedPostTitle": { "type": "string" },
         "sharedPostExcerpt": { "type": "string" },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["conversationId", "senderId", "senderName", "participantIds", "text", "createdAt"]
+    },
+    "GroupPoll": {
+      "title": "GroupPoll",
+      "description": "Group chat poll supporting single/multiple choice, optional anonymous voting, deadlines, and duplicate vote prevention.",
+      "type": "object",
+      "properties": {
+        "conversationId": { "type": "string" },
+        "creatorId": { "type": "string" },
+        "creatorName": { "type": "string" },
+        "question": { "type": "string" },
+        "options": { "type": "array" },
+        "allowMultiple": { "type": "boolean" },
+        "isAnonymous": { "type": "boolean" },
+        "closesAtMs": { "type": "integer" },
+        "closed": { "type": "boolean" },
+        "votesByUser": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["conversationId", "creatorId", "creatorName", "question", "options", "allowMultiple", "isAnonymous", "closesAtMs", "closed", "votesByUser", "createdAt", "updatedAt"]
+    },
+    "CollaborativePoem": {
+      "title": "CollaborativePoem",
+      "description": "Poetry Together collaborative poem written inside a group chat.",
+      "type": "object",
+      "properties": {
+        "conversationId": { "type": "string" },
+        "title": { "type": "string" },
+        "theme": { "type": "string" },
+        "creatorId": { "type": "string" },
+        "creatorName": { "type": "string" },
+        "stanzas": { "type": "array" },
+        "completed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["conversationId", "title", "creatorId", "creatorName", "stanzas", "completed", "createdAt", "updatedAt"]
+    },
+    "GroupDailyQuestion": {
+      "title": "GroupDailyQuestion",
+      "description": "Community Question of the Day posted by group admins or moderators.",
+      "type": "object",
+      "properties": {
+        "conversationId": { "type": "string" },
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "question": { "type": "string" },
+        "responses": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["conversationId", "authorId", "authorName", "question", "responses", "createdAt", "updatedAt"]
+    },
+    "GroupReadingItem": {
+      "title": "GroupReadingItem",
+      "description": "Shared book or poem inside the Group Reading Room.",
+      "type": "object",
+      "properties": {
+        "conversationId": { "type": "string" },
+        "sharedById": { "type": "string" },
+        "sharedByName": { "type": "string" },
+        "itemType": { "type": "string", "enum": ["POEM", "BOOK"] },
+        "refId": { "type": "string" },
+        "title": { "type": "string" },
+        "authorName": { "type": "string" },
+        "excerpt": { "type": "string" },
+        "currentReaderCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["conversationId", "sharedById", "sharedByName", "itemType", "refId", "title", "authorName", "excerpt", "createdAt"]
+    },
+    "GroupEvent": {
+      "title": "GroupEvent",
+      "description": "Scheduled poetry session, writing activity, or community discussion inside a group.",
+      "type": "object",
+      "properties": {
+        "conversationId": { "type": "string" },
+        "creatorId": { "type": "string" },
+        "creatorName": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "eventType": { "type": "string" },
+        "scheduledAtLabel": { "type": "string" },
+        "attendeeIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["conversationId", "creatorId", "creatorName", "title", "description", "scheduledAtLabel", "attendeeIds", "createdAt", "updatedAt"]
+    },
+    "PoemPermissionRequest": {
+      "title": "PoemPermissionRequest",
+      "description": "Permission workflow for converting a member's message into a poem draft.",
+      "type": "object",
+      "properties": {
+        "conversationId": { "type": "string" },
+        "messageId": { "type": "string" },
+        "messageText": { "type": "string" },
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "requesterId": { "type": "string" },
+        "requesterName": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "DECLINED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["conversationId", "messageId", "messageText", "authorId", "authorName", "requesterId", "requesterName", "status", "createdAt", "updatedAt"]
     },
     "FriendRequest": {
       "title": "FriendRequest",
@@ -324,11 +481,12 @@
       "type": "object",
       "properties": {
         "reporterId": { "type": "string" },
-        "targetType": { "type": "string", "enum": ["POST", "USER", "COMMENT", "MESSAGE"] },
+        "targetType": { "type": "string", "enum": ["POST", "USER", "COMMENT", "MESSAGE", "ANON_MESSAGE", "GROUP"] },
         "targetId": { "type": "string" },
         "targetOwnerId": { "type": "string" },
         "reason": { "type": "string" },
         "status": { "type": "string", "enum": ["OPEN", "RESOLVED", "DISMISSED"] },
+        "adminNote": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -347,7 +505,7 @@
     },
     "Announcement": {
       "title": "Announcement",
-      "description": "Publisher announcement banner from Jayson Angeles AKA JayBenta Digits.",
+      "description": "Official Founder announcement banner.",
       "type": "object",
       "properties": {
         "title": { "type": "string" },
@@ -357,6 +515,71 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["title", "body", "active", "authorName", "createdAt"]
+    },
+    "AnonymousMessage": {
+      "title": "AnonymousMessage",
+      "description": "NGL-inspired anonymous message strictly preserving anonymity unless sender explicitly consents.",
+      "type": "object",
+      "properties": {
+        "recipientId": { "type": "string" },
+        "recipientUsername": { "type": "string" },
+        "recipientName": { "type": "string" },
+        "promptQuestion": { "type": "string" },
+        "messageText": { "type": "string" },
+        "blocked": { "type": "boolean" },
+        "repliedText": { "type": "string" },
+        "repliedAt": { "type": "string", "format": "date-time" },
+        "isSharedAsPost": { "type": "boolean" },
+        "senderConsentedReveal": { "type": "boolean" },
+        "identityRevealed": { "type": "boolean" },
+        "revealedSenderId": { "type": "string" },
+        "revealedSenderName": { "type": "string" },
+        "revealedSenderUsername": { "type": "string" },
+        "revealedSenderAvatarKey": { "type": "string" },
+        "moderationStatus": { "type": "string", "enum": ["ACTIVE", "UNDER_REVIEW", "REMOVED"] },
+        "adminSafetyNote": { "type": "string" },
+        "safetyDigest": { "type": "string", "description": "Opaque one-way anti-spam digest without exposing sender UID or identity" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["recipientId", "messageText", "blocked", "isSharedAsPost", "senderConsentedReveal", "identityRevealed", "createdAt", "updatedAt"]
+    },
+    "VerificationRequest": {
+      "title": "VerificationRequest",
+      "description": "Admin-reviewed P49 payment submission for Blue Verified Badge or Sender-Approved Anonymous Identity Disclosure.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "username": { "type": "string" },
+        "displayName": { "type": "string" },
+        "featureType": { "type": "string", "enum": ["BLUE_BADGE", "ANON_IDENTITY_REVEAL"] },
+        "amountPhp": { "type": "integer" },
+        "paymentMethod": { "type": "string", "enum": ["GCASH", "STAPAY"] },
+        "transactionReference": { "type": "string" },
+        "proofImageData": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED"] },
+        "adminNote": { "type": "string" },
+        "reviewedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "reviewedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "featureType", "amountPhp", "paymentMethod", "transactionReference", "proofImageData", "status", "createdAt", "updatedAt"]
+    },
+    "PaymentConfig": {
+      "title": "PaymentConfig",
+      "description": "Official admin-managed GCash and StaPay QR codes and instructions.",
+      "type": "object",
+      "properties": {
+        "gcashQrData": { "type": "string" },
+        "gcashAccountName": { "type": "string" },
+        "stapayQrData": { "type": "string" },
+        "stapayAccountName": { "type": "string" },
+        "instructions": { "type": "string" },
+        "feeAmountPhp": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["instructions", "feeAmountPhp", "updatedAt"]
     }
   },
   "firestore": {
@@ -414,11 +637,35 @@
     },
     "/conversations/{conversationId}": {
       "schema": { "$ref": "#/entities/Conversation" },
-      "description": "Private 1-on-1 conversations"
+      "description": "Private 1-on-1 and Group Chat conversations"
     },
     "/conversations/{conversationId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/DirectMessage" },
-      "description": "Private messages within a conversation"
+      "description": "Private and group messages within a conversation"
+    },
+    "/conversations/{conversationId}/polls/{pollId}": {
+      "schema": { "$ref": "#/entities/GroupPoll" },
+      "description": "Polls within a group conversation"
+    },
+    "/conversations/{conversationId}/collab_poems/{poemId}": {
+      "schema": { "$ref": "#/entities/CollaborativePoem" },
+      "description": "Poetry Together collaborative poems within a group"
+    },
+    "/conversations/{conversationId}/daily_questions/{questionId}": {
+      "schema": { "$ref": "#/entities/GroupDailyQuestion" },
+      "description": "Question of the Day prompts and responses in a group"
+    },
+    "/conversations/{conversationId}/reading_room/{itemId}": {
+      "schema": { "$ref": "#/entities/GroupReadingItem" },
+      "description": "Shared books and poems in a Group Reading Room"
+    },
+    "/conversations/{conversationId}/events/{eventId}": {
+      "schema": { "$ref": "#/entities/GroupEvent" },
+      "description": "Scheduled poetry sessions and events in a group"
+    },
+    "/conversations/{conversationId}/poem_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/PoemPermissionRequest" },
+      "description": "Author permission requests for Message to Poem conversion"
     },
     "/reports/{reportId}": {
       "schema": { "$ref": "#/entities/Report" },
@@ -439,6 +686,18 @@
     "/friendships/{friendshipId}": {
       "schema": { "$ref": "#/entities/Friendship" },
       "description": "Confirmed mutual friendships"
+    },
+    "/anonymous_messages/{messageId}": {
+      "schema": { "$ref": "#/entities/AnonymousMessage" },
+      "description": "NGL-inspired anonymous inbox messages"
+    },
+    "/verification_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/VerificationRequest" },
+      "description": "Verification and P49 payment proof requests"
+    },
+    "/payment_config/{docId}": {
+      "schema": { "$ref": "#/entities/PaymentConfig" },
+      "description": "Official admin payment QR codes and instructions"
     }
   }
 }

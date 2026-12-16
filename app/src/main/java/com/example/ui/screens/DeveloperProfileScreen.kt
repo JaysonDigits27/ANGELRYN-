@@ -72,6 +72,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.APP_TAGLINE
 import com.example.data.BRAND_IDENTITY
@@ -209,8 +210,8 @@ fun DeveloperProfileScreen(
                             modifier = Modifier.fillMaxSize()
                         )
                     } else {
-                        Image(
-                            painter = painterResource(id = R.drawable.img_hero_literary_banner),
+                        AsyncImage(
+                            model = R.drawable.img_hero_literary_banner,
                             contentDescription = "Developer cover illustration",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
@@ -290,8 +291,8 @@ fun DeveloperProfileScreen(
                                 modifier = Modifier.fillMaxSize()
                             )
                         } else {
-                            Image(
-                                painter = painterResource(id = R.drawable.img_angelryn_icon_fg),
+                            AsyncImage(
+                                model = R.drawable.img_angelryn_icon_fg,
                                 contentDescription = developerProfile.publicIdentity,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()

@@ -32,17 +32,21 @@ import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.FormatQuote
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.MailOutline
+import androidx.compose.material.icons.filled.MarkEmailUnread
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Quiz
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -94,35 +98,51 @@ import com.example.data.AiPoetryAssistantRepository
 import com.example.data.Book
 import com.example.data.Challenge
 import com.example.data.Conversation
+import com.example.data.FOUNDER_USERNAME
 import com.example.data.FriendStatus
 import com.example.data.FriendsRepository
 import com.example.data.LiteratureRepository
 import com.example.data.LiveBattleRepository
 import com.example.data.LiveRoomStatus
+import com.example.data.MessengerRepository
+import com.example.data.NglAndVerificationRepository
+import com.example.data.NotificationType
 import com.example.data.Post
 import com.example.data.PostType
 import com.example.data.SocialFeedRepository
 import com.example.data.UiState
+import com.example.data.UserProfile
+import com.example.data.VerifiedBadgeTier
+import com.example.data.isFounderAdminEmail
 import com.example.firebase.configureAppCheck
+import com.example.ui.components.BlueVerifiedInfoDialog
 import com.example.ui.components.CommentsBottomSheet
+import com.example.ui.components.FounderOfficialBadgeDialog
 import com.example.ui.components.PostComposerSheet
 import com.example.ui.components.ReportDialog
-import com.example.ui.screens.AdminDashboardScreen
 import com.example.ui.screens.AiPoetryStudioScreen
+import com.example.ui.screens.AngelrynHubBottomSheet
 import com.example.ui.screens.AngelrynLogoEmblem
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.BookshelfScreen
 import com.example.ui.screens.ChallengesScreen
 import com.example.ui.screens.DeveloperProfileScreen
 import com.example.ui.screens.DiscoverScreen
+import com.example.ui.screens.FounderControlPanelScreen
 import com.example.ui.screens.FriendsScreen
+import com.example.ui.screens.GlobalSearchDialog
 import com.example.ui.screens.HomeFeedScreen
 import com.example.ui.screens.LiveBattleScreen
 import com.example.ui.screens.MessagesScreen
+import com.example.ui.screens.NglInboxScreen
 import com.example.ui.screens.NotificationsScreen
+import com.example.ui.screens.PoemReaderDialog
 import com.example.ui.screens.PoetryLibraryScreen
 import com.example.ui.screens.ProfileScreen
+import com.example.ui.screens.QuizGameScreen
 import com.example.ui.screens.QuoteStudioScreen
+import com.example.ui.screens.SendAnonymousMessageDialog
+import com.example.ui.screens.VerificationCenterScreen
 import com.example.ui.screens.VideoHubScreen
 import com.example.ui.screens.WriterPortfolioDialog
 import com.example.ui.theme.AngelrynTheme
@@ -149,8 +169,11 @@ const val ROUTE_NOTIFICATIONS = "notifications"
 const val ROUTE_MESSAGES = "messages"
 const val ROUTE_PROFILE = "profile"
 const val ROUTE_AI_STUDIO = "ai_studio"
+const val ROUTE_QUIZ = "quiz"
 const val ROUTE_ADMIN = "admin"
 const val ROUTE_DEVELOPER_PROFILE = "developer_profile"
+const val ROUTE_NGL = "ngl"
+const val ROUTE_VERIFICATION = "verification"
 
 private data class ReportTarget(
     val targetType: String,
@@ -161,9 +184,9 @@ private data class ReportTarget(
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         configureAppCheck(this, intent)
-        enableEdgeToEdge()
         setContent {
             AngelrynTheme {
                 AppContent()
@@ -199,6 +222,8 @@ private fun AppContent() {
                         litRepo = LiteratureRepository(db),
                         friendsRepo = FriendsRepository(db),
                         liveRepo = LiveBattleRepository(db),
+                        nglRepo = NglAndVerificationRepository(db),
+                        messengerRepo = MessengerRepository(db),
                         aiRepo = AiPoetryAssistantRepository(),
                         currentUserId = uid,
                         currentUserEmail = user.email.orEmpty(),
@@ -236,15 +261,28 @@ private fun AngelrynAppShell(
 
     var showComposer by remember { mutableStateOf(false) }
     var composerPostType by remember { mutableStateOf(PostType.POEM) }
+    var composerDraftTitle by remember { mutableStateOf("") }
+    var composerDraftBody by remember { mutableStateOf("") }
     var composerChallenge by remember { mutableStateOf<Challenge?>(null) }
     var commentsPost by remember { mutableStateOf<Post?>(null) }
     var reportTarget by remember { mutableStateOf<ReportTarget?>(null) }
     var inspectWriterId by remember { mutableStateOf<String?>(null) }
+    var highlightedCommentId by remember { mutableStateOf<String?>(null) }
+    var highlightedNglMessageId by remember { mutableStateOf<String?>(null) }
+    var notificationPostOverlay by remember { mutableStateOf<Post?>(null) }
+    var nglRecipientTarget by remember { mutableStateOf<UserProfile?>(null) }
+    var showFounderBadgeCard by remember { mutableStateOf(false) }
+    var blueBadgeInfoTarget by remember { mutableStateOf<UserProfile?>(null) }
+    var showGlobalSearch by remember { mutableStateOf(false) }
+    var showHubSheet by remember { mutableStateOf(false) }
 
     val actionBanner by vm.actionBanner.collectAsStateWithLifecycle()
+    val feedRefreshSeed by vm.feedRefreshSeed.collectAsStateWithLifecycle()
+    val isRefreshingFeed by vm.isRefreshingFeed.collectAsStateWithLifecycle()
     val currentUserProfileUi by vm.currentUserProfile.collectAsStateWithLifecycle()
     val privateAccount by vm.privateAccount.collectAsStateWithLifecycle()
     val postsState by vm.postsState.collectAsStateWithLifecycle()
+    val myPosts by vm.myPosts.collectAsStateWithLifecycle()
     val writersState by vm.writersState.collectAsStateWithLifecycle()
     val booksState by vm.booksState.collectAsStateWithLifecycle()
     val challengesState by vm.challengesState.collectAsStateWithLifecycle()
@@ -269,16 +307,30 @@ private fun AngelrynAppShell(
     val onlineWriters by vm.onlineWriters.collectAsStateWithLifecycle()
     val appearOnline by vm.appearOnlinePreference.collectAsStateWithLifecycle()
     val aiState by vm.aiState.collectAsStateWithLifecycle()
+    val quizState by vm.quizState.collectAsStateWithLifecycle()
+    val anonymousMessagesState by vm.anonymousMessagesState.collectAsStateWithLifecycle()
+    val paymentConfig by vm.paymentConfig.collectAsStateWithLifecycle()
+    val myVerificationRequests by vm.myVerificationRequests.collectAsStateWithLifecycle()
+    val adminVerificationRequests by vm.adminVerificationRequests.collectAsStateWithLifecycle()
 
     val comments by vm.selectedPostComments.collectAsStateWithLifecycle()
     val bookChapters by vm.selectedBookChapters.collectAsStateWithLifecycle()
     val bookReviews by vm.selectedBookReviews.collectAsStateWithLifecycle()
     val directMessages by vm.selectedMessages.collectAsStateWithLifecycle()
+    val featuredGroups by vm.featuredGroups.collectAsStateWithLifecycle()
+    val groupPolls by vm.selectedGroupPolls.collectAsStateWithLifecycle()
+    val collabPoems by vm.selectedCollabPoems.collectAsStateWithLifecycle()
+    val dailyQuestions by vm.selectedDailyQuestions.collectAsStateWithLifecycle()
+    val readingRoomItems by vm.selectedReadingRoomItems.collectAsStateWithLifecycle()
+    val groupEvents by vm.selectedGroupEvents.collectAsStateWithLifecycle()
+    val poemRequests by vm.selectedPoemRequests.collectAsStateWithLifecycle()
     val writerPosts by vm.selectedWriterPosts.collectAsStateWithLifecycle()
 
     val adminUsers by vm.adminAllUsers.collectAsStateWithLifecycle()
     val adminPosts by vm.adminAllPosts.collectAsStateWithLifecycle()
     val adminBooks by vm.adminAllBooks.collectAsStateWithLifecycle()
+    val adminGroups by vm.adminAllGroups.collectAsStateWithLifecycle()
+    val adminAnonMessages by vm.adminAnonymousMessages.collectAsStateWithLifecycle()
     val reports by vm.reportsState.collectAsStateWithLifecycle()
     val developerProfile by vm.developerProfile.collectAsStateWithLifecycle()
     val developerPrivateDetails by vm.developerPrivateDetails.collectAsStateWithLifecycle()
@@ -321,8 +373,8 @@ private fun AngelrynAppShell(
 
     LaunchedEffect(vm.currentUserId) {
         while (true) {
-            vm.setPresence(true)
             delay(45_000L)
+            vm.setPresence(true)
         }
     }
 
@@ -368,8 +420,17 @@ private fun AngelrynAppShell(
         currentRoute = ROUTE_BOOKS
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val isWideScreen = maxWidth >= 600.dp
+    val handleBadgeClick: (VerifiedBadgeTier, UserProfile?) -> Unit = { tier, owner ->
+        when (tier) {
+            VerifiedBadgeTier.GOLD -> showFounderBadgeCard = true
+            VerifiedBadgeTier.BLUE -> blueBadgeInfoTarget = owner ?: currentUser
+            VerifiedBadgeTier.NONE -> Unit
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val isWideScreen = maxWidth >= 600.dp
 
         Row(modifier = Modifier.fillMaxSize()) {
             if (isWideScreen) {
@@ -442,6 +503,12 @@ private fun AngelrynAppShell(
                         label = { Text("AI Muse") }
                     )
                     NavigationRailItem(
+                        selected = currentRoute == ROUTE_QUIZ,
+                        onClick = { currentRoute = ROUTE_QUIZ },
+                        icon = { Icon(Icons.Default.Quiz, contentDescription = "AI Quiz") },
+                        label = { Text("Quiz") }
+                    )
+                    NavigationRailItem(
                         selected = currentRoute == ROUTE_FRIENDS,
                         onClick = { currentRoute = ROUTE_FRIENDS },
                         icon = {
@@ -489,6 +556,18 @@ private fun AngelrynAppShell(
                         icon = { Icon(Icons.Default.Person, contentDescription = "Profile") },
                         label = { Text("Profile") }
                     )
+                    NavigationRailItem(
+                        selected = currentRoute == ROUTE_NGL,
+                        onClick = { currentRoute = ROUTE_NGL },
+                        icon = { Icon(Icons.Default.MarkEmailUnread, contentDescription = "NGL Whispers") },
+                        label = { Text("NGL") }
+                    )
+                    NavigationRailItem(
+                        selected = currentRoute == ROUTE_VERIFICATION,
+                        onClick = { currentRoute = ROUTE_VERIFICATION },
+                        icon = { Icon(Icons.Default.Verified, contentDescription = "Verification") },
+                        label = { Text("Verify") }
+                    )
                     if (vm.isAdmin) {
                         NavigationRailItem(
                             selected = currentRoute == ROUTE_ADMIN,
@@ -512,14 +591,14 @@ private fun AngelrynAppShell(
                         ),
                         title = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                AngelrynLogoEmblem(sizeDp = 36)
-                                Spacer(Modifier.width(10.dp))
+                                AngelrynLogoEmblem(sizeDp = 32)
+                                Spacer(Modifier.width(8.dp))
                                 Column {
                                     Text(
                                         text = "ANGELRYN",
                                         fontFamily = PlayfairDisplayFamily,
                                         fontWeight = FontWeight.Bold,
-                                        style = MaterialTheme.typography.titleLarge,
+                                        style = MaterialTheme.typography.titleMedium,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -539,57 +618,30 @@ private fun AngelrynAppShell(
                                             )
                                             Spacer(Modifier.width(4.dp))
                                             Text(
-                                                text = "${onlineWriters.size} online • $APP_TAGLINE",
+                                                text = "${onlineWriters.size} online",
                                                 style = MaterialTheme.typography.labelSmall,
-                                                fontStyle = FontStyle.Italic,
                                                 color = EmeraldSuccess,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                                maxLines = 1
                                             )
                                         }
-                                    } else {
-                                        Text(
-                                            text = APP_TAGLINE,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontStyle = FontStyle.Italic,
-                                            color = MaterialTheme.colorScheme.secondary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
                                     }
                                 }
                             }
                         },
                         actions = {
+                            IconButton(
+                                onClick = { showGlobalSearch = true },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("topbar_search_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Search,
+                                    contentDescription = "Search names, poems, or books",
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
                             if (!isWideScreen) {
-                                IconButton(
-                                    onClick = { currentRoute = ROUTE_LIVE },
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("topbar_live_button")
-                                ) {
-                                    BadgedBox(badge = {
-                                        if (activeLiveCount > 0) {
-                                            Badge { Text("$activeLiveCount") }
-                                        }
-                                    }) {
-                                        Icon(Icons.Default.LiveTv, contentDescription = "Live Poetry & PK", tint = RosePoetry)
-                                    }
-                                }
-                                IconButton(
-                                    onClick = { currentRoute = ROUTE_FRIENDS },
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("topbar_friends_button")
-                                ) {
-                                    BadgedBox(badge = {
-                                        if (pendingFriendRequestCount > 0) {
-                                            Badge { Text("$pendingFriendRequestCount") }
-                                        }
-                                    }) {
-                                        Icon(Icons.Default.Group, contentDescription = "Friends")
-                                    }
-                                }
                                 IconButton(
                                     onClick = { currentRoute = ROUTE_MESSAGES },
                                     modifier = Modifier
@@ -601,7 +653,11 @@ private fun AngelrynAppShell(
                                             Badge { Text("$unreadMessagesCount") }
                                         }
                                     }) {
-                                        Icon(Icons.Default.MailOutline, contentDescription = "Messenger")
+                                        Icon(
+                                            Icons.Default.MailOutline,
+                                            contentDescription = "Messenger",
+                                            modifier = Modifier.size(21.dp)
+                                        )
                                     }
                                 }
                                 IconButton(
@@ -615,18 +671,30 @@ private fun AngelrynAppShell(
                                             Badge { Text("$unreadNotifCount") }
                                         }
                                     }) {
-                                        Icon(Icons.Default.Notifications, contentDescription = "Notifications")
+                                        Icon(
+                                            Icons.Default.Notifications,
+                                            contentDescription = "Notifications",
+                                            modifier = Modifier.size(21.dp)
+                                        )
                                     }
                                 }
-                                if (vm.isAdmin) {
-                                    IconButton(
-                                        onClick = { currentRoute = ROUTE_ADMIN },
-                                        modifier = Modifier.minimumInteractiveComponentSize()
-                                    ) {
+                                IconButton(
+                                    onClick = { showHubSheet = true },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("topbar_hub_button")
+                                ) {
+                                    val hubAlerts = pendingFriendRequestCount + activeLiveCount
+                                    BadgedBox(badge = {
+                                        if (hubAlerts > 0) {
+                                            Badge { Text("$hubAlerts") }
+                                        }
+                                    }) {
                                         Icon(
-                                            Icons.Default.AdminPanelSettings,
-                                            contentDescription = "Admin Dashboard",
-                                            tint = LiteraryGold
+                                            Icons.Default.GridView,
+                                            contentDescription = "Open ANGELRYN Hub Menu",
+                                            tint = if (vm.isAdmin) LiteraryGold else MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.size(21.dp)
                                         )
                                     }
                                 }
@@ -636,58 +704,50 @@ private fun AngelrynAppShell(
                 },
                 bottomBar = {
                     if (!isWideScreen) {
-                        NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 2.dp
+                        ) {
                             NavigationBarItem(
                                 selected = currentRoute == ROUTE_HOME,
                                 onClick = { currentRoute = ROUTE_HOME },
-                                icon = { Icon(Icons.Default.Home, contentDescription = "Home") },
-                                label = { Text("Home") },
+                                icon = { Icon(Icons.Default.Home, contentDescription = "Home", modifier = Modifier.size(21.dp)) },
+                                label = { Text("Home", maxLines = 1) },
+                                alwaysShowLabel = true,
                                 modifier = Modifier.testTag("nav_home")
                             )
                             NavigationBarItem(
                                 selected = currentRoute == ROUTE_DISCOVER,
                                 onClick = { currentRoute = ROUTE_DISCOVER },
-                                icon = { Icon(Icons.Default.Explore, contentDescription = "Discover") },
-                                label = { Text("Discover") },
+                                icon = { Icon(Icons.Default.Explore, contentDescription = "Discover", modifier = Modifier.size(21.dp)) },
+                                label = { Text("Discover", maxLines = 1) },
+                                alwaysShowLabel = true,
                                 modifier = Modifier.testTag("nav_discover")
                             )
                             NavigationBarItem(
                                 selected = currentRoute == ROUTE_POETRY,
                                 onClick = { currentRoute = ROUTE_POETRY },
-                                icon = { Icon(Icons.Default.AutoStories, contentDescription = "Poetry") },
-                                label = { Text("Poetry") },
+                                icon = { Icon(Icons.Default.AutoStories, contentDescription = "Poetry", modifier = Modifier.size(21.dp)) },
+                                label = { Text("Poetry", maxLines = 1) },
+                                alwaysShowLabel = true,
                                 modifier = Modifier.testTag("nav_poetry")
                             )
                             NavigationBarItem(
                                 selected = currentRoute == ROUTE_BOOKS,
                                 onClick = { currentRoute = ROUTE_BOOKS },
-                                icon = { Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = "Books") },
-                                label = { Text("Books") },
+                                icon = { Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = "Books", modifier = Modifier.size(21.dp)) },
+                                label = { Text("Books", maxLines = 1) },
+                                alwaysShowLabel = true,
                                 modifier = Modifier.testTag("nav_books")
                             )
                             NavigationBarItem(
                                 selected = currentRoute == ROUTE_PROFILE,
                                 onClick = { currentRoute = ROUTE_PROFILE },
-                                icon = { Icon(Icons.Default.Person, contentDescription = "Profile") },
-                                label = { Text("Profile") },
+                                icon = { Icon(Icons.Default.Person, contentDescription = "Profile", modifier = Modifier.size(21.dp)) },
+                                label = { Text("Profile", maxLines = 1) },
+                                alwaysShowLabel = true,
                                 modifier = Modifier.testTag("nav_profile")
                             )
-                        }
-                    }
-                },
-                floatingActionButton = {
-                    if (currentRoute == ROUTE_HOME || currentRoute == ROUTE_POETRY) {
-                        FloatingActionButton(
-                            onClick = {
-                                composerChallenge = null
-                                composerPostType = PostType.POEM
-                                showComposer = true
-                            },
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.testTag("fab_compose")
-                        ) {
-                            Icon(Icons.Default.Create, contentDescription = "Compose poem or post")
                         }
                     }
                 }
@@ -717,6 +777,11 @@ private fun AngelrynAppShell(
                                 followingIds = followingIds,
                                 blockedUserIds = blockedIds,
                                 activeLiveCount = activeLiveCount,
+                                feedRefreshSeed = feedRefreshSeed,
+                                isRefreshing = isRefreshingFeed,
+                                onRefreshFeed = vm::refreshFeed,
+                                onOpenSearch = { showGlobalSearch = true },
+                                onOpenHubMenu = { showHubSheet = true },
                                 onOpenComposer = { type ->
                                     composerChallenge = null
                                     composerPostType = type
@@ -727,14 +792,19 @@ private fun AngelrynAppShell(
                                 onOpenLiveBattle = { currentRoute = ROUTE_LIVE },
                                 onOpenChallenges = { currentRoute = ROUTE_CHALLENGES },
                                 onOpenAiStudio = { currentRoute = ROUTE_AI_STUDIO },
+                                onOpenQuizGame = { currentRoute = ROUTE_QUIZ },
                                 onOpenFriends = { currentRoute = ROUTE_FRIENDS },
                                 onOpenMessages = { currentRoute = ROUTE_MESSAGES },
+                                onOpenNglInbox = { currentRoute = ROUTE_NGL },
+                                onOpenVerificationCenter = { currentRoute = ROUTE_VERIFICATION },
+                                onBadgeClick = handleBadgeClick,
                                 onUpdateActivityMood = vm::updateActivityMood,
                                 onFollowWriter = vm::toggleFollow,
                                 onCopyFeedback = { vm.showBanner("Verse copied to clipboard.") },
                                 onAuthorClick = openWriterProfile,
                                 onReact = vm::toggleReaction,
                                 onCommentClick = { post ->
+                                    highlightedCommentId = null
                                     vm.selectPostForComments(post.id)
                                     commentsPost = post
                                 },
@@ -750,6 +820,9 @@ private fun AngelrynAppShell(
                                 },
                                 onEditPost = { post, title, body, category, tags ->
                                     vm.updatePost(post.id, title, body, category, tags)
+                                },
+                                onChangeVisibility = { post, vis ->
+                                    vm.updatePostVisibility(post.id, vis)
                                 },
                                 onDeletePost = { post -> vm.deletePost(post.id) }
                             )
@@ -768,6 +841,7 @@ private fun AngelrynAppShell(
                                 incomingRequestIds = incomingRequestIds,
                                 onlineWriters = onlineWriters,
                                 onlineWriterIds = onlineWriterIds,
+                                featuredGroups = featuredGroups,
                                 onFollowClick = vm::toggleFollow,
                                 onAddFriend = vm::sendFriendRequest,
                                 onOpenFriends = { currentRoute = ROUTE_FRIENDS },
@@ -785,10 +859,23 @@ private fun AngelrynAppShell(
                                         currentRoute = ROUTE_MESSAGES
                                     }
                                 },
+                                onJoinGroup = { fg ->
+                                    if (vm.currentUserId in fg.participantIds) {
+                                        selectedConversation = fg
+                                        vm.selectConversation(fg.id)
+                                        currentRoute = ROUTE_MESSAGES
+                                    } else {
+                                        vm.joinFeaturedGroup(fg) { joined ->
+                                            selectedConversation = joined
+                                            currentRoute = ROUTE_MESSAGES
+                                        }
+                                    }
+                                },
                                 onAuthorClick = openWriterProfile,
                                 onBookClick = openBookReader,
                                 onOpenChallenges = { currentRoute = ROUTE_CHALLENGES },
-                                onOpenQuoteStudio = { currentRoute = ROUTE_QUOTE_STUDIO }
+                                onOpenQuoteStudio = { currentRoute = ROUTE_QUOTE_STUDIO },
+                                onBadgeClick = { tier, owner -> handleBadgeClick(tier, owner) }
                             )
 
                             ROUTE_POETRY -> PoetryLibraryScreen(
@@ -801,6 +888,9 @@ private fun AngelrynAppShell(
                                 blockedUserIds = blockedIds,
                                 onlineWriterIds = onlineWriterIds,
                                 writersById = writersById,
+                                feedRefreshSeed = feedRefreshSeed,
+                                isRefreshing = isRefreshingFeed,
+                                onRefreshFeed = vm::refreshFeed,
                                 onComposePoem = {
                                     composerChallenge = null
                                     composerPostType = PostType.POEM
@@ -810,6 +900,7 @@ private fun AngelrynAppShell(
                                 onAuthorClick = openWriterProfile,
                                 onReact = vm::toggleReaction,
                                 onCommentClick = { post ->
+                                    highlightedCommentId = null
                                     vm.selectPostForComments(post.id)
                                     commentsPost = post
                                 },
@@ -826,7 +917,11 @@ private fun AngelrynAppShell(
                                 onEditPost = { post, title, body, category, tags ->
                                     vm.updatePost(post.id, title, body, category, tags)
                                 },
-                                onDeletePost = { post -> vm.deletePost(post.id) }
+                                onChangeVisibility = { post, vis ->
+                                    vm.updatePostVisibility(post.id, vis)
+                                },
+                                onDeletePost = { post -> vm.deletePost(post.id) },
+                                onBadgeClick = handleBadgeClick
                             )
 
                             ROUTE_BOOKS -> BookshelfScreen(
@@ -861,6 +956,7 @@ private fun AngelrynAppShell(
                                 onReact = vm::toggleReaction,
                                 onBookmarkClick = vm::toggleBookmark,
                                 onCommentClick = { post ->
+                                    highlightedCommentId = null
                                     vm.selectPostForComments(post.id)
                                     commentsPost = post
                                 },
@@ -941,6 +1037,7 @@ private fun AngelrynAppShell(
                                 onAuthorClick = openWriterProfile,
                                 onReact = vm::toggleReaction,
                                 onCommentClick = { post ->
+                                    highlightedCommentId = null
                                     vm.selectPostForComments(post.id)
                                     commentsPost = post
                                 },
@@ -953,7 +1050,13 @@ private fun AngelrynAppShell(
                                         targetOwnerId = post.authorId,
                                         label = post.title.ifBlank { "this challenge entry" }
                                     )
-                                }
+                                },
+                                onChangeVisibility = { post, vis ->
+                                    vm.updatePostVisibility(post.id, vis)
+                                },
+                                onDeletePost = { post -> vm.deletePost(post.id) },
+                                onOpenQuizGame = { currentRoute = ROUTE_QUIZ },
+                                onBadgeClick = handleBadgeClick
                             )
 
                             ROUTE_QUOTE_STUDIO -> QuoteStudioScreen(
@@ -1008,21 +1111,119 @@ private fun AngelrynAppShell(
 
                             ROUTE_NOTIFICATIONS -> NotificationsScreen(
                                 notificationsState = notificationsState,
+                                writersById = writersById,
                                 onMarkRead = vm::markNotificationRead,
-                                onMarkAllRead = vm::markAllNotificationsRead
+                                onMarkAllRead = vm::markAllNotificationsRead,
+                                onBadgeClick = handleBadgeClick,
+                                onNotificationClick = { notif ->
+                                    val type = NotificationType.fromRaw(notif.type)
+                                    when (type) {
+                                        NotificationType.LIKE -> {
+                                            if (notif.targetId.isNotBlank()) {
+                                                vm.fetchPostForNotification(notif.targetId) { post ->
+                                                    if (post != null) {
+                                                        notificationPostOverlay = post
+                                                    } else {
+                                                        vm.showBanner("This post is no longer available.")
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        NotificationType.COMMENT, NotificationType.REPLY, NotificationType.MENTION -> {
+                                            if (notif.targetId.isNotBlank()) {
+                                                vm.fetchPostForNotification(notif.targetId) { post ->
+                                                    if (post != null) {
+                                                        highlightedCommentId = notif.secondaryTargetId.takeIf { it.isNotBlank() }
+                                                        vm.selectPostForComments(post.id)
+                                                        commentsPost = post
+                                                    } else {
+                                                        vm.showBanner("This post is no longer available.")
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        NotificationType.FOLLOW, NotificationType.FRIEND_REQUEST, NotificationType.FRIEND_ACCEPT -> {
+                                            val targetUid = notif.targetId.ifBlank { notif.actorId }
+                                            if (targetUid.isNotBlank() && targetUid != "anonymous") {
+                                                openWriterProfile(targetUid)
+                                            } else if (type == NotificationType.FRIEND_REQUEST) {
+                                                currentRoute = ROUTE_FRIENDS
+                                            }
+                                        }
+                                        NotificationType.MESSAGE -> {
+                                            val convId = notif.targetId
+                                            val existing = (conversationsState as? UiState.Success)?.data?.firstOrNull { it.id == convId }
+                                            val partnerId = notif.actorId
+                                            selectedConversation = existing ?: Conversation(
+                                                id = convId,
+                                                participantIds = listOf(vm.currentUserId, partnerId).filter { it.isNotBlank() }.sorted(),
+                                                participantNames = mapOf(
+                                                    vm.currentUserId to (currentUser?.displayName ?: "Me"),
+                                                    partnerId to notif.actorName.ifBlank { "Writer" }
+                                                )
+                                            )
+                                            vm.selectConversation(convId)
+                                            currentRoute = ROUTE_MESSAGES
+                                        }
+                                        NotificationType.ANONYMOUS_MESSAGE -> {
+                                            highlightedNglMessageId = notif.targetId.takeIf { it.isNotBlank() }
+                                            currentRoute = ROUTE_NGL
+                                        }
+                                        NotificationType.BOOK_REVIEW -> {
+                                            val book = allBooks.firstOrNull { it.id == notif.targetId }
+                                            if (book != null) {
+                                                openBookReader(book)
+                                            } else {
+                                                currentRoute = ROUTE_BOOKS
+                                            }
+                                        }
+                                        NotificationType.VERIFICATION -> {
+                                            currentRoute = ROUTE_VERIFICATION
+                                        }
+                                        NotificationType.CHALLENGE -> {
+                                            currentRoute = ROUTE_CHALLENGES
+                                        }
+                                        NotificationType.GROUP_INVITE,
+                                        NotificationType.GROUP_EVENT,
+                                        NotificationType.POEM_PERMISSION -> {
+                                            val convId = notif.targetId
+                                            if (convId.isNotBlank()) {
+                                                val existing = (conversationsState as? UiState.Success)?.data?.firstOrNull { it.id == convId }
+                                                selectedConversation = existing ?: Conversation(
+                                                    id = convId,
+                                                    conversationType = "GROUP",
+                                                    groupName = "Group Circle"
+                                                )
+                                                vm.selectConversation(convId)
+                                            }
+                                            currentRoute = ROUTE_MESSAGES
+                                        }
+                                        NotificationType.ADMIN_NOTICE -> {
+                                            currentRoute = ROUTE_PROFILE
+                                        }
+                                    }
+                                }
                             )
 
                             ROUTE_MESSAGES -> MessagesScreen(
                                 currentUserId = vm.currentUserId,
                                 conversationsState = conversationsState,
+                                featuredGroups = featuredGroups,
                                 writers = writers,
                                 friendIds = friendIds,
                                 onlineWriters = onlineWriters,
                                 onlineWriterIds = onlineWriterIds,
                                 writersById = writersById,
                                 shareablePosts = allPosts.filter { it.authorId !in blockedIds },
+                                shareableBooks = allBooks.filter { it.authorId !in blockedIds },
                                 selectedConversation = selectedConversation,
                                 messages = directMessages,
+                                groupPolls = groupPolls,
+                                collabPoems = collabPoems,
+                                dailyQuestions = dailyQuestions,
+                                readingRoomItems = readingRoomItems,
+                                groupEvents = groupEvents,
+                                poemRequests = poemRequests,
                                 pendingOutgoingIds = pendingOutgoingIds,
                                 incomingRequestIds = incomingRequestIds,
                                 onSelectConversation = { conv ->
@@ -1042,14 +1243,82 @@ private fun AngelrynAppShell(
                                         )
                                     }
                                 },
+                                onCreateGroupChat = { name, desc, avatarData, members ->
+                                    vm.createGroupChat(name, desc, avatarData, members) { convId ->
+                                        val existing = (conversationsState as? UiState.Success)?.data?.firstOrNull { it.id == convId }
+                                        selectedConversation = existing ?: Conversation(
+                                            id = convId,
+                                            conversationType = "GROUP",
+                                            groupName = name,
+                                            groupDescription = desc,
+                                            groupAvatarData = avatarData,
+                                            participantIds = (members.map { it.userId } + vm.currentUserId).distinct(),
+                                            createdBy = vm.currentUserId,
+                                            adminIds = listOf(vm.currentUserId)
+                                        )
+                                    }
+                                },
+                                onJoinGroupByCode = { code ->
+                                    vm.joinGroupByInviteCode(code) { joined ->
+                                        selectedConversation = joined
+                                    }
+                                },
+                                onJoinFeaturedGroup = { fg ->
+                                    vm.joinFeaturedGroup(fg) { joined ->
+                                        selectedConversation = joined
+                                    }
+                                },
                                 onOpenFriendsHub = { currentRoute = ROUTE_FRIENDS },
                                 onAddFriend = vm::sendFriendRequest,
                                 onAuthorClick = openWriterProfile,
                                 onSendMessage = vm::sendMessage,
+                                onToggleReaction = vm::toggleMessageReaction,
+                                onTogglePinMessage = vm::togglePinMessage,
+                                onMarkMessagesSeen = vm::markMessagesSeen,
+                                onEditMessage = vm::editMessage,
                                 onMarkConversationRead = vm::markConversationRead,
                                 onSetTypingStatus = vm::setTypingStatus,
                                 onDeleteMessage = vm::deleteMessage,
                                 onToggleBlock = vm::toggleBlockConversation,
+                                onTogglePinConversation = vm::togglePinConversation,
+                                onToggleArchiveConversation = vm::toggleArchiveConversation,
+                                onToggleMuteConversation = vm::toggleMuteConversation,
+                                onUpdateGroupDetails = vm::updateGroupDetails,
+                                onAddMemberToGroup = vm::addMemberToGroup,
+                                onRemoveMemberFromGroup = vm::removeMemberFromGroup,
+                                onSetGroupMemberRole = vm::setGroupMemberRole,
+                                onLeaveGroup = { conv ->
+                                    vm.leaveGroup(conv) {
+                                        selectedConversation = null
+                                    }
+                                },
+                                onCreateGroupPoll = vm::createGroupPoll,
+                                onVotePoll = vm::voteInPoll,
+                                onClosePoll = vm::closeGroupPoll,
+                                onStartCollabPoem = vm::createCollaborativePoem,
+                                onAddStanza = vm::addStanzaToPoem,
+                                onPostDailyQuestion = vm::postDailyQuestion,
+                                onAnswerDailyQuestion = vm::answerDailyQuestion,
+                                onShareToReadingRoom = vm::shareToReadingRoom,
+                                onCreateGroupEvent = vm::createGroupEvent,
+                                onToggleEventRsvp = vm::toggleEventRsvp,
+                                onRequestMessageToPoem = { conv, msg ->
+                                    vm.requestMessageToPoem(conv, msg) { approvedText ->
+                                        composerChallenge = null
+                                        composerPostType = PostType.POEM
+                                        composerDraftTitle = "Inspired by a Whisper"
+                                        composerDraftBody = approvedText
+                                        showComposer = true
+                                    }
+                                },
+                                onRespondPoemRequest = vm::respondPoemPermissionRequest,
+                                onOpenPoemDraftFromMessage = { msgText ->
+                                    composerChallenge = null
+                                    composerPostType = PostType.POEM
+                                    composerDraftTitle = "Inspired by Circle"
+                                    composerDraftBody = msgText
+                                    showComposer = true
+                                },
                                 onReportUser = { userId ->
                                     reportTarget = ReportTarget(
                                         targetType = "USER",
@@ -1057,16 +1326,26 @@ private fun AngelrynAppShell(
                                         targetOwnerId = userId,
                                         label = "this user"
                                     )
-                                }
+                                },
+                                onReportGroup = { grp ->
+                                    reportTarget = ReportTarget(
+                                        targetType = "GROUP",
+                                        targetId = grp.id,
+                                        targetOwnerId = grp.createdBy,
+                                        label = grp.groupName.ifBlank { "this group" }
+                                    )
+                                },
+                                onCopyFeedback = { vm.showBanner("Group invite link copied to clipboard.") }
                             )
 
                             ROUTE_PROFILE -> ProfileScreen(
                                 currentUser = currentUser,
-                                userPosts = allPosts.filter { it.authorId == vm.currentUserId },
+                                userPosts = myPosts,
                                 userBooks = allBooks.filter { it.authorId == vm.currentUserId },
                                 bookmarks = bookmarks,
                                 leaderboard = leaderboard,
                                 categories = categories,
+                                likedPosts = likedPosts,
                                 friendsCount = friendIds.size,
                                 pendingFriendRequests = pendingFriendRequestCount,
                                 isAdmin = vm.isAdmin,
@@ -1074,11 +1353,70 @@ private fun AngelrynAppShell(
                                 onToggleAppearOnline = vm::toggleAppearOnline,
                                 onUpdateActivityMood = vm::updateActivityMood,
                                 onUpdateProfile = vm::updateProfile,
+                                onCopyFeedback = { vm.showBanner("Verse copied to clipboard.") },
+                                onReact = vm::toggleReaction,
+                                onCommentClick = { post ->
+                                    highlightedCommentId = null
+                                    vm.selectPostForComments(post.id)
+                                    commentsPost = post
+                                },
+                                onBookmarkClick = vm::toggleBookmark,
+                                onShareClick = { post -> vm.sharePost(post.id) },
+                                onEditPost = { post, title, body, category, tags ->
+                                    vm.updatePost(post.id, title, body, category, tags)
+                                },
+                                onChangeVisibility = { post, vis ->
+                                    vm.updatePostVisibility(post.id, vis)
+                                },
+                                onDeletePost = { post -> vm.deletePost(post.id) },
+                                onWatchReelClick = { currentRoute = ROUTE_VIDEOS },
+                                onOpenBook = openBookReader,
                                 onOpenFriends = { currentRoute = ROUTE_FRIENDS },
+                                onOpenNglInbox = { currentRoute = ROUTE_NGL },
+                                onOpenVerificationCenter = { currentRoute = ROUTE_VERIFICATION },
+                                onBadgeClick = { tier -> handleBadgeClick(tier, currentUser) },
+                                onOpenQuizGame = { currentRoute = ROUTE_QUIZ },
                                 onOpenAiStudio = { currentRoute = ROUTE_AI_STUDIO },
                                 onOpenAdminDashboard = { currentRoute = ROUTE_ADMIN },
                                 onOpenDeveloperProfile = { currentRoute = ROUTE_DEVELOPER_PROFILE },
                                 onSignOut = onSignOut
+                            )
+
+                            ROUTE_NGL -> NglInboxScreen(
+                                currentUser = currentUser,
+                                writers = writers,
+                                blockedUserIds = blockedIds,
+                                messagesState = anonymousMessagesState,
+                                highlightedMessageId = highlightedNglMessageId,
+                                onClearHighlight = { highlightedNglMessageId = null },
+                                onSendAnonymousMessage = vm::sendAnonymousMessage,
+                                onReplyMessage = vm::replyAnonymousMessage,
+                                onShareToFeed = vm::shareAnonymousMessageAsPost,
+                                onToggleBlockMessage = vm::toggleBlockAnonymousMessage,
+                                onReportMessage = { msg ->
+                                    reportTarget = ReportTarget(
+                                        targetType = "ANON_MESSAGE",
+                                        targetId = msg.id,
+                                        targetOwnerId = msg.recipientId,
+                                        label = "anonymous message"
+                                    )
+                                },
+                                onDeleteMessage = vm::deleteAnonymousMessage,
+                                onRevealSender = vm::revealAnonymousSender,
+                                onUpdateNglSettings = vm::updateNglSettings,
+                                onOpenVerificationCenter = { currentRoute = ROUTE_VERIFICATION },
+                                onOpenAuthorProfile = openWriterProfile,
+                                onCopyLinkFeedback = { vm.showBanner("Personal NGL link copied! Share it anywhere.") },
+                                onBack = { currentRoute = ROUTE_PROFILE }
+                            )
+
+                            ROUTE_VERIFICATION -> VerificationCenterScreen(
+                                currentUser = currentUser,
+                                paymentConfig = paymentConfig,
+                                myRequests = myVerificationRequests,
+                                onSubmitRequest = vm::submitVerificationRequest,
+                                onOpenFounderBadgeInfo = { showFounderBadgeCard = true },
+                                onBack = { currentRoute = ROUTE_PROFILE }
                             )
 
                             ROUTE_DEVELOPER_PROFILE -> DeveloperProfileScreen(
@@ -1096,21 +1434,45 @@ private fun AngelrynAppShell(
                                 onBack = { currentRoute = ROUTE_HOME }
                             )
 
+                            ROUTE_QUIZ -> QuizGameScreen(
+                                quizState = quizState,
+                                onGenerateQuiz = vm::generateAiQuiz,
+                                onResetQuiz = vm::resetQuizState,
+                                onBack = { currentRoute = ROUTE_HOME }
+                            )
+
                             ROUTE_ADMIN -> if (vm.isAdmin) {
-                                AdminDashboardScreen(
+                                FounderControlPanelScreen(
                                     users = adminUsers,
                                     posts = adminPosts,
                                     books = adminBooks,
+                                    groups = adminGroups,
                                     reports = reports,
                                     challenges = allChallenges,
+                                    announcements = announcements,
+                                    anonymousMessages = adminAnonMessages,
+                                    rawPaymentConfig = paymentConfig,
+                                    verificationRequests = adminVerificationRequests,
+                                    onSavePaymentConfig = vm::adminSavePaymentConfig,
+                                    onReviewVerificationRequest = vm::adminReviewVerificationRequest,
+                                    onGrantFreeBlueBadge = vm::adminGrantFreeBlueBadge,
+                                    onRevokeBadge = vm::adminRevokeVerificationBadge,
+                                    onNominateUser = vm::adminNominateUser,
+                                    onToggleFeatureUser = vm::adminToggleUserFeatured,
+                                    onToggleRestrictUser = vm::adminToggleUserRestricted,
+                                    onToggleSuspendUser = vm::adminToggleUserSuspended,
                                     onToggleFeaturePost = vm::adminToggleFeaturedPost,
                                     onToggleHidePost = vm::adminToggleHidePost,
                                     onToggleFeatureBook = vm::adminToggleFeaturedBook,
-                                    onToggleSuspendUser = vm::adminToggleUserSuspended,
+                                    onToggleFeatureGroup = vm::adminToggleFeaturedGroup,
+                                    onModerateAnonymousMessage = vm::adminModerateAnonymousMessage,
                                     onResolveReport = vm::adminResolveReport,
-                                    onCloseChallenge = vm::adminCloseChallenge,
+                                    onCreateChallenge = vm::createChallenge,
+                                    onSetChallengeStatus = vm::adminSetChallengeStatus,
+                                    onDeleteChallenge = vm::adminDeleteChallenge,
                                     onCreateCategory = vm::adminAddCategory,
                                     onPublishAnnouncement = vm::adminPublishAnnouncement,
+                                    onToggleAnnouncementActive = vm::adminToggleAnnouncementActive,
                                     onBack = { currentRoute = ROUTE_PROFILE }
                                 )
                             } else {
@@ -1121,62 +1483,6 @@ private fun AngelrynAppShell(
                 }
             }
         }
-    }
-
-    if (showComposer) {
-        PostComposerSheet(
-            categories = categories,
-            aiState = aiState,
-            initialPostType = composerPostType,
-            initialChallengeId = composerChallenge?.id,
-            initialChallengeTitle = composerChallenge?.title,
-            onRunAi = vm::runAiAssistant,
-            onResetAi = vm::resetAiState,
-            onDismiss = { showComposer = false },
-            onPublish = { type, category, title, body, hashtags, mediaType, mediaData, mediaUri, videoDurationSec, bookTitle, aiAssisted ->
-                vm.createPost(
-                    postType = type,
-                    category = category,
-                    title = title,
-                    body = body,
-                    mediaType = mediaType,
-                    mediaData = mediaData,
-                    mediaUri = mediaUri,
-                    videoDurationSec = videoDurationSec,
-                    hashtags = hashtags,
-                    challengeId = composerChallenge?.id,
-                    bookTitle = bookTitle,
-                    aiAssisted = aiAssisted
-                )
-                showComposer = false
-                composerChallenge = null
-            }
-        )
-    }
-
-    commentsPost?.let { post ->
-        CommentsBottomSheet(
-            post = post,
-            comments = comments,
-            onDismiss = {
-                commentsPost = null
-                vm.selectPostForComments(null)
-            },
-            onSendComment = { text, parentId ->
-                vm.addComment(post, text, parentId)
-            }
-        )
-    }
-
-    reportTarget?.let { target ->
-        ReportDialog(
-            targetLabel = target.label,
-            onDismiss = { reportTarget = null },
-            onSubmit = { reason ->
-                vm.submitReport(target.targetType, target.targetId, target.targetOwnerId, reason)
-                reportTarget = null
-            }
-        )
     }
 
     inspectWriterId?.let { writerId ->
@@ -1219,8 +1525,11 @@ private fun AngelrynAppShell(
         }
         WriterPortfolioDialog(
             writer = writer,
+            currentUserId = vm.currentUserId,
             writerPosts = writerPosts,
             writerBooks = allBooks.filter { it.authorId == writer.userId },
+            likedPosts = likedPosts,
+            bookmarks = bookmarks,
             isFollowing = writer.userId in followingIds,
             isBlocked = writer.userId in blockedIds,
             isOnline = writer.userId in onlineWriterIds,
@@ -1268,7 +1577,211 @@ private fun AngelrynAppShell(
                     targetOwnerId = writer.userId,
                     label = writer.displayName
                 )
+            },
+            onReact = vm::toggleReaction,
+            onCommentClick = { post ->
+                highlightedCommentId = null
+                vm.selectPostForComments(post.id)
+                commentsPost = post
+            },
+            onBookmarkClick = vm::toggleBookmark,
+            onSharePost = { post -> vm.sharePost(post.id) },
+            onReportPost = { post ->
+                reportTarget = ReportTarget(
+                    targetType = "POST",
+                    targetId = post.id,
+                    targetOwnerId = post.authorId,
+                    label = post.title.ifBlank { "this post" }
+                )
+            },
+            onCopyFeedback = { vm.showBanner("Verse copied to clipboard.") },
+            onWatchReel = {
+                inspectWriterId = null
+                vm.selectWriter(null)
+                currentRoute = ROUTE_VIDEOS
+            },
+            onBadgeClick = { tier, owner -> handleBadgeClick(tier, owner) },
+            onSendAnonymousWhisper = { target ->
+                nglRecipientTarget = target
             }
         )
+    }
+
+    if (showComposer) {
+        PostComposerSheet(
+            categories = categories,
+            aiState = aiState,
+            initialPostType = composerPostType,
+            initialTitle = composerDraftTitle,
+            initialBody = composerDraftBody,
+            initialChallengeId = composerChallenge?.id,
+            initialChallengeTitle = composerChallenge?.title,
+            onRunAi = vm::runAiAssistant,
+            onResetAi = vm::resetAiState,
+            onDismiss = {
+                showComposer = false
+                composerDraftTitle = ""
+                composerDraftBody = ""
+            },
+            onPublish = { type, category, title, body, hashtags, mediaType, mediaData, mediaUri, videoDurationSec, bookTitle, aiAssisted, visibility ->
+                vm.createPost(
+                    postType = type,
+                    category = category,
+                    title = title,
+                    body = body,
+                    mediaType = mediaType,
+                    mediaData = mediaData,
+                    mediaUri = mediaUri,
+                    videoDurationSec = videoDurationSec,
+                    hashtags = hashtags,
+                    challengeId = composerChallenge?.id,
+                    bookTitle = bookTitle,
+                    aiAssisted = aiAssisted,
+                    visibility = visibility
+                )
+                showComposer = false
+                composerChallenge = null
+                composerDraftTitle = ""
+                composerDraftBody = ""
+            }
+        )
+    }
+
+    commentsPost?.let { post ->
+        CommentsBottomSheet(
+            post = post,
+            comments = comments,
+            highlightedCommentId = highlightedCommentId,
+            onDismiss = {
+                commentsPost = null
+                highlightedCommentId = null
+                vm.selectPostForComments(null)
+            },
+            onSendComment = { text, parentId ->
+                vm.addComment(post, text, parentId)
+            }
+        )
+    }
+
+    notificationPostOverlay?.let { post ->
+        PoemReaderDialog(
+            post = post,
+            onDismiss = { notificationPostOverlay = null }
+        )
+    }
+
+    nglRecipientTarget?.let { target ->
+        SendAnonymousMessageDialog(
+            recipient = target,
+            onDismiss = { nglRecipientTarget = null },
+            onSend = { text, consented ->
+                vm.sendAnonymousMessage(target, text, consented) {
+                    nglRecipientTarget = null
+                }
+            }
+        )
+    }
+
+    if (showFounderBadgeCard) {
+        val founderUserAvatar = writers.firstOrNull {
+            it.verifiedBadgeTier == VerifiedBadgeTier.GOLD.name ||
+                it.username.equals(FOUNDER_USERNAME, ignoreCase = true)
+        }?.avatarData ?: currentUser?.takeIf { isFounderAdminEmail(vm.currentUserEmail) }?.avatarData
+        FounderOfficialBadgeDialog(
+            developerProfile = developerProfile,
+            founderAvatarData = founderUserAvatar,
+            onOpenFullDeveloperProfile = { currentRoute = ROUTE_DEVELOPER_PROFILE },
+            onDismiss = { showFounderBadgeCard = false }
+        )
+    }
+
+    blueBadgeInfoTarget?.let { target ->
+        BlueVerifiedInfoDialog(
+            displayName = target.displayName,
+            username = target.username,
+            onOpenVerificationCenter = { currentRoute = ROUTE_VERIFICATION },
+            onDismiss = { blueBadgeInfoTarget = null }
+        )
+    }
+
+    reportTarget?.let { target ->
+        ReportDialog(
+            targetLabel = target.label,
+            onDismiss = { reportTarget = null },
+            onSubmit = { reason ->
+                vm.submitReport(target.targetType, target.targetId, target.targetOwnerId, reason)
+                reportTarget = null
+            }
+        )
+    }
+
+    if (showGlobalSearch) {
+        val allConversations = (conversationsState as? UiState.Success)?.data ?: emptyList()
+        GlobalSearchDialog(
+            currentUserId = vm.currentUserId,
+            writers = writers,
+            posts = allPosts,
+            books = allBooks,
+            groups = (allConversations + featuredGroups).distinctBy { it.id },
+            followingIds = followingIds,
+            friendIds = friendIds,
+            pendingOutgoingIds = pendingOutgoingIds,
+            blockedUserIds = blockedIds,
+            onlineWriterIds = onlineWriterIds,
+            onDismiss = { showGlobalSearch = false },
+            onAuthorClick = openWriterProfile,
+            onFollowClick = vm::toggleFollow,
+            onAddFriend = vm::sendFriendRequest,
+            onMessageWriter = { targetWriter ->
+                vm.startConversationWith(targetWriter) { convId ->
+                    val existing = (conversationsState as? UiState.Success)?.data?.firstOrNull { it.id == convId }
+                    selectedConversation = existing ?: Conversation(
+                        id = convId,
+                        participantIds = listOf(vm.currentUserId, targetWriter.userId).sorted(),
+                        participantNames = mapOf(
+                            vm.currentUserId to (currentUser?.displayName ?: "Me"),
+                            targetWriter.userId to targetWriter.displayName
+                        )
+                    )
+                    currentRoute = ROUTE_MESSAGES
+                }
+            },
+            onOpenBook = openBookReader,
+            onOpenGroup = { fg ->
+                if (vm.currentUserId in fg.participantIds) {
+                    selectedConversation = fg
+                    vm.selectConversation(fg.id)
+                    currentRoute = ROUTE_MESSAGES
+                } else {
+                    vm.joinFeaturedGroup(fg) { joined ->
+                        selectedConversation = joined
+                        currentRoute = ROUTE_MESSAGES
+                    }
+                }
+            },
+            onOpenReel = { currentRoute = ROUTE_VIDEOS },
+            onBadgeClick = { tier, owner -> handleBadgeClick(tier, owner) }
+        )
+    }
+
+    if (showHubSheet) {
+        AngelrynHubBottomSheet(
+            isAdmin = vm.isAdmin,
+            pendingFriendRequestCount = pendingFriendRequestCount,
+            activeLiveCount = activeLiveCount,
+            onDismiss = { showHubSheet = false },
+            onOpenFriends = { currentRoute = ROUTE_FRIENDS },
+            onOpenLiveBattle = { currentRoute = ROUTE_LIVE },
+            onOpenVideos = { currentRoute = ROUTE_VIDEOS },
+            onOpenNgl = { currentRoute = ROUTE_NGL },
+            onOpenQuoteStudio = { currentRoute = ROUTE_QUOTE_STUDIO },
+            onOpenAiStudio = { currentRoute = ROUTE_AI_STUDIO },
+            onOpenQuiz = { currentRoute = ROUTE_QUIZ },
+            onOpenChallenges = { currentRoute = ROUTE_CHALLENGES },
+            onOpenVerification = { currentRoute = ROUTE_VERIFICATION },
+            onOpenFounderStory = { currentRoute = ROUTE_DEVELOPER_PROFILE },
+            onOpenAdminPanel = { currentRoute = ROUTE_ADMIN }
+        )
+    }
     }
 }
