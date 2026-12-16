@@ -135,7 +135,8 @@ enum class NotificationType(val label: String) {
     GROUP_INVITE("Group Chat"),
     GROUP_EVENT("Group Event"),
     POEM_PERMISSION("Message-to-Poem"),
-    ADMIN_NOTICE("Founder Notice");
+    ADMIN_NOTICE("Founder Notice"),
+    HELP_SUPPORT("Help Support");
 
     companion object {
         fun fromRaw(raw: String): NotificationType =
@@ -889,8 +890,75 @@ data class AnonymousMessage(
     val moderationStatus: String = "ACTIVE",
     val adminSafetyNote: String = "",
     val safetyDigest: String = "",
+    val needsHelp: Boolean = false,
+    val angelVerified: Boolean = false,
+    val angelHelpSummary: String = "",
+    val helpTicketId: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class AnonSafetyAudit(
+    @DocumentId val id: String = "",
+    val messageId: String = "",
+    val senderId: String = "",
+    val senderName: String = "",
+    val senderUsername: String = "",
+    val senderAvatarKey: String = "quill_navy",
+    val needsHelp: Boolean = false,
+    val angelVerified: Boolean = false,
+    val angelSummary: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+data class AngelHelpVerificationResult(
+    val verifiedForFounder: Boolean,
+    val needsMoreInfo: Boolean,
+    val category: String,
+    val urgency: String,
+    val angelReply: String,
+    val summaryForFounder: String
+)
+
+@Keep
+@IgnoreExtraProperties
+data class HelpTicket(
+    @DocumentId val id: String = "",
+    val requesterId: String = "",
+    val requesterName: String = "",
+    val requesterUsername: String = "",
+    val requesterAvatarKey: String = "quill_navy",
+    val sourceType: String = "SETTINGS_HELP",
+    val relatedAnonMessageId: String = "",
+    val subject: String = "",
+    val initialConcern: String = "",
+    val category: String = "GENERAL_INQUIRY",
+    val urgency: String = "NORMAL",
+    val angelVerified: Boolean = false,
+    val angelReply: String = "",
+    val angelSummary: String = "",
+    val status: String = "VERIFIED_FOR_FOUNDER",
+    val lastMessageText: String = "",
+    val lastSenderId: String = "",
+    val unreadByFounder: Boolean = true,
+    val unreadByUser: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class HelpChatMessage(
+    @DocumentId val id: String = "",
+    val ticketId: String = "",
+    val requesterId: String = "",
+    val senderId: String = "",
+    val senderName: String = "",
+    val senderRole: String = "USER",
+    val text: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
 )
 
 @Keep

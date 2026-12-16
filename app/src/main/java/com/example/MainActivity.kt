@@ -101,6 +101,7 @@ import com.example.data.Conversation
 import com.example.data.FOUNDER_USERNAME
 import com.example.data.FriendStatus
 import com.example.data.FriendsRepository
+import com.example.data.HelpSupportRepository
 import com.example.data.LiteratureRepository
 import com.example.data.LiveBattleRepository
 import com.example.data.LiveRoomStatus
@@ -134,11 +135,13 @@ import com.example.ui.screens.GlobalSearchDialog
 import com.example.ui.screens.HomeFeedScreen
 import com.example.ui.screens.LiveBattleScreen
 import com.example.ui.screens.MessagesScreen
+import com.example.ui.screens.NeedHelpAndSupportScreen
 import com.example.ui.screens.NglInboxScreen
 import com.example.ui.screens.NotificationsScreen
 import com.example.ui.screens.PoemReaderDialog
 import com.example.ui.screens.PoetryLibraryScreen
 import com.example.ui.screens.ProfileScreen
+import com.example.ui.screens.ProfileSettingsScreen
 import com.example.ui.screens.QuizGameScreen
 import com.example.ui.screens.QuoteStudioScreen
 import com.example.ui.screens.SendAnonymousMessageDialog
@@ -168,6 +171,8 @@ const val ROUTE_FRIENDS = "friends"
 const val ROUTE_NOTIFICATIONS = "notifications"
 const val ROUTE_MESSAGES = "messages"
 const val ROUTE_PROFILE = "profile"
+const val ROUTE_SETTINGS = "settings"
+const val ROUTE_NEED_HELP = "need_help"
 const val ROUTE_AI_STUDIO = "ai_studio"
 const val ROUTE_QUIZ = "quiz"
 const val ROUTE_ADMIN = "admin"
@@ -225,6 +230,7 @@ private fun AppContent() {
                         nglRepo = NglAndVerificationRepository(db),
                         messengerRepo = MessengerRepository(db),
                         aiRepo = AiPoetryAssistantRepository(),
+                        helpRepo = HelpSupportRepository(db),
                         currentUserId = uid,
                         currentUserEmail = user.email.orEmpty(),
                         isEmailVerified = user.isEmailVerified
@@ -275,6 +281,7 @@ private fun AngelrynAppShell(
     var blueBadgeInfoTarget by remember { mutableStateOf<UserProfile?>(null) }
     var showGlobalSearch by remember { mutableStateOf(false) }
     var showHubSheet by remember { mutableStateOf(false) }
+    var adminInitialTab by rememberSaveable { mutableStateOf("Analytics") }
 
     val actionBanner by vm.actionBanner.collectAsStateWithLifecycle()
     val feedRefreshSeed by vm.feedRefreshSeed.collectAsStateWithLifecycle()
@@ -297,6 +304,8 @@ private fun AngelrynAppShell(
     val categories by vm.dynamicCategories.collectAsStateWithLifecycle()
     val announcements by vm.announcements.collectAsStateWithLifecycle()
     val unreadNotifCount by vm.unreadNotificationCount.collectAsStateWithLifecycle()
+    val unreadNormalNotifCount by vm.unreadNormalNotificationCount.collectAsStateWithLifecycle()
+    val unreadHelpNotifCount by vm.unreadHelpNotificationCount.collectAsStateWithLifecycle()
     val unreadMessagesCount by vm.unreadMessagesCount.collectAsStateWithLifecycle()
     val friendIds by vm.friendIds.collectAsStateWithLifecycle()
     val incomingFriendRequests by vm.incomingFriendRequests.collectAsStateWithLifecycle()
@@ -308,6 +317,7 @@ private fun AngelrynAppShell(
     val appearOnline by vm.appearOnlinePreference.collectAsStateWithLifecycle()
     val aiState by vm.aiState.collectAsStateWithLifecycle()
     val quizState by vm.quizState.collectAsStateWithLifecycle()
+    val angelHelpState by vm.angelHelpState.collectAsStateWithLifecycle()
     val anonymousMessagesState by vm.anonymousMessagesState.collectAsStateWithLifecycle()
     val paymentConfig by vm.paymentConfig.collectAsStateWithLifecycle()
     val myVerificationRequests by vm.myVerificationRequests.collectAsStateWithLifecycle()
@@ -331,6 +341,11 @@ private fun AngelrynAppShell(
     val adminBooks by vm.adminAllBooks.collectAsStateWithLifecycle()
     val adminGroups by vm.adminAllGroups.collectAsStateWithLifecycle()
     val adminAnonMessages by vm.adminAnonymousMessages.collectAsStateWithLifecycle()
+    val adminAnonSafetyMap by vm.adminAnonSafetyMap.collectAsStateWithLifecycle()
+    val myHelpTickets by vm.myHelpTickets.collectAsStateWithLifecycle()
+    val adminHelpTickets by vm.adminHelpTickets.collectAsStateWithLifecycle()
+    val selectedHelpTicketId by vm.selectedHelpTicketId.collectAsStateWithLifecycle()
+    val selectedHelpMessages by vm.selectedHelpMessages.collectAsStateWithLifecycle()
     val reports by vm.reportsState.collectAsStateWithLifecycle()
     val developerProfile by vm.developerProfile.collectAsStateWithLifecycle()
     val developerPrivateDetails by vm.developerPrivateDetails.collectAsStateWithLifecycle()
@@ -499,8 +514,8 @@ private fun AngelrynAppShell(
                     NavigationRailItem(
                         selected = currentRoute == ROUTE_AI_STUDIO,
                         onClick = { currentRoute = ROUTE_AI_STUDIO },
-                        icon = { Icon(Icons.Default.AutoAwesome, contentDescription = "AI Muse") },
-                        label = { Text("AI Muse") }
+                        icon = { Icon(Icons.Default.AutoAwesome, contentDescription = "AI Assistant (Angel)") },
+                        label = { Text("AI Angel") }
                     )
                     NavigationRailItem(
                         selected = currentRoute == ROUTE_QUIZ,
@@ -684,7 +699,8 @@ private fun AngelrynAppShell(
                                         .minimumInteractiveComponentSize()
                                         .testTag("topbar_hub_button")
                                 ) {
-                                    val hubAlerts = pendingFriendRequestCount + activeLiveCount
+                                    val helpAlertCount = if (vm.isAdmin) unreadHelpNotifCount else myHelpTickets.count { it.unreadByUser }
+                                    val hubAlerts = pendingFriendRequestCount + activeLiveCount + helpAlertCount
                                     BadgedBox(badge = {
                                         if (hubAlerts > 0) {
                                             Badge { Text("$hubAlerts") }
@@ -1112,6 +1128,7 @@ private fun AngelrynAppShell(
                             ROUTE_NOTIFICATIONS -> NotificationsScreen(
                                 notificationsState = notificationsState,
                                 writersById = writersById,
+                                isAdmin = vm.isAdmin,
                                 onMarkRead = vm::markNotificationRead,
                                 onMarkAllRead = vm::markAllNotificationsRead,
                                 onBadgeClick = handleBadgeClick,
@@ -1168,6 +1185,21 @@ private fun AngelrynAppShell(
                                         NotificationType.ANONYMOUS_MESSAGE -> {
                                             highlightedNglMessageId = notif.targetId.takeIf { it.isNotBlank() }
                                             currentRoute = ROUTE_NGL
+                                        }
+                                        NotificationType.HELP_SUPPORT -> {
+                                            val ticketId = notif.targetId
+                                            val isFounderAlert = vm.isAdmin && (
+                                                notif.actorId == "angel_assistant" ||
+                                                    adminHelpTickets.any { it.id == ticketId && it.requesterId != vm.currentUserId }
+                                                )
+                                            if (isFounderAlert) {
+                                                vm.selectHelpTicket(ticketId.takeIf { it.isNotBlank() }, isAdminViewer = true)
+                                                adminInitialTab = "HelpInbox"
+                                                currentRoute = ROUTE_ADMIN
+                                            } else {
+                                                vm.selectHelpTicket(ticketId.takeIf { it.isNotBlank() }, isAdminViewer = false)
+                                                currentRoute = ROUTE_NEED_HELP
+                                            }
                                         }
                                         NotificationType.BOOK_REVIEW -> {
                                             val book = allBooks.firstOrNull { it.id == notif.targetId }
@@ -1338,48 +1370,95 @@ private fun AngelrynAppShell(
                                 onCopyFeedback = { vm.showBanner("Group invite link copied to clipboard.") }
                             )
 
-                            ROUTE_PROFILE -> ProfileScreen(
+                            ROUTE_PROFILE -> {
+                                val userHelpAlerts = myHelpTickets.count { it.unreadByUser }
+                                val founderHelpAlerts = if (vm.isAdmin) {
+                                    adminHelpTickets.count { it.unreadByFounder || it.status == "OPEN" }
+                                } else 0
+                                ProfileScreen(
+                                    currentUser = currentUser,
+                                    userPosts = myPosts,
+                                    userBooks = allBooks.filter { it.authorId == vm.currentUserId },
+                                    bookmarks = bookmarks,
+                                    leaderboard = leaderboard,
+                                    categories = categories,
+                                    likedPosts = likedPosts,
+                                    settingsAlertCount = pendingFriendRequestCount + userHelpAlerts + founderHelpAlerts,
+                                    appearOnline = appearOnline,
+                                    onToggleAppearOnline = vm::toggleAppearOnline,
+                                    onUpdateActivityMood = vm::updateActivityMood,
+                                    onUpdateProfile = vm::updateProfile,
+                                    onCopyFeedback = { vm.showBanner("Verse copied to clipboard.") },
+                                    onReact = vm::toggleReaction,
+                                    onCommentClick = { post ->
+                                        highlightedCommentId = null
+                                        vm.selectPostForComments(post.id)
+                                        commentsPost = post
+                                    },
+                                    onBookmarkClick = vm::toggleBookmark,
+                                    onShareClick = { post -> vm.sharePost(post.id) },
+                                    onEditPost = { post, title, body, category, tags ->
+                                        vm.updatePost(post.id, title, body, category, tags)
+                                    },
+                                    onChangeVisibility = { post, vis ->
+                                        vm.updatePostVisibility(post.id, vis)
+                                    },
+                                    onDeletePost = { post -> vm.deletePost(post.id) },
+                                    onWatchReelClick = { currentRoute = ROUTE_VIDEOS },
+                                    onOpenBook = openBookReader,
+                                    onBadgeClick = { tier -> handleBadgeClick(tier, currentUser) },
+                                    onOpenSettings = { currentRoute = ROUTE_SETTINGS }
+                                )
+                            }
+
+                            ROUTE_SETTINGS -> ProfileSettingsScreen(
                                 currentUser = currentUser,
-                                userPosts = myPosts,
-                                userBooks = allBooks.filter { it.authorId == vm.currentUserId },
-                                bookmarks = bookmarks,
-                                leaderboard = leaderboard,
-                                categories = categories,
-                                likedPosts = likedPosts,
                                 friendsCount = friendIds.size,
                                 pendingFriendRequests = pendingFriendRequestCount,
+                                unreadUserHelpCount = myHelpTickets.count { it.unreadByUser },
+                                pendingFounderHelpCount = if (vm.isAdmin) {
+                                    adminHelpTickets.count { it.unreadByFounder || it.status == "OPEN" }
+                                } else 0,
                                 isAdmin = vm.isAdmin,
-                                appearOnline = appearOnline,
-                                onToggleAppearOnline = vm::toggleAppearOnline,
-                                onUpdateActivityMood = vm::updateActivityMood,
-                                onUpdateProfile = vm::updateProfile,
-                                onCopyFeedback = { vm.showBanner("Verse copied to clipboard.") },
-                                onReact = vm::toggleReaction,
-                                onCommentClick = { post ->
-                                    highlightedCommentId = null
-                                    vm.selectPostForComments(post.id)
-                                    commentsPost = post
-                                },
-                                onBookmarkClick = vm::toggleBookmark,
-                                onShareClick = { post -> vm.sharePost(post.id) },
-                                onEditPost = { post, title, body, category, tags ->
-                                    vm.updatePost(post.id, title, body, category, tags)
-                                },
-                                onChangeVisibility = { post, vis ->
-                                    vm.updatePostVisibility(post.id, vis)
-                                },
-                                onDeletePost = { post -> vm.deletePost(post.id) },
-                                onWatchReelClick = { currentRoute = ROUTE_VIDEOS },
-                                onOpenBook = openBookReader,
                                 onOpenFriends = { currentRoute = ROUTE_FRIENDS },
                                 onOpenNglInbox = { currentRoute = ROUTE_NGL },
                                 onOpenVerificationCenter = { currentRoute = ROUTE_VERIFICATION },
-                                onBadgeClick = { tier -> handleBadgeClick(tier, currentUser) },
-                                onOpenQuizGame = { currentRoute = ROUTE_QUIZ },
                                 onOpenAiStudio = { currentRoute = ROUTE_AI_STUDIO },
-                                onOpenAdminDashboard = { currentRoute = ROUTE_ADMIN },
+                                onOpenQuizGame = { currentRoute = ROUTE_QUIZ },
+                                onOpenNeedHelp = {
+                                    vm.selectHelpTicket(null, isAdminViewer = false)
+                                    vm.resetAngelHelpState()
+                                    currentRoute = ROUTE_NEED_HELP
+                                },
                                 onOpenDeveloperProfile = { currentRoute = ROUTE_DEVELOPER_PROFILE },
-                                onSignOut = onSignOut
+                                onOpenAdminDashboard = {
+                                    adminInitialTab = "Analytics"
+                                    currentRoute = ROUTE_ADMIN
+                                },
+                                onSignOut = onSignOut,
+                                onBack = { currentRoute = ROUTE_PROFILE }
+                            )
+
+                            ROUTE_NEED_HELP -> NeedHelpAndSupportScreen(
+                                currentUser = currentUser,
+                                tickets = myHelpTickets,
+                                selectedTicketId = selectedHelpTicketId,
+                                messages = selectedHelpMessages,
+                                angelHelpState = angelHelpState,
+                                onVerifyAndSubmitHelp = { concern ->
+                                    vm.submitHelpRequestWithAngel(concern)
+                                },
+                                onResetAngelState = vm::resetAngelHelpState,
+                                onSelectTicket = { ticketId ->
+                                    vm.selectHelpTicket(ticketId, isAdminViewer = false)
+                                },
+                                onSendMessage = { ticket, text ->
+                                    vm.sendHelpChatMessage(ticket, text, asFounder = false)
+                                },
+                                onBack = {
+                                    vm.selectHelpTicket(null, isAdminViewer = false)
+                                    currentRoute = ROUTE_SETTINGS
+                                }
                             )
 
                             ROUTE_NGL -> NglInboxScreen(
@@ -1407,7 +1486,7 @@ private fun AngelrynAppShell(
                                 onOpenVerificationCenter = { currentRoute = ROUTE_VERIFICATION },
                                 onOpenAuthorProfile = openWriterProfile,
                                 onCopyLinkFeedback = { vm.showBanner("Personal NGL link copied! Share it anywhere.") },
-                                onBack = { currentRoute = ROUTE_PROFILE }
+                                onBack = { currentRoute = ROUTE_SETTINGS }
                             )
 
                             ROUTE_VERIFICATION -> VerificationCenterScreen(
@@ -1416,7 +1495,7 @@ private fun AngelrynAppShell(
                                 myRequests = myVerificationRequests,
                                 onSubmitRequest = vm::submitVerificationRequest,
                                 onOpenFounderBadgeInfo = { showFounderBadgeCard = true },
-                                onBack = { currentRoute = ROUTE_PROFILE }
+                                onBack = { currentRoute = ROUTE_SETTINGS }
                             )
 
                             ROUTE_DEVELOPER_PROFILE -> DeveloperProfileScreen(
@@ -1424,7 +1503,7 @@ private fun AngelrynAppShell(
                                 privateDetails = developerPrivateDetails,
                                 isDeveloperOwner = vm.isAdmin,
                                 onSaveDeveloperProfile = vm::saveDeveloperProfile,
-                                onBack = { currentRoute = ROUTE_PROFILE }
+                                onBack = { currentRoute = ROUTE_SETTINGS }
                             )
 
                             ROUTE_AI_STUDIO -> AiPoetryStudioScreen(
@@ -1451,6 +1530,11 @@ private fun AngelrynAppShell(
                                     challenges = allChallenges,
                                     announcements = announcements,
                                     anonymousMessages = adminAnonMessages,
+                                    safetyAuditMap = adminAnonSafetyMap,
+                                    helpTickets = adminHelpTickets,
+                                    selectedHelpTicketId = selectedHelpTicketId,
+                                    helpMessages = selectedHelpMessages,
+                                    initialSection = adminInitialTab,
                                     rawPaymentConfig = paymentConfig,
                                     verificationRequests = adminVerificationRequests,
                                     onSavePaymentConfig = vm::adminSavePaymentConfig,
@@ -1466,6 +1550,18 @@ private fun AngelrynAppShell(
                                     onToggleFeatureBook = vm::adminToggleFeaturedBook,
                                     onToggleFeatureGroup = vm::adminToggleFeaturedGroup,
                                     onModerateAnonymousMessage = vm::adminModerateAnonymousMessage,
+                                    onHelpAnonymousUser = { msg, audit ->
+                                        vm.adminOpenHelpForAnonymousSender(msg, audit) {
+                                            adminInitialTab = "HelpInbox"
+                                        }
+                                    },
+                                    onSelectHelpTicket = { ticketId ->
+                                        vm.selectHelpTicket(ticketId, isAdminViewer = true)
+                                    },
+                                    onSendHelpReply = { ticket, text ->
+                                        vm.sendHelpChatMessage(ticket, text, asFounder = true)
+                                    },
+                                    onUpdateHelpTicketStatus = vm::adminUpdateHelpTicketStatus,
                                     onResolveReport = vm::adminResolveReport,
                                     onCreateChallenge = vm::createChallenge,
                                     onSetChallengeStatus = vm::adminSetChallengeStatus,
@@ -1473,7 +1569,11 @@ private fun AngelrynAppShell(
                                     onCreateCategory = vm::adminAddCategory,
                                     onPublishAnnouncement = vm::adminPublishAnnouncement,
                                     onToggleAnnouncementActive = vm::adminToggleAnnouncementActive,
-                                    onBack = { currentRoute = ROUTE_PROFILE }
+                                    onBack = {
+                                        adminInitialTab = "Analytics"
+                                        vm.selectHelpTicket(null, isAdminViewer = true)
+                                        currentRoute = ROUTE_SETTINGS
+                                    }
                                 )
                             } else {
                                 currentRoute = ROUTE_HOME
@@ -1674,8 +1774,8 @@ private fun AngelrynAppShell(
         SendAnonymousMessageDialog(
             recipient = target,
             onDismiss = { nglRecipientTarget = null },
-            onSend = { text, consented ->
-                vm.sendAnonymousMessage(target, text, consented) {
+            onSend = { text, consented, needsHelp ->
+                vm.sendAnonymousMessage(target, text, consented, needsHelp) {
                     nglRecipientTarget = null
                 }
             }

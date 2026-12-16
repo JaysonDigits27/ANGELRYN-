@@ -84,11 +84,32 @@ class NglAndVerificationRepository(
         )
     }
 
+    fun observeAdminSafetyAuditMap(isAdmin: Boolean): Flow<Map<String, AnonSafetyAudit>> = flow {
+        if (!isAdmin) {
+            emit(emptyMap())
+            return@flow
+        }
+        val uid = requireUserId()
+        emitAll(
+            db.collectionGroup("safety_audit")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(AnonSafetyAudit::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .associateBy { it.messageId }
+                }
+                .logAndRethrow(OperationType.LIST, "safety_audit", uid)
+        )
+    }
+
     suspend fun sendAnonymousMessage(
         recipient: UserProfile,
         sender: UserProfile,
         messageText: String,
-        senderConsentedReveal: Boolean
+        senderConsentedReveal: Boolean,
+        needsHelp: Boolean = false,
+        angelVerified: Boolean = false,
+        angelHelpSummary: String = "",
+        helpTicketId: String = ""
     ): Result<String> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         if (sender.suspended || sender.restricted) {
@@ -123,6 +144,7 @@ class NglAndVerificationRepository(
         val path = "anonymous_messages/$msgId"
         return try {
             val safetyDigest = MediaUtils.sha256Short("angelryn_safety_${uid}")
+            val safeSummary = angelHelpSummary.trim().take(500)
             val payload = mutableMapOf<String, Any>(
                 "recipientId" to recipient.userId.take(128),
                 "recipientUsername" to recipient.username.ifBlank { "poet" }.take(40),
@@ -137,6 +159,10 @@ class NglAndVerificationRepository(
                 "moderationStatus" to "ACTIVE",
                 "adminSafetyNote" to "",
                 "safetyDigest" to safetyDigest,
+                "needsHelp" to needsHelp,
+                "angelVerified" to angelVerified,
+                "angelHelpSummary" to safeSummary,
+                "helpTicketId" to helpTicketId.take(128),
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -153,6 +179,26 @@ class NglAndVerificationRepository(
             }
 
             db.collection("anonymous_messages").document(msgId).set(payload).await()
+
+            // Founder-only safety audit record (strictly unreadable by recipients or other users)
+            runCatching {
+                db.collection("anonymous_messages").document(msgId)
+                    .collection("safety_audit").document("sender_ref")
+                    .set(
+                        mapOf(
+                            "messageId" to msgId,
+                            "senderId" to uid.take(128),
+                            "senderName" to sender.displayName.ifBlank { "ANGELRYN Poet" }.take(80),
+                            "senderUsername" to sender.username.ifBlank { "poet" }.take(40),
+                            "senderAvatarKey" to sender.avatarKey.ifBlank { "quill_navy" }.take(60),
+                            "needsHelp" to needsHelp,
+                            "angelVerified" to angelVerified,
+                            "angelSummary" to safeSummary,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+            }
+
             lastNglSendAtMs = System.currentTimeMillis()
             lastNglSentHash = sendHash
 

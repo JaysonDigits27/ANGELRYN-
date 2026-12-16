@@ -134,7 +134,7 @@ fun NglInboxScreen(
     messagesState: UiState<List<AnonymousMessage>>,
     highlightedMessageId: String? = null,
     onClearHighlight: () -> Unit = {},
-    onSendAnonymousMessage: (recipient: UserProfile, text: String, senderConsentedReveal: Boolean, onSent: () -> Unit) -> Unit,
+    onSendAnonymousMessage: (recipient: UserProfile, text: String, senderConsentedReveal: Boolean, needsHelp: Boolean, onSent: () -> Unit) -> Unit,
     onReplyMessage: (messageId: String, replyText: String) -> Unit,
     onShareToFeed: (AnonymousMessage, replyText: String) -> Unit,
     onToggleBlockMessage: (AnonymousMessage) -> Unit,
@@ -173,14 +173,14 @@ fun NglInboxScreen(
     val inboxMessages = remember(allMessages) { allMessages.filter { !it.blocked } }
     val blockedMessages = remember(allMessages) { allMessages.filter { it.blocked } }
 
-    LaunchedEffect(highlightedMessageId, inboxMessages.size) {
+    LaunchedEffect(highlightedMessageId, allMessages.size) {
         if (!highlightedMessageId.isNullOrBlank()) {
             activeTab = if (blockedMessages.any { it.id == highlightedMessageId }) "Blocked" else "Inbox"
             val targetList = if (activeTab == "Blocked") blockedMessages else inboxMessages
             val idx = targetList.indexOfFirst { it.id == highlightedMessageId }
             if (idx >= 0) {
-                // Header items before message items: top header + link card + tabs + optional highlight chip = 3..4
-                listState.animateScrollToItem(idx + 3)
+                // Header items before message items: top header + link card + tabs + highlight chip = 4
+                listState.animateScrollToItem(idx + 4)
             }
         }
     }
@@ -399,8 +399,8 @@ fun NglInboxScreen(
                     currentUser = profile,
                     writers = writers.filter { it.userId != profile.userId && it.userId !in blockedUserIds },
                     initialRecipient = sendDialogRecipient,
-                    onSend = { recipient, text, consented ->
-                        onSendAnonymousMessage(recipient, text, consented) {
+                    onSend = { recipient, text, consented, needsHelp ->
+                        onSendAnonymousMessage(recipient, text, consented, needsHelp) {
                             sendDialogRecipient = null
                         }
                     }
@@ -727,7 +727,7 @@ private fun SendAnonymousComposerCard(
     currentUser: UserProfile,
     writers: List<UserProfile>,
     initialRecipient: UserProfile?,
-    onSend: (recipient: UserProfile, text: String, senderConsentedReveal: Boolean) -> Unit
+    onSend: (recipient: UserProfile, text: String, senderConsentedReveal: Boolean, needsHelp: Boolean) -> Unit
 ) {
     var search by remember { mutableStateOf("") }
     var selectedRecipient by remember(initialRecipient, writers) {
@@ -735,6 +735,7 @@ private fun SendAnonymousComposerCard(
     }
     var messageDraft by remember { mutableStateOf("") }
     var consentReveal by remember { mutableStateOf(false) }
+    var needsHelp by remember { mutableStateOf(false) }
 
     val matchingWriters = remember(writers, search) {
         val q = search.trim().lowercase()
@@ -841,21 +842,53 @@ private fun SendAnonymousComposerCard(
                                 modifier = Modifier.testTag("ngl_consent_reveal_switch")
                             )
                         }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Need Urgent Help (Angel + Founder Support)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = EmeraldSuccess,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "Angel verifies your need & notifies Founder privately in Help Inbox (hidden from recipient)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = needsHelp,
+                                onCheckedChange = { needsHelp = it },
+                                modifier = Modifier.testTag("ngl_needs_help_switch")
+                            )
+                        }
                     }
                 }
 
                 Button(
                     onClick = {
-                        onSend(recipient, messageDraft, consentReveal)
+                        onSend(recipient, messageDraft, consentReveal, needsHelp)
                         messageDraft = ""
                         consentReveal = false
+                        needsHelp = false
                     },
                     enabled = recipient.allowAnonymousMessages && messageDraft.trim().isNotEmpty(),
                     modifier = Modifier.fillMaxWidth().testTag("ngl_send_submit_button")
                 ) {
                     Icon(Icons.AutoMirrored.Filled.Send, null, Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(if (consentReveal) "Send Note (With Reveal Consent)" else "Send Strictly Anonymous Note")
+                    Text(
+                        when {
+                            needsHelp -> "Verify with Angel & Send Whisper"
+                            consentReveal -> "Send Note (With Reveal Consent)"
+                            else -> "Send Strictly Anonymous Note"
+                        }
+                    )
                 }
             }
         }
@@ -866,10 +899,11 @@ private fun SendAnonymousComposerCard(
 fun SendAnonymousMessageDialog(
     recipient: UserProfile,
     onDismiss: () -> Unit,
-    onSend: (text: String, senderConsentedReveal: Boolean) -> Unit
+    onSend: (text: String, senderConsentedReveal: Boolean, needsHelp: Boolean) -> Unit
 ) {
     var messageDraft by remember { mutableStateOf("") }
     var consentReveal by remember { mutableStateOf(false) }
+    var needsHelp by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -913,8 +947,25 @@ fun SendAnonymousMessageDialog(
                         )
                         Switch(checked = consentReveal, onCheckedChange = { consentReveal = it })
                     }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Need Urgent Help? (Angel verifies & alerts Founder privately)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = EmeraldSuccess,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(
+                            checked = needsHelp,
+                            onCheckedChange = { needsHelp = it },
+                            modifier = Modifier.testTag("ngl_dialog_needs_help_switch")
+                        )
+                    }
                     Text(
-                        text = "Privacy Notice: When OFF, your user ID and name are never saved with this message.",
+                        text = "Privacy Notice: Recipients never see unconsented identities. Urgent Help alerts go privately to Angel & Founder Support.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -923,10 +974,10 @@ fun SendAnonymousMessageDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onSend(messageDraft, consentReveal) },
+                onClick = { onSend(messageDraft, consentReveal, needsHelp) },
                 enabled = recipient.allowAnonymousMessages && messageDraft.trim().isNotEmpty()
             ) {
-                Text("Send Whisper")
+                Text(if (needsHelp) "Verify & Send" else "Send Whisper")
             }
         },
         dismissButton = {

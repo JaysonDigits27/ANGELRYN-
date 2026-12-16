@@ -1544,7 +1544,7 @@ fun PostComposerSheet(
                 ) {
                     Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(5.dp))
-                    Text("AI Muse")
+                    Text("AI Angel")
                 }
             }
 
@@ -1621,12 +1621,12 @@ fun PostComposerSheet(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = "ANGELRYN AI Writing Assistant",
+                            text = "AI Assistant (Angel)",
                             style = MaterialTheme.typography.titleSmall,
                             color = DeepNavy
                         )
                         Text(
-                            text = "Optional literary companion. AI suggestions are clearly labeled to distinguish from original human writing.",
+                            text = "Optional literary companion. Angel's suggestions are clearly labeled to distinguish from original human writing.",
                             style = MaterialTheme.typography.bodySmall
                         )
                         FlowRow(
@@ -1662,7 +1662,7 @@ fun PostComposerSheet(
                             },
                             enabled = aiState !is AiUiState.Loading
                         ) {
-                            Text("Ask AI Muse (${selectedAiTask.label})")
+                            Text("Ask Angel (${selectedAiTask.label})")
                         }
 
                         when (aiState) {

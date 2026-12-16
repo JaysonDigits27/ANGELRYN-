@@ -57,11 +57,15 @@ import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -156,12 +160,21 @@ import kotlinx.coroutines.launch
 fun NotificationsScreen(
     notificationsState: UiState<List<NotificationItem>>,
     writersById: Map<String, UserProfile> = emptyMap(),
+    isAdmin: Boolean = false,
     onMarkRead: (String) -> Unit,
     onMarkAllRead: () -> Unit = {},
     onNotificationClick: (NotificationItem) -> Unit = {},
     onBadgeClick: (VerifiedBadgeTier, UserProfile?) -> Unit = { _, _ -> }
 ) {
-    val hasUnread = (notificationsState as? UiState.Success)?.data?.any { !it.readStatus } == true
+    var founderNotifChannel by remember { mutableStateOf("NORMAL") }
+    val allNotifs = (notificationsState as? UiState.Success)?.data.orEmpty()
+    val normalNotifs = remember(allNotifs) {
+        allNotifs.filter { it.type != NotificationType.HELP_SUPPORT.name }
+    }
+    val helpNotifs = remember(allNotifs) {
+        allNotifs.filter { it.type == NotificationType.HELP_SUPPORT.name }
+    }
+    val hasUnread = allNotifs.any { !it.readStatus }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -177,7 +190,11 @@ fun NotificationsScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Notifications", style = MaterialTheme.typography.headlineMedium)
                     Text(
-                        text = "Tap any alert to open the post, comment, profile, chat, or NGL whisper",
+                        text = if (isAdmin) {
+                            "Switch between Normal community alerts and Para sa Tutulungan (Help Inbox)"
+                        } else {
+                            "Tap any alert to open the post, comment, profile, chat, or NGL whisper"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -195,6 +212,40 @@ fun NotificationsScreen(
             }
         }
 
+        if (isAdmin) {
+            item {
+                val normalUnread = normalNotifs.count { !it.readStatus }
+                val helpUnread = helpNotifs.count { !it.readStatus }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = founderNotifChannel == "NORMAL",
+                        onClick = { founderNotifChannel = "NORMAL" },
+                        leadingIcon = {
+                            Icon(Icons.Default.Notifications, contentDescription = null, modifier = Modifier.size(16.dp))
+                        },
+                        label = {
+                            Text(if (normalUnread > 0) "Normal ($normalUnread)" else "Normal Alerts")
+                        },
+                        modifier = Modifier.weight(1f).testTag("notif_tab_normal")
+                    )
+                    FilterChip(
+                        selected = founderNotifChannel == "HELP",
+                        onClick = { founderNotifChannel = "HELP" },
+                        leadingIcon = {
+                            Icon(Icons.Default.SupportAgent, contentDescription = null, tint = EmeraldSuccess, modifier = Modifier.size(16.dp))
+                        },
+                        label = {
+                            Text(if (helpUnread > 0) "Tutulungan ($helpUnread)" else "Para sa Tutulungan")
+                        },
+                        modifier = Modifier.weight(1f).testTag("notif_tab_help")
+                    )
+                }
+            }
+        }
+
         when (notificationsState) {
             is UiState.Loading -> item {
                 Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
@@ -203,26 +254,35 @@ fun NotificationsScreen(
             }
             is UiState.Error -> item { Text(notificationsState.message, color = MaterialTheme.colorScheme.error) }
             is UiState.Success -> {
-                val itemsList = notificationsState.data
+                val itemsList = if (isAdmin) {
+                    if (founderNotifChannel == "HELP") helpNotifs else normalNotifs
+                } else {
+                    allNotifs
+                }
                 if (itemsList.isEmpty()) {
                     item {
                         EmptyLiteraryState(
-                            title = "Quiet Inbox",
-                            subtitle = "When readers react to your poems, review your books, message you, or follow you, alerts appear here."
+                            title = if (isAdmin && founderNotifChannel == "HELP") "No Pending Help Alerts" else "Quiet Inbox",
+                            subtitle = if (isAdmin && founderNotifChannel == "HELP") {
+                                "When AI Assistant (Angel) verifies a member or anonymous help request, alerts for Tutulungan appear here."
+                            } else {
+                                "When readers react to your poems, review your books, message you, or follow you, alerts appear here."
+                            }
                         )
                     }
                 } else {
                     items(itemsList, key = { it.id }) { notif ->
                         val type = NotificationType.fromRaw(notif.type)
                         val isAnon = type == NotificationType.ANONYMOUS_MESSAGE || notif.actorId == "anonymous"
-                        val senderProfile = if (!isAnon) writersById[notif.actorId] else null
+                        val isAngelHelp = type == NotificationType.HELP_SUPPORT && notif.actorId == "angel_assistant"
+                        val senderProfile = if (!isAnon && !isAngelHelp) writersById[notif.actorId] else null
                         val senderBadge = senderProfile?.badgeTier() ?: VerifiedBadgeTier.NONE
-                        val displaySender = if (isAnon) {
-                            "Anonymous Whisper"
-                        } else {
-                            notif.actorName.ifBlank { senderProfile?.displayName ?: type.label }
+                        val displaySender = when {
+                            isAnon -> "Anonymous Whisper"
+                            isAngelHelp -> "AI Assistant (Angel)"
+                            else -> notif.actorName.ifBlank { senderProfile?.displayName ?: type.label }
                         }
-                        val senderUsername = if (isAnon) "" else notif.actorUsername.ifBlank { senderProfile?.username.orEmpty() }
+                        val senderUsername = if (isAnon || isAngelHelp) "" else notif.actorUsername.ifBlank { senderProfile?.username.orEmpty() }
                         val dateTimeText = notif.createdAt.dateTimeLabel()
                         val relTimeText = notif.createdAt.relativeTimeLabel()
 
@@ -263,6 +323,21 @@ fun NotificationsScreen(
                                             imageVector = Icons.Default.MarkEmailUnread,
                                             contentDescription = "Anonymous notification",
                                             tint = LavenderAccent,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                } else if (isAngelHelp) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(46.dp)
+                                            .clip(CircleShape)
+                                            .background(EmeraldSuccess.copy(alpha = 0.16f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.SupportAgent,
+                                            contentDescription = "AI Assistant Angel support alert",
+                                            tint = EmeraldSuccess,
                                             modifier = Modifier.size(22.dp)
                                         )
                                     }
@@ -374,9 +449,7 @@ fun ProfileScreen(
     leaderboard: List<UserProfile>,
     categories: List<String>,
     likedPosts: Map<String, String> = emptyMap(),
-    friendsCount: Int = 0,
-    pendingFriendRequests: Int = 0,
-    isAdmin: Boolean,
+    settingsAlertCount: Int = 0,
     appearOnline: Boolean = true,
     onToggleAppearOnline: (Boolean) -> Unit = {},
     onUpdateActivityMood: (String) -> Unit = {},
@@ -404,19 +477,10 @@ fun ProfileScreen(
     onDeletePost: (Post) -> Unit = {},
     onWatchReelClick: () -> Unit = {},
     onOpenBook: (Book) -> Unit = {},
-    onOpenFriends: () -> Unit = {},
-    onOpenNglInbox: () -> Unit = {},
-    onOpenVerificationCenter: () -> Unit = {},
     onBadgeClick: (VerifiedBadgeTier) -> Unit = {},
-    onOpenQuizGame: () -> Unit = {},
-    onOpenAiStudio: () -> Unit,
-    onOpenAdminDashboard: () -> Unit,
-    onOpenDeveloperProfile: () -> Unit,
-    onSignOut: () -> Unit
+    onOpenSettings: () -> Unit
 ) {
-    val context = LocalContext.current
     var showEditSheet by remember { mutableStateOf(false) }
-    var showGuidelines by remember { mutableStateOf(false) }
     var activeTab by remember { mutableStateOf("Works") }
     var readingPost by remember { mutableStateOf<Post?>(null) }
     var editingPost by remember { mutableStateOf<Post?>(null) }
@@ -559,17 +623,40 @@ fun ProfileScreen(
                         )
 
                         Spacer(Modifier.height(10.dp))
-                        OutlinedButton(
-                            onClick = { showEditSheet = true },
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 38.dp)
-                                .testTag("edit_profile_button")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Edit Profile & Intro", style = MaterialTheme.typography.labelMedium)
+                            OutlinedButton(
+                                onClick = { showEditSheet = true },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("edit_profile_button")
+                            ) {
+                                Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Edit Profile", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                            }
+                            Button(
+                                onClick = onOpenSettings,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("profile_settings_button")
+                            ) {
+                                BadgedBox(badge = {
+                                    if (settingsAlertCount > 0) {
+                                        Badge { Text("$settingsAlertCount") }
+                                    }
+                                }) {
+                                    Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
+                                }
+                                Spacer(Modifier.width(6.dp))
+                                Text("Settings", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                            }
                         }
 
                         Spacer(Modifier.height(14.dp))
@@ -671,124 +758,6 @@ fun ProfileScreen(
                                 label = { Text(label) }
                             )
                         }
-                    }
-                }
-            }
-        }
-
-        // Clean 2-Column Compact Shortcuts Grid (No oversized messy button clutter)
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    ProfileCompactTile(
-                        label = if (pendingFriendRequests > 0) "Friends ($friendsCount • $pendingFriendRequests)" else "Friends ($friendsCount)",
-                        icon = Icons.Default.Group,
-                        onClick = onOpenFriends,
-                        modifier = Modifier.weight(1f).testTag("profile_friends_button")
-                    )
-                    ProfileCompactTile(
-                        label = "Anonymous NGL",
-                        icon = Icons.Default.MarkEmailUnread,
-                        tint = LavenderAccent,
-                        onClick = onOpenNglInbox,
-                        modifier = Modifier.weight(1f).testTag("profile_ngl_button")
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    ProfileCompactTile(
-                        label = when (profile.badgeTier()) {
-                            VerifiedBadgeTier.GOLD -> "Founder Perks"
-                            VerifiedBadgeTier.BLUE -> if (profile.anonymousRevealUnlocked) "Verified & Perks" else "Reveal Perks (₱49)"
-                            VerifiedBadgeTier.NONE -> "Get Verified (₱49)"
-                        },
-                        icon = Icons.Default.Verified,
-                        tint = Color(0xFF0284C7),
-                        onClick = onOpenVerificationCenter,
-                        modifier = Modifier.weight(1f).testTag("profile_verification_button")
-                    )
-                    ProfileCompactTile(
-                        label = "AI Quiz Game",
-                        icon = Icons.Default.Quiz,
-                        onClick = onOpenQuizGame,
-                        modifier = Modifier.weight(1f).testTag("profile_ai_quiz_button")
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    ProfileCompactTile(
-                        label = "AI Writing Studio",
-                        icon = Icons.Default.AutoAwesome,
-                        tint = LavenderAccent,
-                        onClick = onOpenAiStudio,
-                        modifier = Modifier.weight(1f)
-                    )
-                    ProfileCompactTile(
-                        label = "Share App",
-                        icon = Icons.Default.Share,
-                        tint = EmeraldSuccess,
-                        onClick = {
-                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(
-                                    Intent.EXTRA_TEXT,
-                                    "Read my poetry & join me on ANGELRYN — \"$APP_TAGLINE\" $APP_SHARE_URL"
-                                )
-                            }
-                            context.startActivity(Intent.createChooser(shareIntent, "Share ANGELRYN"))
-                        },
-                        modifier = Modifier.weight(1f).testTag("share_angelryn_profile_button")
-                    )
-                }
-                if (isAdmin) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = LiteraryGold.copy(alpha = 0.22f),
-                        border = BorderStroke(1.dp, LiteraryGold),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onOpenAdminDashboard() }
-                            .testTag("open_admin_dashboard_button")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            Icon(Icons.Default.AdminPanelSettings, null, tint = LiteraryGold, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Founder Control Panel", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = { showGuidelines = true },
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier.weight(1f).heightIn(min = 38.dp)
-                    ) {
-                        Icon(Icons.Default.Shield, null, Modifier.size(15.dp))
-                        Spacer(Modifier.width(5.dp))
-                        Text("Guidelines", style = MaterialTheme.typography.labelMedium)
-                    }
-                    OutlinedButton(
-                        onClick = onSignOut,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier.weight(1f).heightIn(min = 38.dp).testTag("sign_out_button")
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.Logout, null, Modifier.size(15.dp))
-                        Spacer(Modifier.width(5.dp))
-                        Text("Sign Out", style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
@@ -962,13 +931,6 @@ fun ProfileScreen(
                 onUpdateProfile(username, display, nick, gender, loc, bio, cat, avatarKey, avatarData, coverTheme, coverData, isPublic)
                 showEditSheet = false
             }
-        )
-    }
-
-    if (showGuidelines) {
-        CommunityGuidelinesDialog(
-            onDismiss = { showGuidelines = false },
-            onCheckDeveloperProfile = onOpenDeveloperProfile
         )
     }
 }
@@ -1731,7 +1693,7 @@ fun AiPoetryStudioScreen(
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
             }
             Column {
-                Text("AI Poetry Studio", style = MaterialTheme.typography.headlineSmall)
+                Text("AI Assistant (Angel)", style = MaterialTheme.typography.headlineSmall)
                 Text(
                     text = "Optional literary companion • Human authorship comes first",
                     style = MaterialTheme.typography.bodySmall,
@@ -1779,7 +1741,7 @@ fun AiPoetryStudioScreen(
         ) {
             Icon(Icons.Default.AutoAwesome, null, Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
-            Text("Generate ${selectedTask.label}")
+            Text("Ask Angel: ${selectedTask.label}")
         }
 
         when (aiState) {
@@ -1787,7 +1749,7 @@ fun AiPoetryStudioScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(Modifier.size(22.dp))
                     Spacer(Modifier.width(10.dp))
-                    Text("Consulting the AI Muse...")
+                    Text("Angel is composing your suggestion...")
                 }
             }
             is AiUiState.Streaming -> {
@@ -2351,44 +2313,6 @@ fun AdminDashboardScreen(
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun ProfileCompactTile(
-    label: String,
-    icon: ImageVector,
-    tint: Color? = null,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
-        modifier = modifier
-            .minimumInteractiveComponentSize()
-            .clickable { onClick() }
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = tint ?: MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(18.dp)
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
         }
     }
 }

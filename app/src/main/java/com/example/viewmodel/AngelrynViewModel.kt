@@ -29,6 +29,11 @@ import com.example.data.GroupDailyQuestion
 import com.example.data.GroupEvent
 import com.example.data.GroupPoll
 import com.example.data.GroupReadingItem
+import com.example.data.AngelHelpVerificationResult
+import com.example.data.AnonSafetyAudit
+import com.example.data.HelpChatMessage
+import com.example.data.HelpSupportRepository
+import com.example.data.HelpTicket
 import com.example.data.LiteratureRepository
 import com.example.data.LiveBattleRepository
 import com.example.data.LiveChatMessage
@@ -38,6 +43,7 @@ import com.example.data.LiveRoomType
 import com.example.data.MessengerRepository
 import com.example.data.NglAndVerificationRepository
 import com.example.data.NotificationItem
+import com.example.data.NotificationType
 import com.example.data.PaymentConfig
 import com.example.data.PaymentMethodType
 import com.example.data.PoemPermissionRequest
@@ -92,6 +98,14 @@ sealed interface QuizUiState {
     data class Error(val message: String) : QuizUiState
 }
 
+sealed interface AngelHelpUiState {
+    data object Idle : AngelHelpUiState
+    data object Screening : AngelHelpUiState
+    data class NeedsMoreInfo(val result: AngelHelpVerificationResult) : AngelHelpUiState
+    data class Verified(val result: AngelHelpVerificationResult, val ticketId: String) : AngelHelpUiState
+    data class Error(val message: String) : AngelHelpUiState
+}
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class AngelrynViewModel(
     private val socialRepo: SocialFeedRepository,
@@ -101,6 +115,7 @@ class AngelrynViewModel(
     private val nglRepo: NglAndVerificationRepository,
     private val messengerRepo: MessengerRepository,
     private val aiRepo: AiPoetryAssistantRepository,
+    private val helpRepo: HelpSupportRepository,
     val currentUserId: String,
     val currentUserEmail: String,
     val isEmailVerified: Boolean
@@ -117,6 +132,8 @@ class AngelrynViewModel(
     private val _selectedConversationId = MutableStateFlow<String?>(null)
     private val _selectedWriterId = MutableStateFlow<String?>(null)
     private val _selectedLiveRoomId = MutableStateFlow<String?>(null)
+    private val _selectedHelpTicketId = MutableStateFlow<String?>(null)
+    val selectedHelpTicketId: StateFlow<String?> = _selectedHelpTicketId.asStateFlow()
 
     private val _aiState = MutableStateFlow<AiUiState>(AiUiState.Idle)
     val aiState: StateFlow<AiUiState> = _aiState.asStateFlow()
@@ -125,6 +142,10 @@ class AngelrynViewModel(
     private val _quizState = MutableStateFlow<QuizUiState>(QuizUiState.Idle)
     val quizState: StateFlow<QuizUiState> = _quizState.asStateFlow()
     private var quizJob: Job? = null
+
+    private val _angelHelpState = MutableStateFlow<AngelHelpUiState>(AngelHelpUiState.Idle)
+    val angelHelpState: StateFlow<AngelHelpUiState> = _angelHelpState.asStateFlow()
+    private var helpJob: Job? = null
 
     private val _appearOnlinePreference = MutableStateFlow(true)
     val appearOnlinePreference: StateFlow<Boolean> = _appearOnlinePreference.asStateFlow()
@@ -252,6 +273,23 @@ class AngelrynViewModel(
         if (isAdmin) nglRepo.observeAllAnonymousMessagesForAdmin(true).toSafeState(emptyList(), "adminAnonMsgs")
         else MutableStateFlow(emptyList())
 
+    val adminAnonSafetyMap: StateFlow<Map<String, AnonSafetyAudit>> =
+        if (isAdmin) nglRepo.observeAdminSafetyAuditMap(true).toSafeState(emptyMap(), "adminSafetyAudit")
+        else MutableStateFlow(emptyMap())
+
+    val myHelpTickets: StateFlow<List<HelpTicket>> =
+        helpRepo.observeMyHelpTickets().toSafeState(emptyList(), "myHelpTickets")
+
+    val adminHelpTickets: StateFlow<List<HelpTicket>> =
+        if (isAdmin) helpRepo.observeAllHelpTicketsForAdmin(true).toSafeState(emptyList(), "adminHelpTickets")
+        else MutableStateFlow(emptyList())
+
+    val selectedHelpMessages: StateFlow<List<HelpChatMessage>> =
+        _selectedHelpTicketId.flatMapLatest { ticketId ->
+            if (ticketId.isNullOrBlank()) flowOf(emptyList())
+            else helpRepo.observeHelpMessages(ticketId, isAdmin)
+        }.toSafeState(emptyList(), "helpMessages")
+
     val developerProfile: StateFlow<DeveloperProfile> =
         litRepo.observeDeveloperProfile()
             .map { it ?: DeveloperProfile() }
@@ -351,6 +389,26 @@ class AngelrynViewModel(
         notificationsState.map { state ->
             when (state) {
                 is UiState.Success -> state.data.count { !it.readStatus }
+                else -> 0
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), 0)
+
+    val unreadNormalNotificationCount: StateFlow<Int> =
+        notificationsState.map { state ->
+            when (state) {
+                is UiState.Success -> state.data.count {
+                    !it.readStatus && it.type != NotificationType.HELP_SUPPORT.name
+                }
+                else -> 0
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), 0)
+
+    val unreadHelpNotificationCount: StateFlow<Int> =
+        notificationsState.map { state ->
+            when (state) {
+                is UiState.Success -> state.data.count {
+                    !it.readStatus && it.type == NotificationType.HELP_SUPPORT.name
+                }
                 else -> 0
             }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), 0)
@@ -1207,7 +1265,7 @@ class AngelrynViewModel(
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "AI assistant timed out", e)
                 _aiState.value = AiUiState.Error(
-                    "The AI muse took too long to respond. Please check your connection and try again."
+                    "AI Assistant (Angel) took too long to respond. Please check your connection and try again."
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -1455,17 +1513,164 @@ class AngelrynViewModel(
         recipient: UserProfile,
         messageText: String,
         senderConsentedReveal: Boolean,
+        needsHelp: Boolean = false,
         onSent: () -> Unit = {}
     ) {
         val me = activeUserOrFallback()
         viewModelScope.launch {
-            nglRepo.sendAnonymousMessage(recipient, me, messageText, senderConsentedReveal)
-                .onSuccess {
-                    _actionBanner.value = "Anonymous whisper sent to @${recipient.username}!"
-                    onSent()
+            var angelVerified = false
+            var angelSummary = ""
+            var createdHelpTicketId = ""
+            if (needsHelp) {
+                try {
+                    val verification = aiRepo.verifyHelpRequestWithAngel(
+                        userName = me.displayName,
+                        concernText = messageText,
+                        isAnonymousSource = true
+                    )
+                    angelVerified = verification.verifiedForFounder
+                    angelSummary = verification.summaryForFounder
+                    if (verification.verifiedForFounder) {
+                        helpRepo.createVerifiedHelpTicket(
+                            requester = me,
+                            concernText = messageText,
+                            sourceType = "ANONYMOUS_HELP",
+                            verification = verification
+                        ).onSuccess { ticketId ->
+                            createdHelpTicketId = ticketId
+                        }
+                    } else {
+                        _actionBanner.value = "Angel needs more detail before alerting Founder: ${verification.angelReply}"
+                        return@launch
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    _actionBanner.value = e.localizedMessage ?: "AI Assistant (Angel) could not verify help request."
+                    return@launch
+                }
+            }
+
+            nglRepo.sendAnonymousMessage(
+                recipient = recipient,
+                sender = me,
+                messageText = messageText,
+                senderConsentedReveal = senderConsentedReveal,
+                needsHelp = needsHelp,
+                angelVerified = angelVerified,
+                angelHelpSummary = angelSummary,
+                helpTicketId = createdHelpTicketId
+            ).onSuccess {
+                _actionBanner.value = if (needsHelp && angelVerified) {
+                    "Whisper sent & Angel notified Founder Support privately!"
+                } else {
+                    "Anonymous whisper sent to @${recipient.username}!"
+                }
+                onSent()
+            }.onFailure {
+                _actionBanner.value = it.localizedMessage ?: "Failed to send anonymous message."
+            }
+        }
+    }
+
+    // --- ANGEL AI VERIFICATION & SEPARATE FOUNDER HELP INBOX ---
+    fun selectHelpTicket(ticketId: String?, isAdminViewer: Boolean = isAdmin) {
+        _selectedHelpTicketId.value = ticketId
+        if (!ticketId.isNullOrBlank()) {
+            val ticket = (if (isAdminViewer) adminHelpTickets.value else myHelpTickets.value)
+                .firstOrNull { it.id == ticketId }
+            if (ticket != null) {
+                viewModelScope.launch {
+                    helpRepo.markTicketRead(ticket, isAdminViewer)
+                }
+            }
+        }
+    }
+
+    fun submitHelpRequestWithAngel(concernText: String, onTicketReady: (String) -> Unit = {}) {
+        val me = activeUserOrFallback()
+        helpJob?.cancel()
+        helpJob = viewModelScope.launch {
+            _angelHelpState.value = AngelHelpUiState.Screening
+            try {
+                val result = aiRepo.verifyHelpRequestWithAngel(
+                    userName = me.displayName,
+                    concernText = concernText,
+                    isAnonymousSource = false
+                )
+                if (!result.verifiedForFounder || result.needsMoreInfo) {
+                    _angelHelpState.value = AngelHelpUiState.NeedsMoreInfo(result)
+                    return@launch
+                }
+                helpRepo.createVerifiedHelpTicket(
+                    requester = me,
+                    concernText = concernText,
+                    sourceType = "SETTINGS_HELP",
+                    verification = result
+                ).onSuccess { ticketId ->
+                    _selectedHelpTicketId.value = ticketId
+                    _angelHelpState.value = AngelHelpUiState.Verified(result, ticketId)
+                    _actionBanner.value = "Verified by Angel! Sent to Founder Help Inbox."
+                    onTicketReady(ticketId)
+                }.onFailure { err ->
+                    _angelHelpState.value = AngelHelpUiState.Error(err.localizedMessage ?: "Failed to save help ticket.")
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Angel verification timed out", e)
+                _angelHelpState.value = AngelHelpUiState.Error("AI Assistant (Angel) timed out. Please try again.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Angel verification failed", e)
+                _angelHelpState.value = AngelHelpUiState.Error(e.localizedMessage ?: "Failed to verify help request.")
+            }
+        }
+    }
+
+    fun resetAngelHelpState() {
+        helpJob?.cancel()
+        helpJob = null
+        _angelHelpState.value = AngelHelpUiState.Idle
+    }
+
+    fun sendHelpChatMessage(ticket: HelpTicket, text: String, asFounder: Boolean = false) {
+        val me = activeUserOrFallback()
+        viewModelScope.launch {
+            helpRepo.sendHelpChatMessage(
+                ticket = ticket,
+                sender = me,
+                text = text,
+                isFounderSender = asFounder && isAdmin
+            ).onFailure {
+                _actionBanner.value = it.localizedMessage ?: "Failed to send help message."
+            }
+        }
+    }
+
+    fun adminUpdateHelpTicketStatus(ticket: HelpTicket, status: String) {
+        if (!isAdmin) return
+        viewModelScope.launch {
+            helpRepo.updateTicketStatus(ticket, status)
+                .onSuccess { _actionBanner.value = "Help ticket marked $status." }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not update ticket status." }
+        }
+    }
+
+    fun adminOpenHelpForAnonymousSender(
+        msg: AnonymousMessage,
+        audit: AnonSafetyAudit,
+        onOpened: (String) -> Unit
+    ) {
+        if (!isAdmin) return
+        viewModelScope.launch {
+            helpRepo.createDirectFounderSupportTicketForAnonUser(msg, audit)
+                .onSuccess { ticketId ->
+                    _selectedHelpTicketId.value = ticketId
+                    _actionBanner.value = "Opened Founder Help Support thread for ${audit.senderName}!"
+                    onOpened(ticketId)
                 }
                 .onFailure {
-                    _actionBanner.value = it.localizedMessage ?: "Failed to send anonymous message."
+                    _actionBanner.value = it.localizedMessage ?: "Could not open Help Support thread."
                 }
         }
     }

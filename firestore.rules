@@ -145,7 +145,7 @@ service cloud.firestore {
                'FOLLOW', 'LIKE', 'COMMENT', 'REPLY', 'BOOK_REVIEW', 'MENTION',
                'CHALLENGE', 'FRIEND_REQUEST', 'FRIEND_ACCEPT', 'MESSAGE',
                'ANONYMOUS_MESSAGE', 'VERIFICATION', 'GROUP_INVITE', 'GROUP_EVENT',
-               'POEM_PERMISSION', 'ADMIN_NOTICE'
+               'POEM_PERMISSION', 'ADMIN_NOTICE', 'HELP_SUPPORT'
              ] &&
              data.message is string && data.message.size() >= 1 && data.message.size() <= 300 &&
              data.targetId is string && data.targetId.size() <= 128 &&
@@ -513,8 +513,57 @@ service cloud.firestore {
              (!('moderationStatus' in data) || data.moderationStatus in ['ACTIVE', 'UNDER_REVIEW', 'REMOVED']) &&
              (!('adminSafetyNote' in data) || (data.adminSafetyNote is string && data.adminSafetyNote.size() <= 500)) &&
              (!('safetyDigest' in data) || (data.safetyDigest is string && data.safetyDigest.size() <= 32)) &&
+             (!('needsHelp' in data) || data.needsHelp is bool) &&
+             (!('angelVerified' in data) || data.angelVerified is bool) &&
+             (!('angelHelpSummary' in data) || (data.angelHelpSummary is string && data.angelHelpSummary.size() <= 500)) &&
+             (!('helpTicketId' in data) || (data.helpTicketId is string && data.helpTicketId.size() <= 128)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAnonSafetyAudit(data) {
+      return data.messageId is string && data.messageId.size() >= 1 && data.messageId.size() <= 128 &&
+             data.senderId is string && data.senderId.size() >= 1 && data.senderId.size() <= 128 &&
+             data.senderName is string && data.senderName.size() <= 80 &&
+             data.senderUsername is string && data.senderUsername.size() <= 40 &&
+             data.senderAvatarKey is string && data.senderAvatarKey.size() <= 60 &&
+             data.needsHelp is bool &&
+             data.angelVerified is bool &&
+             data.angelSummary is string && data.angelSummary.size() <= 500 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidHelpTicket(data) {
+      return data.requesterId is string && data.requesterId.size() >= 1 && data.requesterId.size() <= 128 &&
+             data.requesterName is string && data.requesterName.size() <= 80 &&
+             data.requesterUsername is string && data.requesterUsername.size() <= 40 &&
+             data.requesterAvatarKey is string && data.requesterAvatarKey.size() <= 60 &&
+             data.sourceType in ['SETTINGS_HELP', 'ANONYMOUS_HELP'] &&
+             (!('relatedAnonMessageId' in data) || (data.relatedAnonMessageId is string && data.relatedAnonMessageId.size() <= 128)) &&
+             data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 160 &&
+             data.initialConcern is string && data.initialConcern.size() >= 1 && data.initialConcern.size() <= 2000 &&
+             data.category is string && data.category.size() <= 60 &&
+             data.urgency in ['NORMAL', 'HIGH', 'URGENT'] &&
+             data.angelVerified is bool &&
+             data.angelReply is string && data.angelReply.size() <= 1500 &&
+             data.angelSummary is string && data.angelSummary.size() <= 600 &&
+             data.status in ['VERIFIED_FOR_FOUNDER', 'IN_PROGRESS', 'RESOLVED'] &&
+             data.lastMessageText is string && data.lastMessageText.size() <= 2000 &&
+             data.lastSenderId is string && data.lastSenderId.size() <= 128 &&
+             data.unreadByFounder is bool &&
+             data.unreadByUser is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidHelpChatMessage(data) {
+      return data.ticketId is string && data.ticketId.size() >= 1 && data.ticketId.size() <= 128 &&
+             data.requesterId is string && data.requesterId.size() >= 1 && data.requesterId.size() <= 128 &&
+             data.senderId is string && data.senderId.size() >= 1 && data.senderId.size() <= 128 &&
+             data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80 &&
+             data.senderRole in ['USER', 'ANGEL_AI', 'FOUNDER'] &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 2500 &&
+             isValidTimestamp(data.createdAt);
     }
 
     function isValidVerificationRequest(data) {
@@ -694,7 +743,11 @@ service cloud.firestore {
                             incoming().actorId == 'anonymous' &&
                             incoming().actorName == 'Anonymous Whisper' &&
                             (!('actorAvatarData' in incoming()) || incoming().actorAvatarData == '')) ||
-                           (incoming().type in ['VERIFICATION', 'ADMIN_NOTICE'] && isAdmin())
+                           (incoming().type == 'HELP_SUPPORT' &&
+                            incoming().actorId == 'angel_assistant' &&
+                            incoming().actorName == 'AI Assistant (Angel)' &&
+                            (!('actorAvatarData' in incoming()) || incoming().actorAvatarData == '')) ||
+                           (incoming().type in ['VERIFICATION', 'ADMIN_NOTICE', 'HELP_SUPPORT'] && isAdmin())
                          ) &&
                          incoming().keys().hasAll(['recipientId', 'actorId', 'actorName', 'type', 'message', 'targetId', 'readStatus', 'createdAt', 'updatedAt']) &&
                          incoming().keys().hasOnly([
@@ -1424,6 +1477,7 @@ service cloud.firestore {
                          'senderConsentedReveal', 'identityRevealed', 'revealedSenderId',
                          'revealedSenderName', 'revealedSenderUsername', 'revealedSenderAvatarKey',
                          'moderationStatus', 'adminSafetyNote', 'safetyDigest',
+                         'needsHelp', 'angelVerified', 'angelHelpSummary', 'helpTicketId',
                          'createdAt', 'updatedAt'
                        ]);
       allow update: if isSignedIn() && isValidId(messageId) &&
@@ -1437,7 +1491,7 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt && (
                          (isAdmin() &&
                           incoming().diff(existing()).affectedKeys().hasOnly([
-                            'blocked', 'moderationStatus', 'adminSafetyNote', 'updatedAt'
+                            'blocked', 'moderationStatus', 'adminSafetyNote', 'helpTicketId', 'updatedAt'
                           ])) ||
                          (existing().recipientId == request.auth.uid &&
                           (
@@ -1451,6 +1505,96 @@ service cloud.firestore {
                           ]))
                        );
       allow delete: if isSignedIn() && isValidId(messageId) && (existing().recipientId == request.auth.uid || isAdmin());
+
+      match /safety_audit/{auditDocId} {
+        allow get, list: if isAdmin();
+        allow create: if isSignedIn() && isValidId(auditDocId) &&
+                         incoming().messageId == messageId &&
+                         incoming().senderId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'messageId', 'senderId', 'senderName', 'senderUsername',
+                           'senderAvatarKey', 'needsHelp', 'angelVerified', 'angelSummary', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'messageId', 'senderId', 'senderName', 'senderUsername',
+                           'senderAvatarKey', 'needsHelp', 'angelVerified', 'angelSummary', 'createdAt'
+                         ]) &&
+                         isValidAnonSafetyAudit(incoming());
+        allow update, delete: if isAdmin();
+      }
+    }
+
+    match /{path=**}/safety_audit/{auditDocId} {
+      allow get, list: if isAdmin();
+    }
+
+    match /help_tickets/{ticketId} {
+      allow get: if isSignedIn() && isValidId(ticketId) && (
+        resource == null || existing().requesterId == request.auth.uid || isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.requesterId == request.auth.uid || isAdmin()
+      );
+      allow create: if isSignedIn() && isValidId(ticketId) &&
+                       (incoming().requesterId == request.auth.uid || isAdmin()) &&
+                       incoming().angelVerified == true &&
+                       incoming().status in ['VERIFIED_FOR_FOUNDER', 'IN_PROGRESS'] &&
+                       incoming().keys().hasAll([
+                         'requesterId', 'requesterName', 'requesterUsername', 'requesterAvatarKey',
+                         'sourceType', 'subject', 'initialConcern', 'category', 'urgency',
+                         'angelVerified', 'angelReply', 'angelSummary', 'status',
+                         'lastMessageText', 'lastSenderId', 'unreadByFounder', 'unreadByUser',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'requesterId', 'requesterName', 'requesterUsername', 'requesterAvatarKey',
+                         'sourceType', 'relatedAnonMessageId', 'subject', 'initialConcern',
+                         'category', 'urgency', 'angelVerified', 'angelReply', 'angelSummary',
+                         'status', 'lastMessageText', 'lastSenderId',
+                         'unreadByFounder', 'unreadByUser', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidHelpTicket(incoming());
+      allow update: if isSignedIn() && isValidId(ticketId) &&
+                       isValidHelpTicket(incoming()) &&
+                       incoming().requesterId == existing().requesterId &&
+                       incoming().sourceType == existing().sourceType &&
+                       incoming().createdAt == existing().createdAt && (
+                         (isAdmin() &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'status', 'lastMessageText', 'lastSenderId', 'unreadByFounder', 'unreadByUser', 'updatedAt'
+                          ])) ||
+                         (existing().requesterId == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'status', 'lastMessageText', 'lastSenderId', 'unreadByFounder', 'unreadByUser', 'updatedAt'
+                          ]) &&
+                          incoming().status in ['VERIFIED_FOR_FOUNDER', existing().status])
+                       );
+      allow delete: if isAdmin() && isValidId(ticketId);
+
+      match /messages/{msgId} {
+        allow get: if isSignedIn() && isValidId(msgId) && (
+          resource == null || resource.data.requesterId == request.auth.uid || isAdmin()
+        );
+        allow list: if isSignedIn() && (
+          resource.data.requesterId == request.auth.uid || isAdmin()
+        );
+        allow create: if isSignedIn() && isValidId(msgId) &&
+                         incoming().ticketId == ticketId &&
+                         incoming().keys().hasAll([
+                           'ticketId', 'requesterId', 'senderId', 'senderName', 'senderRole', 'text', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'ticketId', 'requesterId', 'senderId', 'senderName', 'senderRole', 'text', 'createdAt'
+                         ]) &&
+                         isValidHelpChatMessage(incoming()) && (
+                           (incoming().requesterId == request.auth.uid &&
+                            ((incoming().senderId == request.auth.uid && incoming().senderRole == 'USER') ||
+                             (incoming().senderId == 'angel_assistant' && incoming().senderRole == 'ANGEL_AI'))) ||
+                           (isAdmin() && incoming().senderId == request.auth.uid && incoming().senderRole == 'FOUNDER')
+                         );
+        allow update: if false;
+        allow delete: if isAdmin() && isValidId(msgId);
+      }
     }
 
     match /verification_requests/{requestId} {

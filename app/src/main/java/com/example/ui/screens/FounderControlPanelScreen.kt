@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,6 +32,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -41,6 +43,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.AlertDialog
@@ -60,6 +63,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -81,11 +85,15 @@ import com.example.R
 import com.example.data.APP_SHARE_URL
 import com.example.data.APP_TAGLINE
 import com.example.data.AnnouncementItem
+import com.example.data.AnonSafetyAudit
 import com.example.data.AnonymousMessage
 import com.example.data.Book
 import com.example.data.Challenge
 import com.example.data.Conversation
 import com.example.data.FOUNDER_DISPLAY_CREDIT
+import com.example.data.FOUNDER_NAME
+import com.example.data.HelpChatMessage
+import com.example.data.HelpTicket
 import com.example.data.Post
 import com.example.data.PostType
 import com.example.data.ReportItem
@@ -99,6 +107,7 @@ import com.example.data.badgeTier
 import com.example.data.dateTimeLabel
 import com.example.data.isCurrentlyOnline
 import com.example.data.lastSeenLabel
+import com.example.data.relativeTimeLabel
 import com.example.ui.components.VerifiedBadgeIcon
 import com.example.ui.components.WriterAvatar
 import com.example.ui.theme.DeepNavy
@@ -106,6 +115,7 @@ import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.LavenderAccent
 import com.example.ui.theme.LiteraryGold
 import com.example.ui.theme.PureWhite
+import com.example.ui.theme.RosePoetry
 import com.example.util.MediaUtils
 import kotlinx.coroutines.launch
 
@@ -120,6 +130,11 @@ fun FounderControlPanelScreen(
     challenges: List<Challenge>,
     announcements: List<AnnouncementItem>,
     anonymousMessages: List<AnonymousMessage>,
+    safetyAuditMap: Map<String, AnonSafetyAudit> = emptyMap(),
+    helpTickets: List<HelpTicket> = emptyList(),
+    selectedHelpTicketId: String? = null,
+    helpMessages: List<HelpChatMessage> = emptyList(),
+    initialSection: String = "Analytics",
     paymentConfig: PaymentConfigCompat = PaymentConfigCompat(),
     rawPaymentConfig: com.example.data.PaymentConfig = com.example.data.PaymentConfig(),
     verificationRequests: List<VerificationRequest> = emptyList(),
@@ -136,6 +151,10 @@ fun FounderControlPanelScreen(
     onToggleFeatureBook: (Book) -> Unit,
     onToggleFeatureGroup: (Conversation) -> Unit,
     onModerateAnonymousMessage: (AnonymousMessage, status: String, blocked: Boolean, note: String) -> Unit,
+    onHelpAnonymousUser: (AnonymousMessage, AnonSafetyAudit) -> Unit = { _, _ -> },
+    onSelectHelpTicket: (String?) -> Unit = {},
+    onSendHelpReply: (HelpTicket, String) -> Unit = { _, _ -> },
+    onUpdateHelpTicketStatus: (HelpTicket, String) -> Unit = { _, _ -> },
     onResolveReport: (reportId: String, status: String, note: String) -> Unit,
     onCreateChallenge: (title: String, prompt: String, type: String, wordsCsv: String) -> Unit,
     onSetChallengeStatus: (String, String) -> Unit,
@@ -145,11 +164,22 @@ fun FounderControlPanelScreen(
     onToggleAnnouncementActive: (AnnouncementItem) -> Unit,
     onBack: () -> Unit
 ) {
-    BackHandler { onBack() }
+    BackHandler {
+        if (selectedHelpTicketId != null) {
+            onSelectHelpTicket(null)
+        } else {
+            onBack()
+        }
+    }
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var section by remember { mutableStateOf("Analytics") }
+    var section by remember { mutableStateOf(initialSection) }
+    LaunchedEffect(initialSection) {
+        if (initialSection.isNotBlank()) {
+            section = initialSection
+        }
+    }
     var featuredSubTab by remember { mutableStateOf("Posts") }
     var userSearch by remember { mutableStateOf("") }
     var nominateTarget by remember { mutableStateOf<UserProfile?>(null) }
@@ -206,6 +236,13 @@ fun FounderControlPanelScreen(
     val onlineCount = remember(users) { users.count { it.isCurrentlyOnline() } }
     val reelsCount = remember(posts) { posts.count { it.postType == PostType.VIDEO.name || it.mediaType == "VIDEO" } }
 
+    val openHelpCount = remember(helpTickets) {
+        helpTickets.count { it.unreadByFounder || it.status != "RESOLVED" }
+    }
+    val anonHelpNeedsAttention = remember(anonymousMessages) {
+        anonymousMessages.count { it.needsHelp && it.helpTicketId.isBlank() }
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -246,10 +283,13 @@ fun FounderControlPanelScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 val tabs = listOf(
+                    "HelpInbox" to if (openHelpCount > 0) "Tutulungan ($openHelpCount)" else "Help Inbox",
                     "Analytics" to "Analytics",
                     "Users" to "Users & Badges",
                     "Featured" to "Featured Content",
-                    "AnonSafety" to if (anonReportIds.isNotEmpty()) "Anon Safety (${anonReportIds.size})" else "Anon Safety",
+                    "AnonSafety" to if (anonReportIds.isNotEmpty() || anonHelpNeedsAttention > 0) {
+                        "Anon Safety (${anonReportIds.size + anonHelpNeedsAttention})"
+                    } else "Anon Safety",
                     "Challenges" to "Challenges & Broadcast",
                     "Payments" to if (pendingVerificationCount > 0) "Payments ($pendingVerificationCount)" else "Payments & QR",
                     "Reports" to if (openReportCount > 0) "Reports ($openReportCount)" else "Reports"
@@ -266,6 +306,211 @@ fun FounderControlPanelScreen(
         }
 
         when (section) {
+            "HelpInbox" -> {
+                val activeTicket = helpTickets.firstOrNull { it.id == selectedHelpTicketId }
+                if (activeTicket != null) {
+                    item {
+                        var founderReply by remember(activeTicket.id) { mutableStateOf("") }
+                        Card(
+                            shape = RoundedCornerShape(18.dp),
+                            border = BorderStroke(1.dp, EmeraldSuccess.copy(alpha = 0.65f))
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    TextButton(onClick = { onSelectHelpTicket(null) }) {
+                                        Icon(Icons.AutoMirrored.Filled.ArrowBack, null, Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("All Tutulungan")
+                                    }
+                                    Surface(shape = RoundedCornerShape(8.dp), color = EmeraldSuccess.copy(alpha = 0.16f)) {
+                                        Text(
+                                            text = "${activeTicket.urgency} • ${activeTicket.status.replace("_", " ")}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = EmeraldSuccess,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    WriterAvatar(
+                                        displayName = activeTicket.requesterName.ifBlank { "Member" },
+                                        avatarKey = activeTicket.requesterAvatarKey,
+                                        sizeDp = 40
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "${activeTicket.requesterName} (@${activeTicket.requesterUsername})",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = if (activeTicket.sourceType == "ANONYMOUS_HELP") "Anonymous Urgent Help • Protected Audit" else "Settings Need Help",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = LavenderAccent
+                                        )
+                                    }
+                                }
+
+                                Surface(shape = RoundedCornerShape(12.dp), color = LavenderAccent.copy(alpha = 0.12f)) {
+                                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Text("Verified by AI Assistant (Angel)", style = MaterialTheme.typography.labelSmall, color = LavenderAccent, fontWeight = FontWeight.Bold)
+                                        Text(activeTicket.angelSummary, style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    OutlinedButton(onClick = { onUpdateHelpTicketStatus(activeTicket, "IN_PROGRESS") }) {
+                                        Text("Mark In Progress")
+                                    }
+                                    Button(
+                                        onClick = { onUpdateHelpTicketStatus(activeTicket, "RESOLVED") },
+                                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldSuccess, contentColor = PureWhite)
+                                    ) {
+                                        Text("Mark Resolved")
+                                    }
+                                }
+
+                                HorizontalDivider()
+
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    helpMessages.forEach { msg ->
+                                        val isFounder = msg.senderRole == "FOUNDER"
+                                        val isAngel = msg.senderRole == "ANGEL_AI"
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = when {
+                                                isFounder -> LiteraryGold.copy(alpha = 0.2f)
+                                                isAngel -> LavenderAccent.copy(alpha = 0.14f)
+                                                else -> MaterialTheme.colorScheme.surfaceVariant
+                                            },
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                Text(
+                                                    text = when {
+                                                        isFounder -> "$FOUNDER_NAME (Founder)"
+                                                        isAngel -> "AI Assistant (Angel)"
+                                                        else -> activeTicket.requesterName
+                                                    },
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (isFounder) LiteraryGold else if (isAngel) LavenderAccent else MaterialTheme.colorScheme.primary
+                                                )
+                                                Text(msg.text, style = MaterialTheme.typography.bodyMedium)
+                                                Text(msg.createdAt.relativeTimeLabel(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OutlinedTextField(
+                                        value = founderReply,
+                                        onValueChange = { founderReply = it },
+                                        placeholder = { Text("Reply as Founder (pag naasikaso)...") },
+                                        modifier = Modifier.weight(1f).testTag("founder_help_reply_input"),
+                                        maxLines = 3
+                                    )
+                                    Button(
+                                        onClick = {
+                                            val clean = founderReply.trim()
+                                            if (clean.isNotEmpty()) {
+                                                onSendHelpReply(activeTicket, clean)
+                                                founderReply = ""
+                                            }
+                                        },
+                                        enabled = founderReply.isNotBlank(),
+                                        modifier = Modifier.heightIn(min = 48.dp).testTag("founder_help_reply_send")
+                                    ) {
+                                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send Founder reply", modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = DeepNavy
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Icon(Icons.Default.SupportAgent, null, tint = EmeraldSuccess, modifier = Modifier.size(20.dp))
+                                    Text("Dedicated Help Inbox (Para sa Tutulungan)", style = MaterialTheme.typography.titleMedium, color = PureWhite, fontWeight = FontWeight.Bold)
+                                }
+                                Text(
+                                    text = "Separate from normal Messenger. Every concern here was screened & verified by AI Assistant (Angel) or escalated from Anonymous Safety.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFFD9D5EA)
+                                )
+                            }
+                        }
+                    }
+                    if (helpTickets.isEmpty()) {
+                        item {
+                            EmptyLiteraryState(
+                                title = "No Help Requests Yet",
+                                subtitle = "Angel-verified requests from Need Help & Anonymous Urgent Help will appear here."
+                            )
+                        }
+                    } else {
+                        items(helpTickets, key = { "ht_${it.id}" }) { ticket ->
+                            Card(
+                                shape = RoundedCornerShape(16.dp),
+                                border = BorderStroke(
+                                    width = if (ticket.unreadByFounder) 1.5.dp else 1.dp,
+                                    color = if (ticket.unreadByFounder) EmeraldSuccess else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text("${ticket.requesterName} (@${ticket.requesterUsername})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                        Surface(shape = RoundedCornerShape(8.dp), color = LavenderAccent.copy(alpha = 0.16f)) {
+                                            Text(
+                                                text = "${ticket.urgency} • ${ticket.status.replace("_", " ")}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = LavenderAccent,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(ticket.subject, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                                    Text("Angel Summary: ${ticket.angelSummary}", style = MaterialTheme.typography.bodySmall)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(ticket.updatedAt.dateTimeLabel(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Button(
+                                            onClick = { onSelectHelpTicket(ticket.id) },
+                                            modifier = Modifier.testTag("founder_open_ticket_${ticket.id}")
+                                        ) {
+                                            Text(if (ticket.unreadByFounder) "Help User Now" else "Open Chat")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             "Analytics" -> {
                 item {
                     Card(
@@ -617,7 +862,7 @@ fun FounderControlPanelScreen(
                                 )
                             }
                             Text(
-                                text = "Sender identities remain protected and are NEVER revealed publicly or to recipients unless the sender explicitly consents before sending. Use this panel solely to investigate reported abuse, spam, or harassment using one-way content hashes.",
+                                text = "Recipients NEVER see unconsented identities. Only the Founder can view protected sender safety audit entries here to investigate abuse or step in when a user requests Angel-verified help.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Color(0xFFD9D5EA)
                             )
@@ -628,8 +873,10 @@ fun FounderControlPanelScreen(
                 val prioritizedAnon = anonymousMessages.sortedByDescending {
                     val isReported = it.id in anonReportIds
                     when {
+                        it.needsHelp && it.helpTicketId.isBlank() -> 4
                         isReported -> 3
-                        it.moderationStatus == "UNDER_REVIEW" -> 2
+                        it.needsHelp -> 2
+                        it.moderationStatus == "UNDER_REVIEW" -> 1
                         else -> 0
                     }
                 }
@@ -644,12 +891,14 @@ fun FounderControlPanelScreen(
                 } else {
                     items(prioritizedAnon, key = { "adm_anon_${it.id}" }) { msg ->
                         val report = anonReportIds[msg.id]
+                        val audit = safetyAuditMap[msg.id]
                         var noteDraft by remember(msg.id, msg.adminSafetyNote) { mutableStateOf(msg.adminSafetyNote) }
                         Card(
                             shape = RoundedCornerShape(16.dp),
                             border = BorderStroke(
                                 1.dp,
                                 when {
+                                    msg.needsHelp -> EmeraldSuccess
                                     report != null -> MaterialTheme.colorScheme.error
                                     msg.moderationStatus == "REMOVED" -> MaterialTheme.colorScheme.error.copy(alpha = 0.6f)
                                     msg.moderationStatus == "UNDER_REVIEW" -> LiteraryGold
@@ -670,15 +919,63 @@ fun FounderControlPanelScreen(
                                     )
                                     Surface(
                                         shape = RoundedCornerShape(8.dp),
-                                        color = MaterialTheme.colorScheme.surfaceVariant
+                                        color = if (msg.needsHelp) EmeraldSuccess.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant
                                     ) {
                                         Text(
-                                            text = if (report != null) "REPORTED • ${msg.moderationStatus}" else msg.moderationStatus,
+                                            text = when {
+                                                msg.needsHelp -> "ANGEL HELP • ${msg.moderationStatus}"
+                                                report != null -> "REPORTED • ${msg.moderationStatus}"
+                                                else -> msg.moderationStatus
+                                            },
                                             style = MaterialTheme.typography.labelSmall,
+                                            color = if (msg.needsHelp) EmeraldSuccess else MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                         )
                                     }
                                 }
+
+                                if (audit != null) {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = LiteraryGold.copy(alpha = 0.14f),
+                                        border = BorderStroke(1.dp, LiteraryGold.copy(alpha = 0.5f))
+                                    ) {
+                                        Column(modifier = Modifier.fillMaxWidth().padding(9.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(
+                                                text = "Founder-Only Sender Audit: ${audit.senderName} (@${audit.senderUsername})",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = LiteraryGold
+                                            )
+                                            Text(
+                                                text = "Sender ID: ${audit.senderId} • Hidden from recipient",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (msg.needsHelp) {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = EmeraldSuccess.copy(alpha = 0.12f),
+                                        border = BorderStroke(1.dp, EmeraldSuccess.copy(alpha = 0.45f))
+                                    ) {
+                                        Column(modifier = Modifier.fillMaxWidth().padding(9.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(
+                                                text = if (msg.angelVerified) "Verified by AI Assistant (Angel) — Needs Help" else "Urgent Help Flagged",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = EmeraldSuccess,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            if (msg.angelHelpSummary.isNotBlank()) {
+                                                Text(msg.angelHelpSummary, style = MaterialTheme.typography.bodySmall)
+                                            }
+                                        }
+                                    }
+                                }
+
                                 if (report != null) {
                                     Text(
                                         text = "Report Reason: ${report.reason}",
@@ -691,7 +988,7 @@ fun FounderControlPanelScreen(
                                     style = MaterialTheme.typography.bodyMedium
                                 )
                                 Text(
-                                    text = "Safety Digest: ${msg.safetyDigest.ifBlank { "protected" }} • ${msg.createdAt.dateTimeLabel()} • Identity Protected",
+                                    text = "Safety Digest: ${msg.safetyDigest.ifBlank { "protected" }} • ${msg.createdAt.dateTimeLabel()}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -706,6 +1003,20 @@ fun FounderControlPanelScreen(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
+                                    if (audit != null) {
+                                        Button(
+                                            onClick = {
+                                                onHelpAnonymousUser(msg, audit)
+                                                section = "HelpInbox"
+                                            },
+                                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldSuccess, contentColor = PureWhite),
+                                            modifier = Modifier.testTag("anon_help_user_${msg.id}")
+                                        ) {
+                                            Icon(Icons.Default.SupportAgent, null, Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(if (msg.helpTicketId.isNotBlank()) "Open Help Chat" else "Help User (Tutulungan)")
+                                        }
+                                    }
                                     OutlinedButton(onClick = { onModerateAnonymousMessage(msg, "ACTIVE", false, noteDraft) }) {
                                         Text("Mark Safe")
                                     }

@@ -1524,6 +1524,196 @@ test("Founder Exclusive Control Panel: free Blue Badge grant/revoke, nominations
   );
 });
 
+test("Anonymous Safety Audit (Founder-only), Angel-Verified Separate Help Tickets, and Dual HELP_SUPPORT Notifications", async () => {
+  const founderDb = testEnv.authenticatedContext("founder_primary", {
+    email: "angelesjayso333@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = pastDate(2000);
+
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validProfilePayload(ALICE_UID)));
+  await assertSucceeds(bobDb.collection("users").doc(BOB_UID).set(validProfilePayload(BOB_UID, "bob_ink", "Bob Santos")));
+
+  // Bob sends anonymous NGL message with optional Urgent Help escalation
+  await assertSucceeds(
+    bobDb.collection("anonymous_messages").doc("ngl_help_1").set({
+      recipientId: ALICE_UID,
+      recipientUsername: "alice_ink",
+      recipientName: "Alice Rivera",
+      promptQuestion: "Send me an anonymous verse",
+      messageText: "Someone has been harassing me, please help.",
+      blocked: false,
+      moderationStatus: "ACTIVE",
+      adminSafetyNote: "",
+      safetyDigest: "abcdef1234567890",
+      needsHelp: true,
+      angelVerified: true,
+      angelHelpSummary: "User reports ongoing harassment and requests Founder support.",
+      helpTicketId: "help_bob_1",
+      repliedText: "",
+      isSharedAsPost: false,
+      senderConsentedReveal: false,
+      identityRevealed: false,
+      revealedSenderId: "",
+      revealedSenderName: "",
+      revealedSenderUsername: "",
+      revealedSenderAvatarKey: "quill_navy",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Write safety_audit record for Founder-only lookup
+  await assertSucceeds(
+    bobDb.collection("anonymous_messages").doc("ngl_help_1").collection("safety_audit").doc("sender_ref").set({
+      messageId: "ngl_help_1",
+      senderId: BOB_UID,
+      senderName: "Bob Santos",
+      senderUsername: "bob_ink",
+      senderAvatarKey: "quill_navy",
+      needsHelp: true,
+      angelVerified: true,
+      angelSummary: "User reports ongoing harassment and requests Founder support.",
+      createdAt: now,
+    })
+  );
+
+  // CRITICAL: Recipient (Alice) AND sender (Bob) CANNOT read safety_audit; ONLY Founder can!
+  await assertFails(
+    aliceDb.collection("anonymous_messages").doc("ngl_help_1").collection("safety_audit").doc("sender_ref").get()
+  );
+  await assertFails(
+    bobDb.collection("anonymous_messages").doc("ngl_help_1").collection("safety_audit").doc("sender_ref").get()
+  );
+  await assertFails(aliceDb.collectionGroup("safety_audit").get());
+  await assertSucceeds(
+    founderDb.collection("anonymous_messages").doc("ngl_help_1").collection("safety_audit").doc("sender_ref").get()
+  );
+  await assertSucceeds(founderDb.collectionGroup("safety_audit").get());
+
+  // Separate Help Ticket (Angel-verified) created by Bob, isolated from Alice
+  await assertSucceeds(
+    bobDb.collection("help_tickets").doc("help_bob_1").set({
+      requesterId: BOB_UID,
+      requesterName: "Bob Santos",
+      requesterUsername: "bob_ink",
+      requesterAvatarKey: "quill_navy",
+      sourceType: "SETTINGS_HELP",
+      relatedAnonMessageId: "",
+      subject: "Account & Safety Support",
+      initialConcern: "Please help me check a suspicious message.",
+      category: "SAFETY_URGENT",
+      urgency: "HIGH",
+      angelVerified: true,
+      angelReply: "Verified by Angel. I have prepared your concern for Founder Jayson Angeles.",
+      angelSummary: "User requests safety review.",
+      status: "VERIFIED_FOR_FOUNDER",
+      lastMessageText: "Please help me check a suspicious message.",
+      lastSenderId: BOB_UID,
+      unreadByFounder: true,
+      unreadByUser: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Unverified help ticket (angelVerified: false) is rejected
+  await assertFails(
+    bobDb.collection("help_tickets").doc("help_unverified").set({
+      requesterId: BOB_UID,
+      requesterName: "Bob Santos",
+      requesterUsername: "bob_ink",
+      requesterAvatarKey: "quill_navy",
+      sourceType: "SETTINGS_HELP",
+      relatedAnonMessageId: "",
+      subject: "Unverified",
+      initialConcern: "Bypass test",
+      category: "GENERAL_INQUIRY",
+      urgency: "NORMAL",
+      angelVerified: false,
+      angelReply: "",
+      angelSummary: "",
+      status: "VERIFIED_FOR_FOUNDER",
+      lastMessageText: "Bypass test",
+      lastSenderId: BOB_UID,
+      unreadByFounder: true,
+      unreadByUser: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Alice cannot read Bob's help ticket; Founder can list and reply
+  await assertFails(aliceDb.collection("help_tickets").doc("help_bob_1").get());
+  await assertSucceeds(founderDb.collection("help_tickets").get());
+  await assertSucceeds(
+    founderDb.collection("help_tickets").doc("help_bob_1").update({
+      status: "IN_PROGRESS",
+      lastMessageText: "Founder is checking this now.",
+      lastSenderId: "founder_primary",
+      unreadByFounder: false,
+      unreadByUser: true,
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Help messages: Bob writes USER & ANGEL_AI messages, Founder writes FOUNDER message, Alice cannot write or read
+  await assertSucceeds(
+    bobDb.collection("help_tickets").doc("help_bob_1").collection("messages").doc("hm_1").set({
+      ticketId: "help_bob_1",
+      requesterId: BOB_UID,
+      senderId: BOB_UID,
+      senderName: "Bob Santos",
+      senderRole: "USER",
+      text: "Please help me check a suspicious message.",
+      createdAt: now,
+    })
+  );
+  await assertFails(
+    bobDb.collection("help_tickets").doc("help_bob_1").collection("messages").doc("hm_spoof_founder").set({
+      ticketId: "help_bob_1",
+      requesterId: BOB_UID,
+      senderId: BOB_UID,
+      senderName: "Fake Founder",
+      senderRole: "FOUNDER",
+      text: "Spoofing founder",
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(
+    founderDb.collection("help_tickets").doc("help_bob_1").collection("messages").doc("hm_2").set({
+      ticketId: "help_bob_1",
+      requesterId: BOB_UID,
+      senderId: "founder_primary",
+      senderName: "Jayson Angeles",
+      senderRole: "FOUNDER",
+      text: "Hi Bob, I'm on it now.",
+      createdAt: pastDate(900),
+    })
+  );
+  await assertFails(aliceDb.collection("help_tickets").doc("help_bob_1").collection("messages").get());
+
+  // HELP_SUPPORT notification to Founder succeeds via AI Assistant (Angel) or user actorId
+  await assertSucceeds(
+    bobDb.collection("users").doc("founder_primary").collection("notifications").doc("n_help_1").set({
+      recipientId: "founder_primary",
+      actorId: "angel_assistant",
+      actorName: "AI Assistant (Angel)",
+      actorUsername: "angel_support",
+      actorAvatarKey: "sampaguita_gold",
+      type: "HELP_SUPPORT",
+      message: "Angel-verified Help Request from Bob Santos: Safety urgent.",
+      targetId: "help_bob_1",
+      secondaryTargetId: "HIGH",
+      readStatus: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+});
+
 
 
 

@@ -66,7 +66,7 @@ class AiPoetryAssistantRepository {
             },
             systemInstruction = content {
                 text(
-                    "You are the ANGELRYN AI Poetry Assistant for a Filipino & global literary community. " +
+                    "You are Angel, the official AI Assistant for ANGELRYN, a Filipino & global literary community. " +
                         "Provide warm, thoughtful, well-structured literary suggestions in clean plain text " +
                         "(avoid markdown clutter). Never claim human authorship; keep responses concise and inspiring."
                 )
@@ -79,6 +79,70 @@ class AiPoetryAssistantRepository {
 
     private val fallbackModel by lazy {
         createModel(modelName = "gemini-3.5-flash-lite", level = ThinkingLevel.MINIMAL)
+    }
+
+    private val helpVerificationSchema by lazy {
+        Schema.obj(
+            properties = mapOf(
+                "verifiedForFounder" to Schema.boolean(
+                    description = "True if the concern is clear, genuine, and ready for the ANGELRYN Founder to assist."
+                ),
+                "needsMoreInfo" to Schema.boolean(
+                    description = "True if the message is too vague/spammy or needs a quick clarifying detail first."
+                ),
+                "category" to Schema.enumeration(
+                    values = listOf(
+                        "ACCOUNT_HELP",
+                        "TECHNICAL_BUG",
+                        "SAFETY_CONCERN",
+                        "VERIFICATION_BILLING",
+                        "COMMUNITY_SUPPORT",
+                        "GENERAL_INQUIRY"
+                    ),
+                    description = "Primary support category"
+                ),
+                "urgency" to Schema.enumeration(
+                    values = listOf("NORMAL", "HIGH", "URGENT"),
+                    description = "Urgency level based on emotional distress, safety, or account blocker"
+                ),
+                "angelReply" to Schema.string(
+                    description = "Warm, concise plain-text reply from Angel explaining the screening status or giving immediate help."
+                ),
+                "summaryForFounder" to Schema.string(
+                    description = "Concise 1-2 sentence objective summary for the Founder Help Inbox."
+                )
+            )
+        )
+    }
+
+    private fun createHelpVerifierModel(modelName: String, level: ThinkingLevel): GenerativeModel =
+        Firebase.ai.generativeModel(
+            modelName = modelName,
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = helpVerificationSchema
+                maxOutputTokens = 4096
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = level
+                }
+            },
+            systemInstruction = content {
+                text(
+                    "You are Angel, the official AI Support Assistant for ANGELRYN. " +
+                        "Screen user support requests and urgent anonymous help requests before routing to the Founder Help Desk. " +
+                        "Approve genuine concerns (verifiedForFounder = true, needsMoreInfo = false), especially safety, emotional distress, " +
+                        "account, bug, harassment, or billing issues. Reject empty/gibberish/troll test strings with needsMoreInfo = true and ask politely for details. " +
+                        "Respond warmly in English or Tagalog/Taglish matching the user's language, keeping replies concise and free of markdown."
+                )
+            }
+        )
+
+    private val primaryHelpVerifierModel by lazy {
+        createHelpVerifierModel(modelName = "gemini-4-hydrogen", level = ThinkingLevel.LOW)
+    }
+
+    private val fallbackHelpVerifierModel by lazy {
+        createHelpVerifierModel(modelName = "gemini-3.5-flash-lite", level = ThinkingLevel.MINIMAL)
     }
 
     private val quizSchema by lazy {
@@ -116,7 +180,7 @@ class AiPoetryAssistantRepository {
             },
             systemInstruction = content {
                 text(
-                    "You are the ANGELRYN Interactive Literary Quiz Master. Generate engaging, accurate, " +
+                    "You are Angel, the ANGELRYN Interactive Literary Quiz Master. Generate engaging, accurate, " +
                         "well-crafted multiple-choice quizzes about poetry, literature, creative writing, and Filipino literary heritage. " +
                         "Every question must have exactly 4 distinct options and a valid correctIndex from 0 to 3."
                 )
@@ -271,6 +335,75 @@ class AiPoetryAssistantRepository {
             topic = safeTopic,
             difficulty = difficulty,
             questions = questions
+        )
+    }
+
+    suspend fun verifyHelpRequestWithAngel(
+        userName: String,
+        concernText: String,
+        isAnonymousSource: Boolean
+    ): AngelHelpVerificationResult = withContext(Dispatchers.IO) {
+        val cleanConcern = concernText.trim().take(1800)
+        require(cleanConcern.length >= 6) {
+            "Please share a brief description of what you need help with (at least 6 characters)."
+        }
+
+        val sourceLabel = if (isAnonymousSource) "Anonymous NGL Urgent Help" else "Settings Need Help"
+        val prompt = """
+            Member: ${userName.ifBlank { "ANGELRYN Poet" }}
+            Source: $sourceLabel
+            Message:
+            "$cleanConcern"
+
+            Verify whether this is a clear, genuine help/support request that should be forwarded to the ANGELRYN Founder Help Inbox.
+            If it's genuine, set verifiedForFounder=true, needsMoreInfo=false, categorize accurately, set urgency (NORMAL/HIGH/URGENT),
+            write a warm helpful angelReply, and write a concise 1-2 sentence summaryForFounder.
+            If it's gibberish, empty, or spam, set verifiedForFounder=false and needsMoreInfo=true, and politely ask for clarification in angelReply.
+        """.trimIndent()
+
+        val jsonString = runWithFallback(
+            primary = primaryHelpVerifierModel,
+            fallback = fallbackHelpVerifierModel
+        ) { model ->
+            val buffer = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                val delta = chunk.text
+                if (!delta.isNullOrEmpty()) {
+                    buffer.append(delta)
+                }
+            }
+            buffer.toString()
+        }
+
+        if (jsonString.isBlank()) {
+            throw IllegalStateException("AI Assistant (Angel) returned an empty response. Please try again.")
+        }
+
+        val root = JSONObject(jsonString)
+        val verified = root.optBoolean("verifiedForFounder", false)
+        val needsMore = root.optBoolean("needsMoreInfo", !verified)
+        val rawCategory = root.optString("category", "GENERAL_INQUIRY").uppercase().take(60)
+        val rawUrgency = when (root.optString("urgency", "NORMAL").uppercase()) {
+            "URGENT", "HIGH", "NORMAL" -> root.optString("urgency", "NORMAL").uppercase()
+            else -> "NORMAL"
+        }
+        val reply = root.optString("angelReply", "").trim()
+            .ifBlank {
+                if (verified) "Verified by Angel. Your concern is now in the Founder Help Inbox."
+                else "Could you share a little more detail so I can properly assist you or notify the Founder?"
+            }
+            .take(1400)
+        val summary = root.optString("summaryForFounder", "").trim()
+            .ifBlank { cleanConcern.take(200) }
+            .take(550)
+
+        AngelHelpVerificationResult(
+            verifiedForFounder = verified,
+            needsMoreInfo = needsMore,
+            category = rawCategory,
+            urgency = rawUrgency,
+            angelReply = reply,
+            summaryForFounder = summary
         )
     }
 }

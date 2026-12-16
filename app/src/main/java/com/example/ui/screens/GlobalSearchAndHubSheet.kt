@@ -563,7 +563,7 @@ fun AngelrynHubBottomSheet(
             add(HubTileItem("Reels", Icons.Default.VideoLibrary, testTagName = "hub_reels") { onDismiss(); onOpenVideos() })
             add(HubTileItem("NGL Inbox", Icons.Default.MarkEmailUnread, tint = LavenderAccent, testTagName = "hub_ngl") { onDismiss(); onOpenNgl() })
             add(HubTileItem("Quote Studio", Icons.Default.FormatQuote) { onDismiss(); onOpenQuoteStudio() })
-            add(HubTileItem("AI Muse", Icons.Default.AutoAwesome, tint = LavenderAccent) { onDismiss(); onOpenAiStudio() })
+            add(HubTileItem("AI Angel", Icons.Default.AutoAwesome, tint = LavenderAccent) { onDismiss(); onOpenAiStudio() })
             add(HubTileItem("AI Quiz", Icons.Default.Quiz, testTagName = "hub_quiz") { onDismiss(); onOpenQuiz() })
             add(HubTileItem("Challenges", Icons.Default.EmojiEvents, tint = LiteraryGold) { onDismiss(); onOpenChallenges() })
             add(HubTileItem("Verify Badge", Icons.Default.Verified, tint = Color(0xFF0284C7)) { onDismiss(); onOpenVerification() })
