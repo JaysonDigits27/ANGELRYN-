@@ -11,10 +11,12 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import java.util.UUID
@@ -58,6 +60,7 @@ class LiteratureRepository(
                     snap.toObjects(Book::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.createdAt?.seconds ?: 0L }
                 }
+                .flowOn(Dispatchers.Default)
                 .logAndRethrow(OperationType.LIST, "books", uid)
         )
     }
@@ -71,6 +74,7 @@ class LiteratureRepository(
                     snap.toObjects(Book::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.createdAt?.seconds ?: 0L }
                 }
+                .flowOn(Dispatchers.Default)
                 .logAndRethrow(OperationType.LIST, "books", uid)
         )
     }
@@ -85,6 +89,7 @@ class LiteratureRepository(
                     snap.toObjects(Chapter::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedBy { it.chapterNumber }
                 }
+                .flowOn(Dispatchers.Default)
                 .logAndRethrow(OperationType.LIST, "books/$bookId/chapters", uid)
         )
     }
@@ -99,6 +104,7 @@ class LiteratureRepository(
                     snap.toObjects(BookReview::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.createdAt?.seconds ?: 0L }
                 }
+                .flowOn(Dispatchers.Default)
                 .logAndRethrow(OperationType.LIST, "books/$bookId/reviews", uid)
         )
     }
@@ -112,6 +118,7 @@ class LiteratureRepository(
                     snap.toObjects(ReadingProgress::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.updatedAt?.seconds ?: 0L }
                 }
+                .flowOn(Dispatchers.Default)
                 .logAndRethrow(OperationType.LIST, "users/$uid/reading_lists", uid)
         )
     }
@@ -123,7 +130,17 @@ class LiteratureRepository(
         category: String,
         coverKey: String,
         firstChapterTitle: String,
-        firstChapterContent: String
+        firstChapterContent: String,
+        coverData: String? = null,
+        language: String = "English",
+        genre: String = "Poetry",
+        publicationDate: String = "",
+        readingCategory: String = "Contemporary Poetry",
+        fileType: String = "CHAPTERS",
+        fileName: String = "",
+        fileData: String? = null,
+        previewText: String = "",
+        copyrightConfirmed: Boolean = true
     ): Result<String> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val bookId = "book_${UUID.randomUUID().toString().replace("-", "").take(14)}"
@@ -131,26 +148,45 @@ class LiteratureRepository(
         return try {
             require(title.trim().isNotEmpty()) { "Book title is required." }
             require(synopsis.trim().isNotEmpty()) { "Synopsis is required." }
-            require(firstChapterContent.trim().isNotEmpty()) { "First chapter content is required." }
+            require(copyrightConfirmed) { "Please confirm original/public-domain copyright permission." }
+            val normalizedFileType = if (fileType in listOf("CHAPTERS", "PDF", "EPUB")) fileType else "CHAPTERS"
+            val effectiveChapterBody = firstChapterContent.trim().ifBlank {
+                previewText.trim().ifBlank {
+                    if (normalizedFileType != "CHAPTERS") {
+                        "Digital $normalizedFileType edition uploaded (${fileName.ifBlank { title.trim() }}).\n\n$synopsis"
+                    } else ""
+                }
+            }
+            require(effectiveChapterBody.isNotEmpty()) { "First chapter or preview text is required." }
 
-            db.collection("books").document(bookId).set(
-                mapOf(
-                    "authorId" to uid,
-                    "authorName" to author.displayName.ifBlank { "Author" }.take(80),
-                    "authorUsername" to author.username.ifBlank { "author" }.take(40),
-                    "title" to title.trim().take(160),
-                    "synopsis" to synopsis.trim().take(2000),
-                    "category" to category.take(60),
-                    "coverKey" to coverKey.take(60),
-                    "chapterCount" to 1L,
-                    "averageRating" to 0.0,
-                    "reviewsCount" to 0L,
-                    "featured" to false,
-                    "visibility" to "PUBLIC",
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val bookPayload = mutableMapOf<String, Any>(
+                "authorId" to uid,
+                "authorName" to author.displayName.ifBlank { "Author" }.take(80),
+                "authorUsername" to author.username.ifBlank { "author" }.take(40),
+                "title" to title.trim().take(160),
+                "synopsis" to synopsis.trim().take(2000),
+                "category" to category.ifBlank { "Filipino Poetry" }.take(60),
+                "coverKey" to coverKey.ifBlank { "moonlight" }.take(60),
+                "language" to language.ifBlank { "English" }.take(60),
+                "genre" to genre.ifBlank { "Poetry" }.take(60),
+                "publicationDate" to publicationDate.take(40),
+                "readingCategory" to readingCategory.ifBlank { category }.take(60),
+                "fileType" to normalizedFileType,
+                "fileName" to fileName.take(160),
+                "previewText" to previewText.trim().take(12000),
+                "copyrightConfirmed" to copyrightConfirmed,
+                "chapterCount" to 1L,
+                "averageRating" to 0.0,
+                "reviewsCount" to 0L,
+                "featured" to false,
+                "visibility" to "PUBLIC",
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            coverData?.takeIf { it.isNotBlank() }?.let { bookPayload["coverData"] = it.take(275000) }
+            fileData?.takeIf { it.isNotBlank() }?.let { bookPayload["fileData"] = it.take(575000) }
+
+            db.collection("books").document(bookId).set(bookPayload).await()
 
             val chapterId = "ch_1_${UUID.randomUUID().toString().replace("-", "").take(8)}"
             db.collection("books").document(bookId).collection("chapters").document(chapterId).set(
@@ -158,8 +194,8 @@ class LiteratureRepository(
                     "bookId" to bookId,
                     "authorId" to uid,
                     "chapterNumber" to 1L,
-                    "title" to firstChapterTitle.ifBlank { "Chapter I" }.take(160),
-                    "content" to firstChapterContent.trim().take(20000),
+                    "title" to firstChapterTitle.ifBlank { if (normalizedFileType == "CHAPTERS") "Chapter I" else "Book Overview" }.take(160),
+                    "content" to effectiveChapterBody.take(20000),
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -355,6 +391,7 @@ class LiteratureRepository(
                     snap.toObjects(Challenge::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.createdAt?.seconds ?: 0L }
                 }
+                .flowOn(Dispatchers.Default)
                 .logAndRethrow(OperationType.LIST, "challenges", uid)
         )
     }
@@ -403,6 +440,7 @@ class LiteratureRepository(
                     snap.toObjects(NotificationItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.createdAt?.seconds ?: 0L }
                 }
+                .flowOn(Dispatchers.Default)
                 .logAndRethrow(OperationType.LIST, "users/$uid/notifications", uid)
         )
     }
@@ -466,6 +504,7 @@ class LiteratureRepository(
                     snap.toObjects(Conversation::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.updatedAt?.seconds ?: 0L }
                 }
+                .flowOn(Dispatchers.Default)
                 .logAndRethrow(OperationType.LIST, "conversations", uid)
         )
     }
@@ -480,6 +519,7 @@ class LiteratureRepository(
                     snap.toObjects(DirectMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedBy { it.createdAt?.seconds ?: Long.MAX_VALUE }
                 }
+                .flowOn(Dispatchers.Default)
                 .logAndRethrow(OperationType.LIST, "conversations/$conversationId/messages", uid)
         )
     }
@@ -770,6 +810,7 @@ class LiteratureRepository(
                 .whereEqualTo("active", true)
                 .snapshots()
                 .map { snap -> snap.toObjects(CategoryItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .flowOn(Dispatchers.Default)
                 .logAndRethrow(OperationType.LIST, "categories", uid)
         )
     }
@@ -784,6 +825,7 @@ class LiteratureRepository(
                     snap.toObjects(AnnouncementItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.createdAt?.seconds ?: 0L }
                 }
+                .flowOn(Dispatchers.Default)
                 .logAndRethrow(OperationType.LIST, "announcements", uid)
         )
     }
@@ -801,6 +843,7 @@ class LiteratureRepository(
                     snap.toObjects(ReportItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.createdAt?.seconds ?: 0L }
                 }
+                .flowOn(Dispatchers.Default)
                 .logAndRethrow(OperationType.LIST, "reports", uid)
         )
     }
@@ -963,6 +1006,7 @@ class LiteratureRepository(
             db.collection("developer_profile").document("founder")
                 .snapshots()
                 .map { snap -> snap.toObject(DeveloperProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .flowOn(Dispatchers.Default)
                 .logAndRethrow(OperationType.GET, "developer_profile/founder", uid)
         )
     }
@@ -977,6 +1021,7 @@ class LiteratureRepository(
             db.collection("developer_profile").document("founder_private")
                 .snapshots()
                 .map { snap -> snap.toObject(DeveloperPrivateDetails::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .flowOn(Dispatchers.Default)
                 .logAndRethrow(OperationType.GET, "developer_profile/founder_private", uid)
         )
     }

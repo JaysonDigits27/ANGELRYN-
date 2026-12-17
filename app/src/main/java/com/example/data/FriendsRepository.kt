@@ -11,10 +11,12 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import java.util.UUID
@@ -56,6 +58,7 @@ class FriendsRepository(
                     snap.toObjects(Friendship::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.createdAt?.seconds ?: 0L }
                 }
+                .flowOn(Dispatchers.Default)
                 .logAndRethrow(OperationType.LIST, "friendships", uid)
         )
     }
@@ -71,6 +74,7 @@ class FriendsRepository(
                         .filter { it.status == "PENDING" }
                         .sortedByDescending { it.createdAt?.seconds ?: 0L }
                 }
+                .flowOn(Dispatchers.Default)
                 .logAndRethrow(OperationType.LIST, "friend_requests", uid)
         )
     }
@@ -86,6 +90,7 @@ class FriendsRepository(
                         .filter { it.status == "PENDING" }
                         .sortedByDescending { it.createdAt?.seconds ?: 0L }
                 }
+                .flowOn(Dispatchers.Default)
                 .logAndRethrow(OperationType.LIST, "friend_requests", uid)
         )
     }

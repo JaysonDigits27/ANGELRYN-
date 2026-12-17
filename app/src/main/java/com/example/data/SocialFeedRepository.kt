@@ -12,10 +12,12 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import java.util.UUID
@@ -181,6 +183,7 @@ class SocialFeedRepository(
             db.collection("users").document(userId)
                 .snapshots()
                 .map { snap -> snap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .flowOn(Dispatchers.Default)
                 .logAndRethrow(OperationType.GET, "users/$userId", uid)
         )
     }
@@ -191,6 +194,7 @@ class SocialFeedRepository(
             db.collection("users").document(userId).collection("private").document("account")
                 .snapshots()
                 .map { snap -> snap.toObject(PrivateAccount::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .flowOn(Dispatchers.Default)
                 .logAndRethrow(OperationType.GET, "users/$userId/private/account", uid)
         )
     }
@@ -205,6 +209,7 @@ class SocialFeedRepository(
                     snap.toObjects(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.points }
                 }
+                .flowOn(Dispatchers.Default)
                 .logAndRethrow(OperationType.LIST, "users", uid)
         )
     }
@@ -218,6 +223,7 @@ class SocialFeedRepository(
                     snap.toObjects(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.points }
                 }
+                .flowOn(Dispatchers.Default)
                 .logAndRethrow(OperationType.LIST, "users", uid)
         )
     }
@@ -281,6 +287,7 @@ class SocialFeedRepository(
                     snap.toObjects(Post::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.createdAt?.seconds ?: 0L }
                 }
+                .flowOn(Dispatchers.Default)
                 .logAndRethrow(OperationType.LIST, "posts", uid)
         )
     }
@@ -328,6 +335,7 @@ class SocialFeedRepository(
                     snap.toObjects(Post::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.createdAt?.seconds ?: 0L }
                 }
+                .flowOn(Dispatchers.Default)
                 .logAndRethrow(OperationType.LIST, "posts", uid)
         )
     }
@@ -341,6 +349,7 @@ class SocialFeedRepository(
                     snap.toObjects(Post::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.createdAt?.seconds ?: 0L }
                 }
+                .flowOn(Dispatchers.Default)
                 .logAndRethrow(OperationType.LIST, "posts", uid)
         )
     }
@@ -354,6 +363,7 @@ class SocialFeedRepository(
                     snap.toObjects(LikedPost::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .associate { it.postId to it.reactionType }
                 }
+                .flowOn(Dispatchers.Default)
                 .logAndRethrow(OperationType.LIST, "users/$uid/liked_posts", uid)
         )
     }
@@ -367,6 +377,7 @@ class SocialFeedRepository(
                     snap.toObjects(Bookmark::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.createdAt?.seconds ?: 0L }
                 }
+                .flowOn(Dispatchers.Default)
                 .logAndRethrow(OperationType.LIST, "users/$uid/bookmarks", uid)
         )
     }
@@ -381,6 +392,7 @@ class SocialFeedRepository(
                     snap.toObjects(Comment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedBy { it.createdAt?.seconds ?: Long.MAX_VALUE }
                 }
+                .flowOn(Dispatchers.Default)
                 .logAndRethrow(OperationType.LIST, "posts/$postId/comments", uid)
         )
     }
@@ -396,6 +408,7 @@ class SocialFeedRepository(
                         .map { it.targetUserId }
                         .toSet()
                 }
+                .flowOn(Dispatchers.Default)
                 .logAndRethrow(OperationType.LIST, "follows", uid)
         )
     }

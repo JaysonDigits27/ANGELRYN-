@@ -305,19 +305,22 @@ fun VideoHubScreen(
     var reelFilter by remember { mutableStateOf("All Reels") }
     var isMuted by remember { mutableStateOf(false) }
 
-    val tts = remember {
+    var tts by remember { mutableStateOf<TextToSpeech?>(null) }
+    LaunchedEffect(Unit) {
+        delay(150L)
         var engine: TextToSpeech? = null
-        engine = TextToSpeech(context) { status ->
+        engine = TextToSpeech(context.applicationContext) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 engine?.language = Locale.US
             }
         }
-        engine
+        tts = engine
     }
     DisposableEffect(Unit) {
         onDispose {
-            tts.stop()
-            tts.shutdown()
+            tts?.stop()
+            tts?.shutdown()
+            tts = null
         }
     }
 
@@ -411,7 +414,7 @@ fun VideoHubScreen(
         } else {
             val pagerState = rememberPagerState(pageCount = { videoPosts.size })
             LaunchedEffect(pagerState.currentPage) {
-                tts.stop()
+                tts?.stop()
                 speakingPostId = null
             }
             VerticalPager(
@@ -754,11 +757,17 @@ fun VideoHubScreen(
                             OutlinedButton(
                                 onClick = {
                                     if (isSpeaking) {
-                                        tts.stop()
+                                        tts?.stop()
                                         speakingPostId = null
                                     } else {
+                                        val activeTts = tts ?: TextToSpeech(context.applicationContext) { status ->
+                                            if (status == TextToSpeech.SUCCESS) {
+                                                tts?.language = Locale.US
+                                                tts?.speak(post.body, TextToSpeech.QUEUE_FLUSH, null, post.id)
+                                            }
+                                        }.also { tts = it }
                                         speakingPostId = post.id
-                                        tts.speak(post.body, TextToSpeech.QUEUE_FLUSH, null, post.id)
+                                        activeTts.speak(post.body, TextToSpeech.QUEUE_FLUSH, null, post.id)
                                     }
                                 },
                                 colors = ButtonDefaults.outlinedButtonColors(

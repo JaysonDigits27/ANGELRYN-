@@ -11,10 +11,12 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import java.util.UUID
@@ -59,6 +61,7 @@ class MessengerRepository(
                                 .thenByDescending { it.updatedAt?.seconds ?: 0L }
                         )
                 }
+                .flowOn(Dispatchers.Default)
                 .logAndRethrow(OperationType.LIST, "conversations", uid)
         )
     }
@@ -74,6 +77,7 @@ class MessengerRepository(
                         .filter { it.isGroup() }
                         .sortedByDescending { it.participantIds.size }
                 }
+                .flowOn(Dispatchers.Default)
                 .logAndRethrow(OperationType.LIST, "conversations", uid)
         )
     }
@@ -92,6 +96,7 @@ class MessengerRepository(
                     snap.toObjects(Conversation::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.updatedAt?.seconds ?: 0L }
                 }
+                .flowOn(Dispatchers.Default)
                 .logAndRethrow(OperationType.LIST, "conversations", uid)
         )
     }
@@ -105,6 +110,7 @@ class MessengerRepository(
                     snap.toObjects(DirectMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedBy { it.createdAt?.seconds ?: Long.MAX_VALUE }
                 }
+                .flowOn(Dispatchers.Default)
                 .logAndRethrow(OperationType.LIST, "conversations/$conversationId/messages", uid)
         )
     }
@@ -762,6 +768,7 @@ class MessengerRepository(
                     snap.toObjects(GroupPoll::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.createdAt?.seconds ?: 0L }
                 }
+                .flowOn(Dispatchers.Default)
                 .logAndRethrow(OperationType.LIST, "conversations/$conversationId/polls", uid)
         )
     }
@@ -842,6 +849,7 @@ class MessengerRepository(
         emitAll(
             db.collection("conversations").document(convId).collection("collab_poems").snapshots()
                 .map { s -> s.toObjects(CollaborativePoem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE).sortedByDescending { it.updatedAt?.seconds ?: 0L } }
+                .flowOn(Dispatchers.Default)
                 .logAndRethrow(OperationType.LIST, "conversations/$convId/collab_poems", uid)
         )
     }
@@ -904,6 +912,7 @@ class MessengerRepository(
         emitAll(
             db.collection("conversations").document(convId).collection("daily_questions").snapshots()
                 .map { s -> s.toObjects(GroupDailyQuestion::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE).sortedByDescending { it.createdAt?.seconds ?: 0L } }
+                .flowOn(Dispatchers.Default)
                 .logAndRethrow(OperationType.LIST, "conversations/$convId/daily_questions", uid)
         )
     }
@@ -954,6 +963,7 @@ class MessengerRepository(
         emitAll(
             db.collection("conversations").document(convId).collection("reading_room").snapshots()
                 .map { s -> s.toObjects(GroupReadingItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE).sortedByDescending { it.createdAt?.seconds ?: 0L } }
+                .flowOn(Dispatchers.Default)
                 .logAndRethrow(OperationType.LIST, "conversations/$convId/reading_room", uid)
         )
     }
@@ -993,6 +1003,7 @@ class MessengerRepository(
         emitAll(
             db.collection("conversations").document(convId).collection("events").snapshots()
                 .map { s -> s.toObjects(GroupEvent::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE).sortedByDescending { it.createdAt?.seconds ?: 0L } }
+                .flowOn(Dispatchers.Default)
                 .logAndRethrow(OperationType.LIST, "conversations/$convId/events", uid)
         )
     }
@@ -1055,6 +1066,7 @@ class MessengerRepository(
         emitAll(
             db.collection("conversations").document(convId).collection("poem_requests").snapshots()
                 .map { s -> s.toObjects(PoemPermissionRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE).sortedByDescending { it.createdAt?.seconds ?: 0L } }
+                .flowOn(Dispatchers.Default)
                 .logAndRethrow(OperationType.LIST, "conversations/$convId/poem_requests", uid)
         )
     }

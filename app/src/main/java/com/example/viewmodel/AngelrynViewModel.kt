@@ -67,6 +67,7 @@ import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
@@ -79,9 +80,12 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 
 sealed interface AiUiState {
     data object Idle : AiUiState
@@ -158,12 +162,20 @@ class AngelrynViewModel(
 
     init {
         viewModelScope.launch {
-            Firebase.auth.currentUser?.let { fbUser ->
-                socialRepo.ensureUserProfile(fbUser).onFailure { err ->
-                    _actionBanner.value = err.localizedMessage ?: "Profile sync issue"
+            yield()
+            val profileErr = withContext(Dispatchers.IO) {
+                var errMsg: String? = null
+                Firebase.auth.currentUser?.let { fbUser ->
+                    socialRepo.ensureUserProfile(fbUser).onFailure { err ->
+                        errMsg = err.localizedMessage ?: "Profile sync issue"
+                    }
                 }
+                litRepo.bootstrapOfficialChallengesIfEmpty()
+                errMsg
             }
-            litRepo.bootstrapOfficialChallengesIfEmpty()
+            if (profileErr != null) {
+                _actionBanner.value = profileErr
+            }
         }
     }
 
@@ -391,7 +403,9 @@ class AngelrynViewModel(
                 is UiState.Success -> state.data.count { !it.readStatus }
                 else -> 0
             }
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), 0)
+        }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), 0)
 
     val unreadNormalNotificationCount: StateFlow<Int> =
         notificationsState.map { state ->
@@ -401,7 +415,9 @@ class AngelrynViewModel(
                 }
                 else -> 0
             }
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), 0)
+        }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), 0)
 
     val unreadHelpNotificationCount: StateFlow<Int> =
         notificationsState.map { state ->
@@ -411,7 +427,9 @@ class AngelrynViewModel(
                 }
                 else -> 0
             }
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), 0)
+        }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), 0)
 
     val unreadMessagesCount: StateFlow<Int> =
         conversationsState.map { state ->
@@ -419,7 +437,9 @@ class AngelrynViewModel(
                 is UiState.Success -> state.data.count { currentUserId in it.unreadBy }
                 else -> 0
             }
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), 0)
+        }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), 0)
 
     val friendships: StateFlow<List<Friendship>> =
         friendsRepo.observeFriendships().toSafeState(emptyList(), "friendships")
@@ -433,7 +453,9 @@ class AngelrynViewModel(
     val friendIds: StateFlow<Set<String>> =
         friendships.map { list ->
             list.mapNotNull { fr -> fr.userIds.firstOrNull { it != currentUserId } }.toSet()
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
+        }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
 
     val pendingFriendRequestCount: StateFlow<Int> =
         incomingFriendRequests.map { it.size }
@@ -450,7 +472,9 @@ class AngelrynViewModel(
                     .take(12)
                     .map { it.key to it.value }
             } else emptyList()
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+        }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     val leaderboardWriters: StateFlow<List<UserProfile>> =
         combine(writersState, currentUserProfile) { writersUi, meUi ->
@@ -458,7 +482,9 @@ class AngelrynViewModel(
             val me = (meUi as? UiState.Success)?.data
             val combined = if (me != null && list.none { it.userId == me.userId }) list + me else list
             combined.sortedByDescending { it.points }
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+        }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     val onlineWriters: StateFlow<List<UserProfile>> =
         combine(writersState, currentUserProfile) { writersUi, meUi ->
@@ -473,7 +499,9 @@ class AngelrynViewModel(
                         .thenByDescending { it.lastActiveAt?.seconds ?: 0L }
                         .thenByDescending { it.points }
                 )
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+        }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     fun setPresence(online: Boolean, activityStatus: String? = null) {
         val effectiveOnline = online && _appearOnlinePreference.value
@@ -805,7 +833,17 @@ class AngelrynViewModel(
         category: String,
         coverKey: String,
         firstChapterTitle: String,
-        firstChapterContent: String
+        firstChapterContent: String,
+        coverData: String? = null,
+        language: String = "English",
+        genre: String = "Poetry",
+        publicationDate: String = "",
+        readingCategory: String = "Contemporary Poetry",
+        fileType: String = "CHAPTERS",
+        fileName: String = "",
+        fileData: String? = null,
+        previewText: String = "",
+        copyrightConfirmed: Boolean = true
     ) {
         val author = activeUserOrFallback()
         if (author.suspended || author.restricted) {
@@ -814,7 +852,23 @@ class AngelrynViewModel(
         }
         viewModelScope.launch {
             litRepo.publishBookWithFirstChapter(
-                author, title, synopsis, category, coverKey, firstChapterTitle, firstChapterContent
+                author = author,
+                title = title,
+                synopsis = synopsis,
+                category = category,
+                coverKey = coverKey,
+                firstChapterTitle = firstChapterTitle,
+                firstChapterContent = firstChapterContent,
+                coverData = coverData,
+                language = language,
+                genre = genre,
+                publicationDate = publicationDate,
+                readingCategory = readingCategory,
+                fileType = fileType,
+                fileName = fileName,
+                fileData = fileData,
+                previewText = previewText,
+                copyrightConfirmed = copyrightConfirmed
             ).onSuccess {
                 _actionBanner.value = "Book \"$title\" published to Digital Bookshelf!"
             }.onFailure {

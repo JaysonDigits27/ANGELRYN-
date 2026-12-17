@@ -100,10 +100,14 @@ import com.example.data.UserProfile
 import com.example.data.VerifiedBadgeTier
 import com.example.data.badgeTier
 import com.example.ui.components.EditPostDialog
+import com.example.ui.components.PoetryAroundWebSection
 import com.example.ui.components.PostCard
 import com.example.ui.components.QuoteCardVisual
 import com.example.ui.components.VerifiedBadgeIcon
 import com.example.ui.components.WriterAvatar
+import com.example.ui.components.WritersDirectorySection
+import com.example.util.MediaUtils
+import androidx.compose.ui.graphics.asImageBitmap
 import com.example.ui.theme.DeepNavy
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.LavenderAccent
@@ -1232,6 +1236,14 @@ fun DiscoverScreen(
                 }
             }
         }
+
+        item {
+            WritersDirectorySection()
+        }
+
+        item {
+            PoetryAroundWebSection()
+        }
     }
 
     readingPost?.let { p ->
@@ -1247,6 +1259,7 @@ fun BookMiniCard(book: Book, onClick: () -> Unit) {
         "hero" -> R.drawable.img_hero_literary_banner
         else -> R.drawable.img_book_cover_moonlight
     }
+    val customCover = MediaUtils.rememberBase64Bitmap(book.coverData)
     Card(
         modifier = Modifier
             .width(154.dp)
@@ -1256,14 +1269,25 @@ fun BookMiniCard(book: Book, onClick: () -> Unit) {
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
     ) {
         Column {
-            AsyncImage(
-                model = coverRes,
-                contentDescription = book.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(170.dp)
-            )
+            if (customCover != null) {
+                Image(
+                    bitmap = customCover.asImageBitmap(),
+                    contentDescription = book.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(170.dp)
+                )
+            } else {
+                AsyncImage(
+                    model = coverRes,
+                    contentDescription = book.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(170.dp)
+                )
+            }
             Column(modifier = Modifier.padding(10.dp)) {
                 Text(book.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(book.authorName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)

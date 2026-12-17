@@ -483,19 +483,22 @@ private fun ActiveLiveStageView(
         }
     }
 
-    val tts = remember {
+    var tts by remember { mutableStateOf<TextToSpeech?>(null) }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(150L)
         var engine: TextToSpeech? = null
-        engine = TextToSpeech(context) { status ->
+        engine = TextToSpeech(context.applicationContext) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 engine?.language = Locale.US
             }
         }
-        engine
+        tts = engine
     }
     DisposableEffect(Unit) {
         onDispose {
-            tts.stop()
-            tts.shutdown()
+            tts?.stop()
+            tts?.shutdown()
+            tts = null
         }
     }
 
@@ -732,11 +735,17 @@ private fun ActiveLiveStageView(
                 onToggleSpeak = {
                     val verse = room.hostVerse.ifBlank { "${room.hostName} is performing live on ANGELRYN." }
                     if (speakingSide == "HOST") {
-                        tts.stop()
+                        tts?.stop()
                         speakingSide = null
                     } else {
+                        val activeTts = tts ?: TextToSpeech(context.applicationContext) { status ->
+                            if (status == TextToSpeech.SUCCESS) {
+                                tts?.language = Locale.US
+                                tts?.speak(verse, TextToSpeech.QUEUE_FLUSH, null, "live_host")
+                            }
+                        }.also { tts = it }
                         speakingSide = "HOST"
-                        tts.speak(verse, TextToSpeech.QUEUE_FLUSH, null, "live_host")
+                        activeTts.speak(verse, TextToSpeech.QUEUE_FLUSH, null, "live_host")
                     }
                 }
             )
@@ -803,11 +812,17 @@ private fun ActiveLiveStageView(
                         onToggleSpeak = {
                             val verse = room.opponentVerse.ifBlank { "${room.opponentName} is battling live on ANGELRYN." }
                             if (speakingSide == "OPPONENT") {
-                                tts.stop()
+                                tts?.stop()
                                 speakingSide = null
                             } else {
+                                val activeTts = tts ?: TextToSpeech(context.applicationContext) { status ->
+                                    if (status == TextToSpeech.SUCCESS) {
+                                        tts?.language = Locale.US
+                                        tts?.speak(verse, TextToSpeech.QUEUE_FLUSH, null, "live_opp")
+                                    }
+                                }.also { tts = it }
                                 speakingSide = "OPPONENT"
-                                tts.speak(verse, TextToSpeech.QUEUE_FLUSH, null, "live_opp")
+                                activeTts.speak(verse, TextToSpeech.QUEUE_FLUSH, null, "live_opp")
                             }
                         }
                     )

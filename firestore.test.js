@@ -1714,6 +1714,70 @@ test("Anonymous Safety Audit (Founder-only), Angel-Verified Separate Help Ticket
   );
 });
 
+test("Upgraded Digital Bookshelf: PDF/EPUB upload, coverData, metadata, copyrightConfirmed validation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = pastDate(3000);
+
+  await assertSucceeds(
+    aliceDb.collection("books").doc("book_pdf_1").set({
+      authorId: ALICE_UID,
+      authorName: "Alice Rivera",
+      authorUsername: "alice_ink",
+      title: "Liwanag ng Makata (Digital Edition)",
+      synopsis: "Original anthology formatted as a PDF digital edition.",
+      category: "Filipino Poetry",
+      coverKey: "moonlight",
+      coverData: "data:image/jpeg;base64,/9j/4AAQSkZJRg==",
+      language: "Tagalog",
+      genre: "Anthology",
+      publicationDate: "2026-12-17",
+      readingCategory: "Tagalog Poetry",
+      fileType: "PDF",
+      fileName: "liwanag_ng_makata.pdf",
+      fileData: "JVBERi0xLjQK...",
+      previewText: "Kabanata I: Sa ilalim ng mga tala...",
+      copyrightConfirmed: true,
+      chapterCount: 1,
+      averageRating: 0.0,
+      reviewsCount: 0,
+      featured: false,
+      visibility: "PUBLIC",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Reject invalid fileType
+  await assertFails(
+    aliceDb.collection("books").doc("book_bad_type").set({
+      authorId: ALICE_UID,
+      authorName: "Alice Rivera",
+      authorUsername: "alice_ink",
+      title: "Bad File Type",
+      synopsis: "Testing invalid fileType.",
+      category: "Filipino Poetry",
+      coverKey: "moonlight",
+      fileType: "EXE",
+      chapterCount: 1,
+      averageRating: 0.0,
+      reviewsCount: 0,
+      featured: false,
+      visibility: "PUBLIC",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Cross-user cannot alter metadata/fileData on Alice's book
+  await assertFails(
+    bobDb.collection("books").doc("book_pdf_1").update({
+      language: "Hijacked",
+      updatedAt: pastDate(1000),
+    })
+  );
+});
+
 
 
 

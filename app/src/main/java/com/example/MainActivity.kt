@@ -36,7 +36,6 @@ import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LiveTv
-import androidx.compose.material.icons.filled.MailOutline
 import androidx.compose.material.icons.filled.MarkEmailUnread
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
@@ -117,6 +116,7 @@ import com.example.data.VerifiedBadgeTier
 import com.example.data.isFounderAdminEmail
 import com.example.firebase.configureAppCheck
 import com.example.ui.components.BlueVerifiedInfoDialog
+import com.example.ui.components.CircularMessengerIcon
 import com.example.ui.components.CommentsBottomSheet
 import com.example.ui.components.FounderOfficialBadgeDialog
 import com.example.ui.components.PostComposerSheet
@@ -189,8 +189,8 @@ private data class ReportTarget(
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         configureAppCheck(this, intent)
         setContent {
             AngelrynTheme {
@@ -372,10 +372,17 @@ private fun AngelrynAppShell(
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
+    var hasSyncedInitialStart by remember(vm.currentUserId) { mutableStateOf(false) }
     DisposableEffect(lifecycleOwner, vm.currentUserId) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_START -> vm.setPresence(true)
+                Lifecycle.Event.ON_START -> {
+                    if (hasSyncedInitialStart) {
+                        vm.setPresence(true)
+                    } else {
+                        hasSyncedInitialStart = true
+                    }
+                }
                 Lifecycle.Event.ON_STOP -> vm.setPresence(false)
                 else -> Unit
             }
@@ -560,7 +567,10 @@ private fun AngelrynAppShell(
                                     Badge { Text("$unreadMessagesCount") }
                                 }
                             }) {
-                                Icon(Icons.Default.MailOutline, contentDescription = "Messenger")
+                                CircularMessengerIcon(
+                                    tint = if (currentRoute == ROUTE_MESSAGES) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(22.dp)
+                                )
                             }
                         },
                         label = { Text("Messenger") }
@@ -668,10 +678,9 @@ private fun AngelrynAppShell(
                                             Badge { Text("$unreadMessagesCount") }
                                         }
                                     }) {
-                                        Icon(
-                                            Icons.Default.MailOutline,
-                                            contentDescription = "Messenger",
-                                            modifier = Modifier.size(21.dp)
+                                        CircularMessengerIcon(
+                                            tint = if (currentRoute == ROUTE_MESSAGES) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.size(22.dp)
                                         )
                                     }
                                 }

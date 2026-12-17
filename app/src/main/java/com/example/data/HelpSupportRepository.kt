@@ -11,10 +11,12 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import java.util.UUID
@@ -56,6 +58,7 @@ class HelpSupportRepository(
                     snap.toObjects(HelpTicket::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.updatedAt?.seconds ?: 0L }
                 }
+                .flowOn(Dispatchers.Default)
                 .logAndRethrow(OperationType.LIST, "help_tickets", uid)
         )
     }
@@ -81,6 +84,7 @@ class HelpSupportRepository(
                             }.thenByDescending { it.updatedAt?.seconds ?: 0L }
                         )
                 }
+                .flowOn(Dispatchers.Default)
                 .logAndRethrow(OperationType.LIST, "help_tickets", uid)
         )
     }
@@ -96,6 +100,7 @@ class HelpSupportRepository(
                     snap.toObjects(HelpChatMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedBy { it.createdAt?.seconds ?: Long.MAX_VALUE }
                 }
+                .flowOn(Dispatchers.Default)
                 .logAndRethrow(OperationType.LIST, path, uid)
         )
     }

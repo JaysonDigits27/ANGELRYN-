@@ -1,0 +1,222 @@
+import { initializeApp, type FirebaseApp } from 'firebase/app';
+import {
+  getAuth,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  type Auth,
+  type User,
+} from 'firebase/auth';
+import { getFirestore, type Firestore } from 'firebase/firestore';
+import { getAI, getGenerativeModel, GoogleAIBackend } from 'firebase/ai';
+import type { AiQuizGame } from '../types/models';
+
+export const FIREBASE_DATABASE_ID =
+  import.meta.env.VITE_FIREBASE_DATABASE_ID?.trim() ||
+  'ai-studio-android-angelryn-28220e20-b8ca-4154-ace4-94c5a5e99d1a';
+
+const firebaseConfig = {
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY?.trim() || '',
+  authDomain:
+    import.meta.env.VITE_FIREBASE_AUTH_DOMAIN?.trim() || 'gen-lang-client-0784956532.firebaseapp.com',
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID?.trim() || 'gen-lang-client-0784956532',
+  storageBucket:
+    import.meta.env.VITE_FIREBASE_STORAGE_BUCKET?.trim() ||
+    'gen-lang-client-0784956532.firebasestorage.app',
+  messagingSenderId:
+    import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID?.trim() || '374860960437',
+  appId: import.meta.env.VITE_FIREBASE_APP_ID?.trim() || '',
+};
+
+export const isFirebaseConfigured = Boolean(firebaseConfig.apiKey && firebaseConfig.appId);
+
+let app: FirebaseApp | null = null;
+let auth: Auth | null = null;
+let db: Firestore | null = null;
+
+if (isFirebaseConfigured) {
+  app = initializeApp(firebaseConfig);
+  auth = getAuth(app);
+  db = getFirestore(app, FIREBASE_DATABASE_ID);
+}
+
+const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+export { app, auth, db, googleProvider };
+
+export async function signInWithGoogle(): Promise<User | null> {
+  if (!auth) {
+    throw new Error(
+      'Firebase web keys are missing. Add VITE_FIREBASE_API_KEY and VITE_FIREBASE_APP_ID in Vercel Environment Variables.'
+    );
+  }
+  try {
+    const result = await signInWithPopup(auth, googleProvider);
+    return result.user;
+  } catch (err: unknown) {
+    const code = (err as { code?: string })?.code ?? '';
+    if (
+      code === 'auth/popup-blocked' ||
+      code === 'auth/operation-not-supported-in-this-environment'
+    ) {
+      await signInWithRedirect(auth, googleProvider);
+      return null;
+    }
+    throw err;
+  }
+}
+
+export async function signOutUser(): Promise<void> {
+  if (auth) await signOut(auth);
+}
+
+export function isSafeExternalUrl(raw?: string | null): boolean {
+  if (!raw) return false;
+  try {
+    const u = new URL(raw.trim());
+    return u.protocol === 'https:' || u.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+export async function fileToCompressedImageDataUrl(
+  file: File,
+  maxDimension = 760,
+  maxBase64Length = 240_000
+): Promise<string> {
+  const imgUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const i = new Image();
+      i.onload = () => resolve(i);
+      i.onerror = () => reject(new Error('Invalid image file'));
+      i.src = imgUrl;
+    });
+
+    const scale = Math.min(1, maxDimension / Math.max(img.width, img.height));
+    const w = Math.max(1, Math.round(img.width * scale));
+    const h = Math.max(1, Math.round(img.height * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas not supported');
+    ctx.drawImage(img, 0, 0, w, h);
+
+    for (const quality of [0.82, 0.68, 0.54, 0.4, 0.28]) {
+      const out = canvas.toDataURL('image/jpeg', quality);
+      if (out.length <= maxBase64Length) return out;
+    }
+    throw new Error('Image is still too large after compression. Please choose a smaller photo.');
+  } finally {
+    URL.revokeObjectURL(imgUrl);
+  }
+}
+
+export async function fileToGenericDataUrl(
+  file: File,
+  maxRawBytes = 190_000,
+  maxDataUrlLen = 270_000
+): Promise<string> {
+  if (file.size > maxRawBytes) {
+    throw new Error(`File exceeds ${Math.round(maxRawBytes / 1000)} KB limit for synced messages.`);
+  }
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ''));
+    reader.onerror = () => reject(new Error('Could not read file.'));
+    reader.readAsDataURL(file);
+  });
+  if (dataUrl.length > maxDataUrlLen) {
+    throw new Error('Encoded file is too large for chat sync.');
+  }
+  return dataUrl;
+}
+
+export async function readBookFileAttachment(file: File): Promise<{
+  fileType: 'PDF' | 'EPUB';
+  fileName: string;
+  fileData: string;
+  previewText: string;
+}> {
+  const lower = file.name.toLowerCase();
+  const isPdf = lower.endsWith('.pdf') || file.type === 'application/pdf';
+  const isEpub = lower.endsWith('.epub') || file.type === 'application/epub+zip';
+  if (!isPdf && !isEpub) {
+    throw new Error('Please upload a .pdf or .epub digital book file.');
+  }
+  if (file.size > 385_000) {
+    throw new Error('Book file must be 385 KB or smaller to sync seamlessly across Android & Web.');
+  }
+  const base64 = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result ?? '');
+      const comma = result.indexOf(',');
+      resolve(comma >= 0 ? result.slice(comma + 1) : result);
+    };
+    reader.onerror = () => reject(new Error('Failed to read book file.'));
+    reader.readAsDataURL(file);
+  });
+  if (base64.length > 540_000) {
+    throw new Error('Encoded file exceeds the 540 KB synced book limit.');
+  }
+  const fileType = isPdf ? 'PDF' : 'EPUB';
+  return {
+    fileType,
+    fileName: file.name.slice(0, 150),
+    fileData: base64,
+    previewText: `${fileType} Document • ${file.name} (${Math.max(1, Math.round(file.size / 1024))} KB)`,
+  };
+}
+
+export function base64ToBlobUrl(base64: string, mimeType: string): string {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  const blob = new Blob([bytes], { type: mimeType });
+  return URL.createObjectURL(blob);
+}
+
+export async function askAngelAi(prompt: string, contextText = ''): Promise<string> {
+  if (!app) {
+    throw new Error('Firebase AI Logic is not initialized in offline preview mode.');
+  }
+  const ai = getAI(app, { backend: new GoogleAIBackend() });
+  const model = getGenerativeModel(ai, {
+    model: 'gemini-2.5-flash',
+    systemInstruction:
+      'You are Angel, the warm, literary AI Assistant inside ANGELRYN ("Where Words Find Their Way.", a Gawang Pinoy poetry and book community founded by Jayson Angeles AKA JayBenta Digits). Help poets with Tagalog/English/Ilocano verses, feedback, titles, literary advice, and community support respectfully and concisely.',
+  });
+  const combined = contextText.trim()
+    ? `${prompt.trim()}\n\nAuthor Draft:\n${contextText.trim()}`
+    : prompt.trim();
+  const res = await model.generateContent(combined);
+  return res.response.text().trim() || 'Angel could not generate a response right now.';
+}
+
+export async function generateAiQuiz(topic: string, difficulty: string): Promise<AiQuizGame> {
+  if (!app) {
+    throw new Error('Connect Firebase to launch live AI quizzes.');
+  }
+  const ai = getAI(app, { backend: new GoogleAIBackend() });
+  const model = getGenerativeModel(ai, { model: 'gemini-2.5-flash' });
+  const prompt = `Create a 5-question multiple-choice literary quiz about "${topic}" at "${difficulty}" difficulty. Return STRICT JSON ONLY (no markdown fences) with this exact shape: {"title":"...","topic":"...","difficulty":"...","questions":[{"question":"...","options":["A","B","C","D"],"correctIndex":0,"explanation":"..."}]}`;
+  const res = await model.generateContent(prompt);
+  const raw = res.response
+    .text()
+    .replace(/^```json\s*/i, '')
+    .replace(/^```\s*/i, '')
+    .replace(/```$/i, '')
+    .trim();
+  const parsed = JSON.parse(raw) as AiQuizGame;
+  if (!Array.isArray(parsed.questions) || parsed.questions.length === 0) {
+    throw new Error('Quiz generator returned invalid questions.');
+  }
+  return parsed;
+}

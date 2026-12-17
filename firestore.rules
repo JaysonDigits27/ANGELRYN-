@@ -210,6 +210,16 @@ service cloud.firestore {
              data.synopsis is string && data.synopsis.size() >= 1 && data.synopsis.size() <= 2000 &&
              data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
              data.coverKey is string && data.coverKey.size() >= 1 && data.coverKey.size() <= 60 &&
+             (!('coverData' in data) || (data.coverData is string && data.coverData.size() <= 280000)) &&
+             (!('language' in data) || (data.language is string && data.language.size() <= 60)) &&
+             (!('genre' in data) || (data.genre is string && data.genre.size() <= 60)) &&
+             (!('publicationDate' in data) || (data.publicationDate is string && data.publicationDate.size() <= 40)) &&
+             (!('readingCategory' in data) || (data.readingCategory is string && data.readingCategory.size() <= 60)) &&
+             (!('fileType' in data) || data.fileType in ['CHAPTERS', 'PDF', 'EPUB']) &&
+             (!('fileName' in data) || (data.fileName is string && data.fileName.size() <= 160)) &&
+             (!('fileData' in data) || (data.fileData is string && data.fileData.size() <= 580000)) &&
+             (!('previewText' in data) || (data.previewText is string && data.previewText.size() <= 12000)) &&
+             (!('copyrightConfirmed' in data) || data.copyrightConfirmed is bool) &&
              data.chapterCount is int && data.chapterCount >= 0 && data.chapterCount <= 500 &&
              (data.averageRating is float || data.averageRating is int) && data.averageRating >= 0 && data.averageRating <= 5 &&
              data.reviewsCount is int && data.reviewsCount >= 0 &&
@@ -870,8 +880,11 @@ service cloud.firestore {
                        ]) &&
                        incoming().keys().hasOnly([
                          'authorId', 'authorName', 'authorUsername', 'title', 'synopsis',
-                         'category', 'coverKey', 'chapterCount', 'averageRating',
-                         'reviewsCount', 'featured', 'visibility', 'createdAt', 'updatedAt'
+                         'category', 'coverKey', 'coverData', 'language', 'genre',
+                         'publicationDate', 'readingCategory', 'fileType', 'fileName',
+                         'fileData', 'previewText', 'copyrightConfirmed',
+                         'chapterCount', 'averageRating', 'reviewsCount', 'featured',
+                         'visibility', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidBook(incoming());
       allow update: if isSignedIn() && isValidId(bookId) &&
@@ -882,7 +895,10 @@ service cloud.firestore {
                          (existing().authorId == request.auth.uid &&
                           incoming().featured == existing().featured &&
                           incoming().diff(existing()).affectedKeys().hasOnly([
-                            'title', 'synopsis', 'category', 'coverKey', 'chapterCount', 'visibility', 'updatedAt'
+                            'title', 'synopsis', 'category', 'coverKey', 'coverData',
+                            'language', 'genre', 'publicationDate', 'readingCategory',
+                            'fileType', 'fileName', 'fileData', 'previewText',
+                            'copyrightConfirmed', 'chapterCount', 'visibility', 'updatedAt'
                           ])) ||
                          (incoming().featured == existing().featured &&
                           incoming().visibility == existing().visibility &&

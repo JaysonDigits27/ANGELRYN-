@@ -2,6 +2,13 @@ package com.example.ui.components
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -134,6 +141,10 @@ import com.example.ui.theme.PlayfairDisplayFamily
 import com.example.ui.theme.PlusJakartaSansFamily
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.RosePoetry
+import com.example.data.DirectoryWriterEntry
+import com.example.data.ExternalPoetryResource
+import com.example.data.POETRY_WEB_RESOURCES
+import com.example.data.WRITER_DIRECTORY_ENTRIES
 import com.example.util.MediaUtils
 import com.example.viewmodel.AiUiState
 import kotlinx.coroutines.launch
@@ -1852,3 +1863,237 @@ fun EditPostDialog(
         }
     )
 }
+
+@Composable
+fun CircularMessengerIcon(
+    tint: Color = MaterialTheme.colorScheme.onSurface,
+    modifier: Modifier = Modifier.size(22.dp)
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = w * 0.095f
+        val r = w * 0.36f
+        val cx = w * 0.46f
+        val cy = h * 0.54f
+
+        // Circular chat bubble body with subtle tail near upper-right
+        val path = Path().apply {
+            moveTo(cx + r * 0.55f, cy - r * 0.84f)
+            cubicTo(
+                cx + r * 0.92f, cy - r * 1.12f,
+                w * 0.96f, h * 0.14f,
+                w * 0.92f, h * 0.22f
+            )
+            cubicTo(
+                w * 0.92f, h * 0.28f,
+                cx + r * 0.96f, cy - r * 0.34f,
+                cx + r * 0.96f, cy - r * 0.20f
+            )
+            cubicTo(
+                cx + r * 1.05f, cy + r * 0.55f,
+                cx + r * 0.55f, cy + r * 1.02f,
+                cx, cy + r * 1.02f
+            )
+            cubicTo(
+                cx - r * 0.60f, cy + r * 1.02f,
+                cx - r * 1.02f, cy + r * 0.58f,
+                cx - r * 1.02f, cy
+            )
+            cubicTo(
+                cx - r * 1.02f, cy - r * 0.60f,
+                cx - r * 0.58f, cy - r * 1.02f,
+                cx, cy - r * 1.02f
+            )
+            cubicTo(
+                cx + r * 0.22f, cy - r * 1.02f,
+                cx + r * 0.42f, cy - r * 0.95f,
+                cx + r * 0.55f, cy - r * 0.84f
+            )
+            close()
+        }
+        drawPath(
+            path = path,
+            color = tint,
+            style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        // Minimalist literary rhythm dots inside bubble
+        val dotR = w * 0.048f
+        drawCircle(color = tint, radius = dotR, center = Offset(cx - w * 0.13f, cy))
+        drawCircle(color = tint, radius = dotR, center = Offset(cx, cy))
+        drawCircle(color = tint, radius = dotR, center = Offset(cx + w * 0.13f, cy))
+    }
+}
+
+@Composable
+fun PoetryAroundWebSection(
+    resources: List<ExternalPoetryResource> = POETRY_WEB_RESOURCES,
+    compact: Boolean = false
+) {
+    val uriHandler = LocalUriHandler.current
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "POETRY AROUND THE WEB",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Curated external literary portals • Original sources open directly",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        val displayed = if (compact) resources.take(4) else resources
+        displayed.forEach { res ->
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, LavenderAccent.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = LavenderAccent.copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = "${res.websiteName} • ${res.language}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = LavenderAccent,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                        Text(
+                            text = res.category,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = LiteraryGold
+                        )
+                    }
+                    Text(res.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = "Curated / Author: ${res.poetOrCurator}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                    Text(
+                        text = res.shortDescription,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = res.sourceUrl,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            onClick = { runCatching { uriHandler.openUri(res.sourceUrl) } },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Text("Read Original")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun WritersDirectorySection(
+    entries: List<DirectoryWriterEntry> = WRITER_DIRECTORY_ENTRIES
+) {
+    val uriHandler = LocalUriHandler.current
+    var selectedCategory by remember { mutableStateOf("All") }
+    val categories = remember {
+        listOf("All", "Filipino Writers", "Tagalog Poets", "English Poets", "Ilocano Writers", "Classic Authors", "Contemporary Writers")
+    }
+    val filtered = remember(entries, selectedCategory) {
+        if (selectedCategory == "All") entries
+        else entries.filter {
+            it.literaryCategory.contains(selectedCategory, ignoreCase = true) ||
+                it.language.contains(selectedCategory.removeSuffix(" Writers").removeSuffix(" Poets"), ignoreCase = true)
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Writers Discovery Directory", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text(
+            text = "External directory of Filipino, Tagalog, Ilocano, English & classic literary figures (marked as public external references).",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            categories.forEach { cat ->
+                FilterChip(
+                    selected = selectedCategory == cat,
+                    onClick = { selectedCategory = cat },
+                    label = { Text(cat) }
+                )
+            }
+        }
+        filtered.forEach { writer ->
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        WriterAvatar(displayName = writer.name, avatarKey = "sampaguita_gold", sizeDp = 42)
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(writer.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("${writer.eraOrLabel} • ${writer.language}", style = MaterialTheme.typography.labelSmall, color = LavenderAccent)
+                        }
+                        Surface(shape = RoundedCornerShape(8.dp), color = LiteraryGold.copy(alpha = 0.16f)) {
+                            Text(
+                                text = "External Directory",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = LiteraryGold,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    Text(writer.shortBio, style = MaterialTheme.typography.bodySmall)
+                    Text("Source: ${writer.sourceName} • ${writer.literaryCategory}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(onClick = { runCatching { uriHandler.openUri(writer.profileUrl) } }) {
+                            Text("Public Profile")
+                        }
+                        Button(onClick = { runCatching { uriHandler.openUri(writer.readingUrl) } }) {
+                            Text(writer.readingTitle)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+

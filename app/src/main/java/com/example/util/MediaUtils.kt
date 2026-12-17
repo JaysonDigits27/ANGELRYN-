@@ -87,6 +87,41 @@ object MediaUtils {
             }
         }
 
+    suspend fun readBookFileAttachment(context: Context, uri: Uri): Result<DocumentAttachment> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val cr = context.contentResolver
+                var displayName = "book_edition.pdf"
+                cr.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (idx >= 0) {
+                            displayName = cursor.getString(idx)?.takeIf { it.isNotBlank() } ?: displayName
+                        }
+                    }
+                }
+                val mime = cr.getType(uri) ?: if (displayName.endsWith(".epub", ignoreCase = true)) {
+                    "application/epub+zip"
+                } else {
+                    "application/pdf"
+                }
+                val bytes = cr.openInputStream(uri)?.use { it.readBytes() }
+                    ?: error("Could not read selected book file.")
+                require(bytes.isNotEmpty()) { "Selected book file is empty." }
+                require(bytes.size <= 385_000) {
+                    "File exceeds 385 KB direct cloud limit. Please upload a compact PDF/EPUB or paste chapters directly."
+                }
+                val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                require(b64.length <= 540_000) { "Encoded file is too large for direct cloud sync." }
+                DocumentAttachment(
+                    name = displayName.take(150),
+                    mimeType = mime.take(110),
+                    base64Data = b64,
+                    sizeBytes = bytes.size
+                )
+            }
+        }
+
     fun decodeDocumentTextPreview(base64: String?, mimeType: String?): String? {
         if (base64.isNullOrBlank()) return null
         val isText = mimeType?.startsWith("text/") == true || mimeType?.contains("json") == true
@@ -227,7 +262,9 @@ object MediaUtils {
         return encoded
     }
 
-    private val bitmapCache = object : LruCache<String, Bitmap>(8 * 1024) {
+    private val bitmapCache = object : LruCache<String, Bitmap>(
+        (Runtime.getRuntime().maxMemory() / 1024L / 10L).toInt().coerceIn(12 * 1024, 28 * 1024)
+    ) {
         override fun sizeOf(key: String, value: Bitmap): Int =
             (value.allocationByteCount / 1024).coerceAtLeast(1)
     }
@@ -253,7 +290,7 @@ object MediaUtils {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
             var sampleSize = 1
-            val maxDim = 1080
+            val maxDim = 800
             while ((bounds.outWidth / sampleSize) > maxDim || (bounds.outHeight / sampleSize) > maxDim) {
                 sampleSize *= 2
             }

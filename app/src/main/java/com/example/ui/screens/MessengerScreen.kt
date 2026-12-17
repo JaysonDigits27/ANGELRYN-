@@ -132,6 +132,9 @@ import com.example.data.isGroup
 import com.example.data.isGroupStaff
 import com.example.data.lastSeenLabel
 import com.example.data.relativeTimeLabel
+import com.example.data.VerifiedBadgeTier
+import com.example.data.badgeTier
+import com.example.ui.components.VerifiedBadgeIcon
 import com.example.ui.components.WriterAvatar
 import com.example.ui.theme.DeepNavy
 import com.example.ui.theme.EmeraldSuccess
@@ -270,6 +273,7 @@ fun MessagesScreen(
 
         var replyingTo by remember { mutableStateOf<DirectMessage?>(null) }
         var activeActionMessage by remember { mutableStateOf<DirectMessage?>(null) }
+        var profilePreviewUser by remember { mutableStateOf<UserProfile?>(null) }
         val mentionedUsers = remember(liveConv.id) { mutableStateListOf<UserProfile>() }
         var showMentionPicker by remember { mutableStateOf(false) }
 
@@ -478,7 +482,14 @@ fun MessagesScreen(
                             .clip(RoundedCornerShape(12.dp))
                             .clickable {
                                 if (isGroup) showGroupInfo = true
-                                else if (otherUid.isNotBlank()) onAuthorClick(otherUid)
+                                else if (otherWriter != null) profilePreviewUser = otherWriter
+                                else if (otherUid.isNotBlank()) {
+                                    profilePreviewUser = UserProfile(
+                                        userId = otherUid,
+                                        displayName = threadTitle,
+                                        username = liveConv.participantNames[otherUid]?.lowercase()?.replace(" ", "_") ?: "writer"
+                                    )
+                                }
                             }
                             .padding(vertical = 2.dp, horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -735,6 +746,18 @@ fun MessagesScreen(
                     val decodedPhoto = MediaUtils.rememberBase64Bitmap(msg.mediaData)
                     val isVoicePlaying = playingAudioId == msg.id
 
+                    val openSenderPreview: () -> Unit = {
+                        if (msg.senderId.isNotBlank()) {
+                            profilePreviewUser = senderProfile ?: UserProfile(
+                                userId = msg.senderId,
+                                displayName = senderDisplay,
+                                username = senderUsername.ifBlank { "writer" },
+                                avatarKey = msg.senderAvatarKey.ifBlank { "quill_navy" },
+                                avatarData = msg.senderAvatarData
+                            )
+                        }
+                    }
+
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalAlignment = if (isMine) Alignment.End else Alignment.Start
@@ -746,7 +769,7 @@ fun MessagesScreen(
                             if (!isMine) {
                                 Box(
                                     modifier = Modifier
-                                        .clickable(enabled = msg.senderId.isNotBlank()) { onAuthorClick(msg.senderId) }
+                                        .clickable(enabled = msg.senderId.isNotBlank()) { openSenderPreview() }
                                 ) {
                                     WriterAvatar(
                                         displayName = senderDisplay,
@@ -762,17 +785,14 @@ fun MessagesScreen(
                             Column(
                                 horizontalAlignment = if (isMine) Alignment.End else Alignment.Start
                             ) {
-                                // Show sender name & @username above incoming / group messages
-                                if (!isMine || isGroup) {
-                                    Text(
-                                        text = if (senderUsername.isNotBlank()) "$senderDisplay • @$senderUsername" else senderDisplay,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = LavenderAccent,
-                                        modifier = Modifier
-                                            .padding(horizontal = 4.dp, vertical = 2.dp)
-                                            .clickable(enabled = msg.senderId.isNotBlank()) { onAuthorClick(msg.senderId) }
-                                    )
-                                }
+                                Text(
+                                    text = if (senderUsername.isNotBlank()) "$senderDisplay • @$senderUsername" else senderDisplay,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = LavenderAccent,
+                                    modifier = Modifier
+                                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                                        .clickable(enabled = msg.senderId.isNotBlank()) { openSenderPreview() }
+                                )
 
                                 Surface(
                                     modifier = Modifier
@@ -1057,6 +1077,21 @@ fun MessagesScreen(
                                             }
                                         }
                                     }
+                                }
+                            }
+                            if (isMine) {
+                                Spacer(Modifier.width(8.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .clickable(enabled = msg.senderId.isNotBlank()) { openSenderPreview() }
+                                ) {
+                                    WriterAvatar(
+                                        displayName = senderDisplay,
+                                        avatarKey = msg.senderAvatarKey.ifBlank { senderProfile?.avatarKey ?: "quill_navy" },
+                                        avatarData = msg.senderAvatarData ?: senderProfile?.avatarData,
+                                        sizeDp = 28,
+                                        isOnline = true
+                                    )
                                 }
                             }
                         }
@@ -1630,6 +1665,90 @@ fun MessagesScreen(
                     }
                 },
                 confirmButton = { TextButton(onClick = { previewSharedMsg = null }) { Text("Close") } }
+            )
+        }
+
+        profilePreviewUser?.let { preview ->
+            val previewOnline = preview.userId in onlineWriterIds || preview.isCurrentlyOnline()
+            val previewBadge = preview.badgeTier()
+            AlertDialog(
+                onDismissRequest = { profilePreviewUser = null },
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        WriterAvatar(
+                            displayName = preview.displayName,
+                            avatarKey = preview.avatarKey,
+                            avatarData = preview.avatarData,
+                            sizeDp = 50,
+                            isOnline = previewOnline
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = preview.displayName.ifBlank { "ANGELRYN Writer" },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (previewBadge != com.example.data.VerifiedBadgeTier.NONE) {
+                                    VerifiedBadgeIcon(tier = previewBadge, sizeDp = 15)
+                                }
+                            }
+                            if (preview.username.isNotBlank()) {
+                                Text("@${preview.username}", style = MaterialTheme.typography.labelMedium, color = LavenderAccent)
+                            }
+                            Text(
+                                text = if (previewOnline) "Active now" else preview.lastSeenLabel(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (previewOnline) EmeraldSuccess else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (preview.nickname.isNotBlank()) {
+                            Text("Nickname: ${preview.nickname}", style = MaterialTheme.typography.labelMedium, color = LiteraryGold)
+                        }
+                        Text(
+                            text = preview.bio.ifBlank { "Poet and storyteller on ANGELRYN." },
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("Favorite Genre: ${preview.favoriteCategory.ifBlank { "Filipino Poetry" }}", style = MaterialTheme.typography.labelMedium)
+                                if (preview.location.isNotBlank()) {
+                                    Text("Location: ${preview.location}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Text(
+                                    text = "${preview.followersCount} Followers • ${preview.poemsCount} Poems • ${preview.booksCount} Books",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = LavenderAccent
+                                )
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            val targetUid = preview.userId
+                            profilePreviewUser = null
+                            if (targetUid.isNotBlank()) onAuthorClick(targetUid)
+                        },
+                        modifier = Modifier.testTag("messenger_view_full_profile_button")
+                    ) {
+                        Text("VIEW FULL PROFILE")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { profilePreviewUser = null }) { Text("Close") }
+                }
             )
         }
         return
