@@ -53,6 +53,67 @@ export function subscribeFeaturedGroups(cb: (groups: Conversation[]) => void): U
   });
 }
 
+export function subscribePublicCommunities(cb: (groups: Conversation[]) => void): Unsubscribe {
+  if (!db) return () => undefined;
+  const q = query(
+    collection(db, 'conversations'),
+    where('inviteCode', '!=', ''),
+    limit(40)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => ({ ...(d.data() as Omit<Conversation, 'id'>), id: d.id }))
+        .filter((c) => c.conversationType === 'GROUP' && Boolean(c.inviteCode));
+      list.sort((a, b) => {
+        if (Boolean(a.featuredGroup) !== Boolean(b.featuredGroup)) return a.featuredGroup ? -1 : 1;
+        return b.participantIds.length - a.participantIds.length;
+      });
+      cb(list);
+    },
+    () => cb([])
+  );
+}
+
+export async function fetchCommunityByInviteCode(code: string): Promise<Conversation | null> {
+  if (!db || !code.trim()) return null;
+  const cleanCode = code.trim().toUpperCase();
+  const q = query(collection(db, 'conversations'), where('inviteCode', '==', cleanCode), limit(1));
+  const snap = await getDocs(q);
+  if (snap.empty) return null;
+  const d = snap.docs[0];
+  return { ...(d.data() as Omit<Conversation, 'id'>), id: d.id };
+}
+
+export async function fetchConversationById(conversationId: string): Promise<Conversation | null> {
+  if (!db || !conversationId) return null;
+  const snap = await getDoc(doc(db, 'conversations', conversationId)).catch(() => null);
+  return snap && snap.exists()
+    ? { ...(snap.data() as Omit<Conversation, 'id'>), id: snap.id }
+    : null;
+}
+
+export async function inviteWriterToCommunity(
+  sender: UserProfile,
+  conv: Conversation,
+  target: UserProfile
+): Promise<void> {
+  if (!db || target.userId === sender.userId) return;
+  await emitNotification({
+    recipientId: target.userId,
+    actorId: sender.userId,
+    actorName: sender.displayName,
+    actorUsername: sender.username,
+    actorAvatarKey: sender.avatarKey,
+    actorAvatarData: sender.avatarData,
+    type: 'GROUP_INVITE',
+    message: `invited you to join "${conv.groupName || 'ANGELRYN Community'}"`,
+    targetId: conv.id,
+    secondaryTargetId: conv.inviteCode,
+  });
+}
+
 export async function openOrCreateDirectConversation(
   me: UserProfile,
   target: UserProfile
@@ -121,6 +182,24 @@ export async function createGroupConversation(
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
+  await Promise.all(
+    memberUsers
+      .filter((m) => m.userId !== creator.userId)
+      .map((m) =>
+        emitNotification({
+          recipientId: m.userId,
+          actorId: creator.userId,
+          actorName: creator.displayName,
+          actorUsername: creator.username,
+          actorAvatarKey: creator.avatarKey,
+          actorAvatarData: creator.avatarData,
+          type: 'GROUP_INVITE',
+          message: `added you to the community "${groupName.trim()}"`,
+          targetId: ref.id,
+          secondaryTargetId: inviteCode,
+        }).catch(() => undefined)
+      )
+  );
   return ref.id;
 }
 

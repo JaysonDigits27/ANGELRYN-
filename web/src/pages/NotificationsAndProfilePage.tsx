@@ -118,7 +118,7 @@ export const NotificationsPage: React.FC<{
                     {n.actorUsername && (
                       <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>@{n.actorUsername}</span>
                     )}
-                    <span className="badge-tag badge-blue">{n.type}</span>
+                    <span className="badge-tag badge-blue">{n.type.replace(/_/g, ' ')}</span>
                   </div>
                   <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
                     {formatDateTime(n.createdAt)}
@@ -377,6 +377,12 @@ export const ProfilePage: React.FC<{
               currentUser={currentUser}
               isBookmarked={bookmarks.some((b) => b.postId === p.id)}
               isFollowing={isFollowing}
+              friendStatus={isFriend ? 'FRIENDS' : requestPending ? 'PENDING' : 'NONE'}
+              onAddFriend={async (target) => {
+                if (!currentUser) return;
+                await sendFriendRequest(currentUser, target);
+                onToast('Friend request sent!');
+              }}
               onOpenComments={onOpenComments}
               onAuthorClick={onAuthorClick}
               onFounderBadgeClick={onFounderBadgeClick}

@@ -3,7 +3,10 @@ import {
   Award,
   Bell,
   BookOpen,
+  ChevronDown,
+  ChevronUp,
   Compass,
+  Download,
   Feather,
   Flame,
   HelpCircle,
@@ -21,9 +24,9 @@ import {
   Video,
   X,
 } from 'lucide-react';
-import { APP_TAGLINE, BRAND_IDENTITY, type UserProfile } from '../types/models';
+import { APP_TAGLINE, type UserProfile } from '../types/models';
 import { CircularMessengerIcon } from './CircularMessengerIcon';
-import { PwaInstallBanner, WriterAvatar } from './SharedUi';
+import { SiteFooter, WriterAvatar } from './SharedUi';
 
 export type NavRoute =
   | 'home'
@@ -49,13 +52,14 @@ interface LayoutProps {
   onNavigate: (r: NavRoute) => void;
   currentUser: UserProfile | null;
   isAdmin: boolean;
-  isFirebaseConfigured: boolean;
   unreadMessagesCount: number;
   unreadNotificationsCount: number;
   founderHelpUnreadCount: number;
   searchQuery: string;
   onSearchChange: (q: string) => void;
-  onSignIn: () => void;
+  onOpenSignInModal: () => void;
+  onOpenGetAppModal: () => void;
+  onOpenFounderCard: () => void;
   onOpenCompose: () => void;
   onOpenProfileSelf: () => void;
   children: React.ReactNode;
@@ -66,18 +70,20 @@ export const Layout: React.FC<LayoutProps> = ({
   onNavigate,
   currentUser,
   isAdmin,
-  isFirebaseConfigured,
   unreadMessagesCount,
   unreadNotificationsCount,
   founderHelpUnreadCount,
   searchQuery,
   onSearchChange,
-  onSignIn,
+  onOpenSignInModal,
+  onOpenGetAppModal,
+  onOpenFounderCard,
   onOpenCompose,
   onOpenProfileSelf,
   children,
 }) => {
   const [hubOpen, setHubOpen] = useState(false);
+  const [toolsExpanded, setToolsExpanded] = useState(false);
 
   const primaryNav: { id: NavRoute; label: string; icon: React.ReactNode; badge?: number }[] = [
     { id: 'home', label: 'Home', icon: <Home size={19} /> },
@@ -125,7 +131,7 @@ export const Layout: React.FC<LayoutProps> = ({
 
   return (
     <div className="app-shell">
-      {/* Desktop Left Sidebar */}
+      {/* Clean Desktop Left Sidebar */}
       <aside className="sidebar" aria-label="Primary Sidebar Navigation">
         <div
           className="brand-lockup"
@@ -157,44 +163,57 @@ export const Layout: React.FC<LayoutProps> = ({
           </button>
         ))}
 
-        <div style={{ margin: '10px 8px 4px', fontSize: '0.72rem', textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--text-muted)' }}>
-          Studio & Community
-        </div>
+        {/* Collapsible More Tools drawer so sidebar never feels cluttered */}
+        <button
+          type="button"
+          className="nav-item"
+          onClick={() => setToolsExpanded(!toolsExpanded)}
+          style={{ marginTop: 6, color: 'var(--gold)', justifyContent: 'space-between' }}
+        >
+          <span style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <Sparkles size={17} /> Studio & Tools
+          </span>
+          {toolsExpanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+        </button>
 
-        {secondaryNav.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            className={`nav-item ${route === item.id ? 'active' : ''}`}
-            onClick={() => onNavigate(item.id)}
-          >
-            {item.icon}
-            <span>{item.label}</span>
-            {Boolean(item.badge && item.badge > 0) && (
-              <span className="nav-badge">{item.badge}</span>
-            )}
+        {(toolsExpanded || secondaryNav.some((s) => s.id === route)) &&
+          secondaryNav.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={`nav-item ${route === item.id ? 'active' : ''}`}
+              onClick={() => onNavigate(item.id)}
+              style={{ paddingLeft: 20, fontSize: '0.88rem' }}
+            >
+              {item.icon}
+              <span>{item.label}</span>
+              {Boolean(item.badge && item.badge > 0) && (
+                <span className="nav-badge">{item.badge}</span>
+              )}
+            </button>
+          ))}
+
+        <div style={{ marginTop: 'auto', paddingTop: 12, borderTop: '1px solid var(--border-subtle)', display: 'grid', gap: 8 }}>
+          <button type="button" className="btn btn-outline" style={{ width: '100%', fontSize: '0.82rem' }} onClick={onOpenGetAppModal}>
+            <Download size={15} /> Get Desktop / Mobile App
           </button>
-        ))}
-
-        <div style={{ marginTop: 'auto', paddingTop: 14, borderTop: '1px solid var(--border-subtle)', fontSize: '0.74rem', color: 'var(--text-muted)' }}>
-          🇵🇭 {BRAND_IDENTITY} Literary Sanctuary
         </div>
       </aside>
 
       {/* Main Content */}
       <div className="main-area">
         <header className="topbar">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 0 }}>
             <button
               type="button"
-              className="btn btn-ghost"
+              className="btn btn-ghost mobile-only-btn"
               onClick={() => setHubOpen(true)}
               aria-label="Open Navigation Menu"
             >
               <Menu size={20} />
             </button>
             <div className="search-box">
-              <Search size={16} color="var(--text-muted)" />
+              <Search size={16} color="var(--text-muted)" style={{ flexShrink: 0 }} />
               <input
                 value={searchQuery}
                 onChange={(e) => {
@@ -203,13 +222,13 @@ export const Layout: React.FC<LayoutProps> = ({
                     onNavigate('discover');
                   }
                 }}
-                placeholder="Search poems, writers, books, or tags..."
+                placeholder="Search poems, writers, books..."
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => onSearchChange('')}
-                  style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}
+                  style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: 0 }}
                   aria-label="Clear search"
                 >
                   <X size={15} />
@@ -218,12 +237,12 @@ export const Layout: React.FC<LayoutProps> = ({
             </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
             {currentUser ? (
               <>
                 <button type="button" className="btn btn-primary" onClick={onOpenCompose}>
                   <PenSquare size={16} />
-                  <span>Write</span>
+                  <span className="hide-mobile">Write</span>
                 </button>
                 <button
                   type="button"
@@ -260,22 +279,30 @@ export const Layout: React.FC<LayoutProps> = ({
                 />
               </>
             ) : (
-              <button
-                type="button"
-                className="btn btn-gold"
-                onClick={onSignIn}
-                disabled={!isFirebaseConfigured}
-              >
-                <LogIn size={16} />
-                <span>Sign in with Google</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  className="btn btn-ghost hide-mobile"
+                  onClick={onOpenGetAppModal}
+                >
+                  <Download size={16} /> App
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-gold"
+                  onClick={onOpenSignInModal}
+                >
+                  <LogIn size={16} />
+                  <span>Sign in</span>
+                </button>
+              </>
             )}
           </div>
         </header>
 
         <main className="content-wrap">
-          <PwaInstallBanner />
           {children}
+          <SiteFooter onOpenGetApp={onOpenGetAppModal} onOpenFounder={onOpenFounderCard} />
         </main>
       </div>
 
@@ -306,7 +333,7 @@ export const Layout: React.FC<LayoutProps> = ({
         })}
       </nav>
 
-      {/* Quick Hub Modal Drawer (useful on mobile & quick jump on desktop) */}
+      {/* Mobile & Quick Menu Drawer */}
       {hubOpen && (
         <div className="modal-backdrop" onClick={() => setHubOpen(false)}>
           <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
@@ -314,7 +341,7 @@ export const Layout: React.FC<LayoutProps> = ({
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                 <img src="/images/img_angelryn_icon_fg.jpg" alt="ANGELRYN" className="brand-logo" />
                 <div>
-                  <h3 className="font-serif" style={{ margin: 0 }}>ANGELRYN Navigation</h3>
+                  <h3 className="font-serif" style={{ margin: 0 }}>ANGELRYN Menu</h3>
                   <p style={{ margin: 0, fontSize: '0.78rem', color: 'var(--gold)' }}>{APP_TAGLINE}</p>
                 </div>
               </div>
@@ -343,6 +370,17 @@ export const Layout: React.FC<LayoutProps> = ({
                 </button>
               ))}
             </div>
+            <button
+              type="button"
+              className="btn btn-outline"
+              style={{ width: '100%', marginTop: 14 }}
+              onClick={() => {
+                setHubOpen(false);
+                onOpenGetAppModal();
+              }}
+            >
+              <Download size={16} /> Download / Install App
+            </button>
           </div>
         </div>
       )}

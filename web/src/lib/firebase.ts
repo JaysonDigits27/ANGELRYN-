@@ -84,8 +84,8 @@ export function isSafeExternalUrl(raw?: string | null): boolean {
 
 export async function fileToCompressedImageDataUrl(
   file: File,
-  maxDimension = 760,
-  maxBase64Length = 240_000
+  maxDimension = 960,
+  maxBase64Length = 340_000
 ): Promise<string> {
   const imgUrl = URL.createObjectURL(file);
   try {
@@ -106,7 +106,7 @@ export async function fileToCompressedImageDataUrl(
     if (!ctx) throw new Error('Canvas not supported');
     ctx.drawImage(img, 0, 0, w, h);
 
-    for (const quality of [0.82, 0.68, 0.54, 0.4, 0.28]) {
+    for (const quality of [0.85, 0.72, 0.58, 0.44, 0.3]) {
       const out = canvas.toDataURL('image/jpeg', quality);
       if (out.length <= maxBase64Length) return out;
     }
@@ -114,6 +114,47 @@ export async function fileToCompressedImageDataUrl(
   } finally {
     URL.revokeObjectURL(imgUrl);
   }
+}
+
+export async function readPostVideoAttachment(
+  file: File
+): Promise<{ mediaData: string; durationSec: number }> {
+  if (!file.type.startsWith('video/')) {
+    throw new Error('Please choose a valid video file (.mp4 or .webm).');
+  }
+  if (file.size > 460_000) {
+    throw new Error(
+      'Short clip uploads are capped at 460 KB for instant sync, or paste a direct MP4 video link below.'
+    );
+  }
+
+  const videoUrl = URL.createObjectURL(file);
+  let durationSec = 0;
+  try {
+    durationSec = await new Promise<number>((resolve) => {
+      const vid = document.createElement('video');
+      vid.preload = 'metadata';
+      vid.onloadedmetadata = () => {
+        const d = Number.isFinite(vid.duration) ? Math.round(vid.duration) : 0;
+        resolve(Math.max(0, Math.min(3600, d)));
+      };
+      vid.onerror = () => resolve(0);
+      vid.src = videoUrl;
+    });
+  } finally {
+    URL.revokeObjectURL(videoUrl);
+  }
+
+  const mediaData = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ''));
+    reader.onerror = () => reject(new Error('Could not read video file.'));
+    reader.readAsDataURL(file);
+  });
+  if (mediaData.length > 640_000) {
+    throw new Error('Encoded video clip exceeds 640 KB limit; use a shorter clip or paste a video URL.');
+  }
+  return { mediaData, durationSec };
 }
 
 export async function fileToGenericDataUrl(

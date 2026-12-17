@@ -611,8 +611,9 @@ export const NglWhispersPage: React.FC<{
   currentUser: UserProfile | null;
   writers: UserProfile[];
   inbox: AnonymousMessage[];
+  highlightWhisperId?: string | null;
   onToast: (msg: string) => void;
-}> = ({ currentUser, writers, inbox, onToast }) => {
+}> = ({ currentUser, writers, inbox, highlightWhisperId, onToast }) => {
   const [recipientId, setRecipientId] = useState('');
   const [whisperText, setWhisperText] = useState('');
   const [consentReveal, setConsentReveal] = useState(false);
@@ -681,10 +682,21 @@ export const NglWhispersPage: React.FC<{
       <div style={{ display: 'grid', gap: 10 }}>
         {inbox
           .filter((m) => !m.blocked)
-          .map((m) => (
-            <div key={m.id} className="card-compact" style={{ display: 'grid', gap: 8 }}>
+          .map((m) => {
+            const isHighlighted = highlightWhisperId === m.id;
+            return (
+            <div
+              key={m.id}
+              className="card-compact"
+              style={{
+                display: 'grid',
+                gap: 8,
+                borderColor: isHighlighted ? 'var(--gold)' : undefined,
+                background: isHighlighted ? 'rgba(242,201,110,0.14)' : undefined,
+              }}
+            >
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.76rem', color: 'var(--text-muted)' }}>
-                <span><Lock size={12} /> Anonymous Whisper</span>
+                <span><Lock size={12} /> Anonymous Whisper {isHighlighted ? '• Opened' : ''}</span>
                 <span>{formatDateTime(m.createdAt)}</span>
               </div>
               <p className="font-literary" style={{ margin: 0, fontSize: '1rem' }}>“{m.messageText}”</p>
@@ -731,7 +743,8 @@ export const NglWhispersPage: React.FC<{
                 </button>
               </div>
             </div>
-          ))}
+            );
+          })}
       </div>
     </div>
   );

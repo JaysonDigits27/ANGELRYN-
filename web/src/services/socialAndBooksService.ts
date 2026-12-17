@@ -244,6 +244,26 @@ export function subscribeMyPosts(uid: string, cb: (posts: Post[]) => void): Unsu
   });
 }
 
+export async function fetchPostById(postId: string): Promise<Post | null> {
+  if (!db || !postId) return null;
+  const snap = await getDoc(doc(db, 'posts', postId)).catch(() => null);
+  return snap && snap.exists() ? { ...(snap.data() as Omit<Post, 'id'>), id: snap.id } : null;
+}
+
+export async function fetchUserProfileById(userId: string): Promise<UserProfile | null> {
+  if (!db || !userId) return null;
+  const snap = await getDoc(doc(db, 'users', userId)).catch(() => null);
+  return snap && snap.exists()
+    ? { ...(snap.data() as Omit<UserProfile, 'id'>), id: snap.id }
+    : null;
+}
+
+export async function fetchBookById(bookId: string): Promise<Book | null> {
+  if (!db || !bookId) return null;
+  const snap = await getDoc(doc(db, 'books', bookId)).catch(() => null);
+  return snap && snap.exists() ? { ...(snap.data() as Omit<Book, 'id'>), id: snap.id } : null;
+}
+
 export function subscribeLikedPosts(uid: string, cb: (items: LikedPostItem[]) => void): Unsubscribe {
   if (!db) return () => undefined;
   return onSnapshot(collection(db, 'users', uid, 'liked_posts'), (snap) => {
@@ -515,6 +535,78 @@ export async function incrementPostShare(postId: string): Promise<void> {
     sharesCount: increment(1),
     updatedAt: serverTimestamp(),
   }).catch(() => undefined);
+}
+
+export async function repostPost(
+  user: UserProfile,
+  originalPost: Post,
+  commentary = ''
+): Promise<string> {
+  if (!db) throw new Error('Database not configured');
+  const rootPostId = originalPost.repostedFromPostId || originalPost.id;
+  const rootAuthorId = originalPost.repostedFromAuthorId || originalPost.authorId;
+  const rootAuthorName = originalPost.repostedFromAuthorName || originalPost.authorName;
+  const rootAuthorUsername =
+    originalPost.repostedFromAuthorUsername || originalPost.authorUsername;
+  const rootTitle = originalPost.repostedFromTitle ?? originalPost.title;
+  const rootBody = originalPost.repostedFromBody ?? originalPost.body;
+
+  const note = commentary.trim();
+  const displayBody = (note || rootBody || rootTitle || 'Shared literary post').slice(0, 10000);
+
+  const ref = await addDoc(
+    collection(db, 'posts'),
+    cleanObj({
+      authorId: user.userId,
+      authorName: user.displayName.slice(0, 80),
+      authorUsername: user.username.slice(0, 40),
+      authorAvatarKey: user.avatarKey || 'quill_navy',
+      postType: originalPost.postType || 'THOUGHT',
+      category: originalPost.category || 'Love Poems',
+      title: note ? '' : (rootTitle || '').slice(0, 160),
+      body: displayBody,
+      quoteBackground: originalPost.quoteBackground || 'midnight_navy',
+      quoteFontStyle: originalPost.quoteFontStyle || 'SERIF',
+      mediaType: originalPost.mediaType || 'NONE',
+      mediaData: originalPost.mediaData,
+      mediaUri: originalPost.mediaUri,
+      videoDurationSec: originalPost.videoDurationSec ?? 0,
+      hashtags: (originalPost.hashtags ?? []).slice(0, 10),
+      repostedFromPostId: rootPostId.slice(0, 128),
+      repostedFromAuthorId: rootAuthorId.slice(0, 128),
+      repostedFromAuthorName: rootAuthorName.slice(0, 80),
+      repostedFromAuthorUsername: rootAuthorUsername.slice(0, 40),
+      repostedFromTitle: (rootTitle || '').slice(0, 160),
+      repostedFromBody: (rootBody || '').slice(0, 6000),
+      aiAssisted: Boolean(originalPost.aiAssisted),
+      visibility: 'PUBLIC',
+      featured: false,
+      likesCount: 0,
+      commentsCount: 0,
+      sharesCount: 0,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  await incrementPostShare(originalPost.id);
+  if (rootAuthorId && rootAuthorId !== user.userId) {
+    await emitNotification({
+      recipientId: rootAuthorId,
+      actorId: user.userId,
+      actorName: user.displayName,
+      actorUsername: user.username,
+      actorAvatarKey: user.avatarKey,
+      actorAvatarData: user.avatarData,
+      type: 'REPOST',
+      message: note
+        ? `reposted your work: "${note.slice(0, 80)}"`
+        : `reposted "${rootTitle || rootBody.slice(0, 50)}"`,
+      targetId: ref.id,
+      secondaryTargetId: rootPostId,
+    }).catch(() => undefined);
+  }
+  return ref.id;
 }
 
 export function subscribePostComments(postId: string, cb: (comments: PostComment[]) => void): Unsubscribe {

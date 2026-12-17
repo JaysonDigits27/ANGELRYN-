@@ -303,9 +303,8 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
 
-export const PwaInstallBanner: React.FC = () => {
+export const GetAppModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
-  const [showGuide, setShowGuide] = useState(false);
 
   useEffect(() => {
     const handler = (e: Event) => {
@@ -321,81 +320,156 @@ export const PwaInstallBanner: React.FC = () => {
       await deferredPrompt.prompt();
       await deferredPrompt.userChoice;
       setDeferredPrompt(null);
-    } else {
-      setShowGuide(true);
+      onClose();
     }
   };
 
   return (
-    <>
-      <div
-        className="card-compact"
-        style={{
-          background: 'linear-gradient(135deg, rgba(203,180,246,0.14), rgba(242,201,110,0.12))',
-          borderColor: 'var(--border-strong)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 14,
-          flexWrap: 'wrap',
-          marginBottom: 16,
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <Sparkles size={20} color="var(--gold)" />
-          <div>
-            <strong style={{ fontSize: '0.92rem' }}>
-              Install ANGELRYN on Computer, Laptop, or Phone
-            </strong>
-            <p style={{ margin: '2px 0 0', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-              Synced in real time with the Android app via Firebase Firestore — no Google Play Store required.
-            </p>
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-panel" style={{ maxWidth: 520 }} onClick={(e) => e.stopPropagation()}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <img src="/images/img_angelryn_icon_fg.jpg" alt="ANGELRYN" style={{ width: 38, height: 38, borderRadius: 10 }} />
+            <div>
+              <h3 className="font-serif" style={{ margin: 0 }}>Download ANGELRYN App</h3>
+              <p style={{ margin: 0, fontSize: '0.78rem', color: 'var(--gold)' }}>Enjoy on web first, or install anytime</p>
+            </div>
           </div>
-        </div>
-        <div style={{ display: 'flex', gap: 8 }}>
-          <button type="button" className="btn btn-gold" onClick={handleInstall}>
-            <Download size={16} />
-            {deferredPrompt ? 'Install Web App' : 'How to Install App'}
+          <button type="button" className="btn btn-ghost" onClick={onClose} aria-label="Close">
+            <X size={18} />
           </button>
         </div>
-      </div>
 
-      {showGuide && (
-        <div className="modal-backdrop" onClick={() => setShowGuide(false)}>
-          <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-              <h3 className="font-serif" style={{ margin: 0 }}>Install ANGELRYN Desktop & Mobile App</h3>
-              <button type="button" className="btn btn-ghost" onClick={() => setShowGuide(false)}>
-                <X size={18} />
-              </button>
-            </div>
-            <div style={{ display: 'grid', gap: 12, fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
-              <div className="card-compact">
-                <strong style={{ color: 'var(--gold)' }}>Windows / Mac / Laptop (Chrome or Edge)</strong>
-                <p style={{ margin: '6px 0 0' }}>
-                  Click the <strong>Install ANGELRYN</strong> icon in the browser address bar (top-right) or open browser menu → <em>Cast, save, and share → Install page as app</em>.
-                </p>
-              </div>
-              <div className="card-compact">
-                <strong style={{ color: 'var(--lavender)' }}>Android Phone (Chrome)</strong>
-                <p style={{ margin: '6px 0 0' }}>
-                  Tap Chrome menu (⋮) → <strong>Add to Home screen / Install app</strong> for full-screen standalone launch, or install the official signed Android APK.
-                </p>
-              </div>
-              <div className="card-compact">
-                <strong style={{ color: 'var(--rose)' }}>iPhone / iPad (Safari)</strong>
-                <p style={{ margin: '6px 0 0' }}>
-                  Tap the <strong>Share</strong> icon → <strong>Add to Home Screen</strong>.
-                </p>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.82rem', color: 'var(--text-muted)' }}>
-                <ShieldCheck size={16} color="var(--emerald)" />
-                Your posts, Messenger chats, books, NGL inbox, and badges sync automatically between Web and Android.
-              </div>
-            </div>
+        <p style={{ margin: '0 0 14px', fontSize: '0.9rem', color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+          You can freely read, write, and explore ANGELRYN right here in your browser. Whenever you are ready for an app-like experience on your laptop, computer, or phone:
+        </p>
+
+        {deferredPrompt && (
+          <button type="button" className="btn btn-gold" style={{ width: '100%', marginBottom: 14 }} onClick={handleInstall}>
+            <Download size={16} /> One-Click Install ANGELRYN App Now
+          </button>
+        )}
+
+        <div style={{ display: 'grid', gap: 10, fontSize: '0.88rem', color: 'var(--text-secondary)' }}>
+          <div className="card-compact">
+            <strong style={{ color: 'var(--gold)' }}>Laptop & Desktop (Chrome / Edge)</strong>
+            <p style={{ margin: '4px 0 0' }}>
+              Click the <strong>Install icon</strong> on the right side of the address bar, or open menu → <em>Save and share → Install ANGELRYN</em>.
+            </p>
+          </div>
+          <div className="card-compact">
+            <strong style={{ color: 'var(--lavender)' }}>Android Mobile</strong>
+            <p style={{ margin: '4px 0 0' }}>
+              Tap Chrome menu (⋮) → <strong>Add to Home screen / Install app</strong> for full-screen standalone launch synced with your Android profile.
+            </p>
+          </div>
+          <div className="card-compact">
+            <strong style={{ color: 'var(--rose)' }}>iPhone & iPad (Safari)</strong>
+            <p style={{ margin: '4px 0 0' }}>
+              Tap <strong>Share</strong> → <strong>Add to Home Screen</strong>.
+            </p>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: 4 }}>
+            <ShieldCheck size={16} color="var(--emerald)" />
+            Same account & live Firestore database across Android and Web.
           </div>
         </div>
-      )}
-    </>
+      </div>
+    </div>
   );
 };
+
+export const AuthWelcomeModal: React.FC<{
+  isFirebaseConfigured: boolean;
+  onContinueWithGoogle: () => Promise<void>;
+  onClose: () => void;
+}> = ({ isFirebaseConfigured, onContinueWithGoogle, onClose }) => {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-panel" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+          <span className="badge-tag badge-gold">
+            <Sparkles size={13} /> Welcome to ANGELRYN
+          </span>
+          <button type="button" className="btn btn-ghost" onClick={onClose} aria-label="Close">
+            <X size={18} />
+          </button>
+        </div>
+
+        <div style={{ textAlign: 'center', marginBottom: 18 }}>
+          <img
+            src="/images/img_angelryn_icon_fg.jpg"
+            alt="ANGELRYN"
+            style={{ width: 64, height: 64, borderRadius: 16, marginBottom: 10, border: '1px solid var(--border-strong)' }}
+          />
+          <h2 className="font-serif" style={{ margin: '0 0 6px' }}>Where Words Find Their Way.</h2>
+          <p style={{ margin: 0, fontSize: '0.88rem', color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+            Sign in seamlessly with Google to publish poems, sync your Messenger & Bookshelf with Android, and save your literary highlights.
+          </p>
+        </div>
+
+        <div className="card-compact" style={{ display: 'grid', gap: 6, fontSize: '0.84rem', color: 'var(--text-secondary)', marginBottom: 16 }}>
+          <div>✓ Instant sync with the ANGELRYN Android app</div>
+          <div>✓ Publish poems, Quote Cards, and PDF/EPUB books</div>
+          <div>✓ Real-time Messenger circles, NGL whispers & AI Angel</div>
+        </div>
+
+        {err && (
+          <div style={{ fontSize: '0.82rem', color: 'var(--danger)', marginBottom: 10, textAlign: 'center' }}>
+            {err}
+          </div>
+        )}
+
+        <button
+          type="button"
+          className="btn btn-gold"
+          style={{ width: '100%' }}
+          disabled={busy || !isFirebaseConfigured}
+          onClick={async () => {
+            setBusy(true);
+            setErr(null);
+            try {
+              await onContinueWithGoogle();
+              onClose();
+            } catch (e: unknown) {
+              setErr((e as Error).message || 'Could not complete sign in.');
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          {busy ? 'Signing in...' : isFirebaseConfigured ? 'Continue with Google' : 'Live Sync Connecting Soon'}
+        </button>
+
+        {!isFirebaseConfigured && (
+          <p style={{ margin: '10px 0 0', fontSize: '0.78rem', color: 'var(--text-muted)', textAlign: 'center' }}>
+            You can freely browse featured poetry, Quote Studio, Writers Directory, and free classics while web sign-in keys are being finalized.
+          </p>
+        )}
+      </div>
+    </div>
+  );
+};
+
+export const SiteFooter: React.FC<{
+  onOpenGetApp: () => void;
+  onOpenFounder: () => void;
+}> = ({ onOpenGetApp, onOpenFounder }) => (
+  <footer className="site-footer">
+    <div>
+      <strong style={{ color: 'var(--text-primary)' }}>ANGELRYN</strong> • Gawang Pinoy Literary Sanctuary
+    </div>
+    <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'center' }}>
+      <button type="button" className="btn btn-ghost" style={{ padding: '4px 8px', fontSize: '0.8rem' }} onClick={onOpenFounder}>
+        About Founder
+      </button>
+      <button type="button" className="btn btn-outline" style={{ minHeight: 34, padding: '5px 12px', fontSize: '0.8rem' }} onClick={onOpenGetApp}>
+        <Download size={14} /> Download / Install App
+      </button>
+    </div>
+  </footer>
+);
+

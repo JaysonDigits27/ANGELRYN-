@@ -142,7 +142,7 @@ service cloud.firestore {
              (!('actorAvatarKey' in data) || (data.actorAvatarKey is string && data.actorAvatarKey.size() <= 60)) &&
              (!('actorAvatarData' in data) || (data.actorAvatarData is string && data.actorAvatarData.size() <= 200000)) &&
              data.type in [
-               'FOLLOW', 'LIKE', 'COMMENT', 'REPLY', 'BOOK_REVIEW', 'MENTION',
+               'FOLLOW', 'LIKE', 'COMMENT', 'REPLY', 'REPOST', 'BOOK_REVIEW', 'MENTION',
                'CHALLENGE', 'FRIEND_REQUEST', 'FRIEND_ACCEPT', 'MESSAGE',
                'ANONYMOUS_MESSAGE', 'VERIFICATION', 'GROUP_INVITE', 'GROUP_EVENT',
                'POEM_PERMISSION', 'ADMIN_NOTICE', 'HELP_SUPPORT'
@@ -175,13 +175,19 @@ service cloud.firestore {
              data.quoteBackground is string && data.quoteBackground.size() <= 60 &&
              data.quoteFontStyle is string && data.quoteFontStyle.size() <= 60 &&
              data.mediaType in ['NONE', 'IMAGE', 'VIDEO'] &&
-             (!('mediaData' in data) || (data.mediaData is string && data.mediaData.size() <= 300000)) &&
+             (!('mediaData' in data) || (data.mediaData is string && data.mediaData.size() <= 650000)) &&
              (!('mediaUri' in data) || (data.mediaUri is string && data.mediaUri.size() <= 1000)) &&
              data.videoDurationSec is int && data.videoDurationSec >= 0 && data.videoDurationSec <= 3600 &&
              isValidStringList(data.hashtags, 10) &&
              (!('challengeId' in data) || (data.challengeId is string && data.challengeId.size() <= 128)) &&
              (!('bookId' in data) || (data.bookId is string && data.bookId.size() <= 128)) &&
              (!('bookTitle' in data) || (data.bookTitle is string && data.bookTitle.size() <= 160)) &&
+             (!('repostedFromPostId' in data) || (data.repostedFromPostId is string && data.repostedFromPostId.size() <= 128)) &&
+             (!('repostedFromAuthorId' in data) || (data.repostedFromAuthorId is string && data.repostedFromAuthorId.size() <= 128)) &&
+             (!('repostedFromAuthorName' in data) || (data.repostedFromAuthorName is string && data.repostedFromAuthorName.size() <= 80)) &&
+             (!('repostedFromAuthorUsername' in data) || (data.repostedFromAuthorUsername is string && data.repostedFromAuthorUsername.size() <= 40)) &&
+             (!('repostedFromTitle' in data) || (data.repostedFromTitle is string && data.repostedFromTitle.size() <= 160)) &&
+             (!('repostedFromBody' in data) || (data.repostedFromBody is string && data.repostedFromBody.size() <= 6000)) &&
              data.aiAssisted is bool &&
              data.visibility in ['PUBLIC', 'PRIVATE', 'FOLLOWERS', 'HIDDEN'] &&
              data.featured is bool &&
@@ -281,6 +287,7 @@ service cloud.firestore {
              (!('groupAnnouncement' in data) || (data.groupAnnouncement is string && data.groupAnnouncement.size() <= 500)) &&
              (!('groupAvatarData' in data) || (data.groupAvatarData is string && data.groupAvatarData.size() <= 220000)) &&
              (!('inviteCode' in data) || (data.inviteCode is string && data.inviteCode.size() <= 40)) &&
+             (cType == 'GROUP' || data.get('inviteCode', '') == '') &&
              (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 128)) &&
              (!('adminIds' in data) || isValidStringList(data.adminIds, 50)) &&
              (!('moderatorIds' in data) || isValidStringList(data.moderatorIds, 50)) &&
@@ -818,6 +825,8 @@ service cloud.firestore {
                          'postType', 'category', 'title', 'body', 'quoteBackground',
                          'quoteFontStyle', 'mediaType', 'mediaData', 'mediaUri',
                          'videoDurationSec', 'hashtags', 'challengeId', 'bookId', 'bookTitle',
+                         'repostedFromPostId', 'repostedFromAuthorId', 'repostedFromAuthorName',
+                         'repostedFromAuthorUsername', 'repostedFromTitle', 'repostedFromBody',
                          'aiAssisted', 'visibility', 'featured', 'likesCount',
                          'commentsCount', 'sharesCount', 'createdAt', 'updatedAt'
                        ]) &&
@@ -986,7 +995,7 @@ service cloud.firestore {
       allow list: if isSignedIn() && (
         request.auth.uid in resource.data.participantIds ||
         resource.data.get('featuredGroup', false) == true ||
-        (resource.data.get('conversationType', 'DIRECT') == 'GROUP' && resource.data.get('inviteCode', '') != '') ||
+        resource.data.get('inviteCode', '') != '' ||
         isAdmin()
       );
       allow create: if isSignedIn() && isValidId(conversationId) &&

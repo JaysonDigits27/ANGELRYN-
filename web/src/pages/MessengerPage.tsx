@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
+  ArrowLeft,
   BarChart2,
   Ban,
   BellOff,
   CheckCheck,
+  Copy,
   Edit3,
   FileText,
   Image as ImageIcon,
@@ -27,6 +29,7 @@ import {
   createGroupConversation,
   createGroupPoll,
   editMessengerMessage,
+  inviteWriterToCommunity,
   joinGroupByInviteCode,
   markConversationReadAndTyping,
   openOrCreateDirectConversation,
@@ -62,6 +65,7 @@ export const MessengerPage: React.FC<{
   onSelectConversation: (id: string | null) => void;
   onOpenFullProfile: (userId: string) => void;
   onFounderBadgeClick: () => void;
+  onOpenSignInModal: () => void;
   onToast: (msg: string) => void;
 }> = ({
   currentUser,
@@ -72,9 +76,11 @@ export const MessengerPage: React.FC<{
   onSelectConversation,
   onOpenFullProfile,
   onFounderBadgeClick,
+  onOpenSignInModal,
   onToast,
 }) => {
   const [tab, setTab] = useState<'ALL' | 'GROUPS' | 'ARCHIVED'>('ALL');
+  const [mobileView, setMobileView] = useState<'list' | 'chat'>('list');
   const [msgSearch, setMsgSearch] = useState('');
   const [messages, setMessages] = useState<DirectMessage[]>([]);
   const [polls, setPolls] = useState<GroupPoll[]>([]);
@@ -98,6 +104,10 @@ export const MessengerPage: React.FC<{
     () => conversations.find((c) => c.id === selectedConversationId) || conversations[0] || null,
     [conversations, selectedConversationId]
   );
+
+  useEffect(() => {
+    if (selectedConversationId) setMobileView('chat');
+  }, [selectedConversationId]);
 
   useEffect(() => {
     if (!selectedConv) {
@@ -152,12 +162,15 @@ export const MessengerPage: React.FC<{
 
   if (!currentUser) {
     return (
-      <div className="card" style={{ textAlign: 'center', padding: 36 }}>
-        <CircularMessengerIcon size={40} />
+      <div className="card" style={{ textAlign: 'center', padding: 36, maxWidth: 560, margin: '0 auto' }}>
+        <CircularMessengerIcon size={44} />
         <h2 className="font-serif">ANGELRYN Messenger</h2>
-        <p style={{ color: 'var(--text-secondary)' }}>
+        <p style={{ color: 'var(--text-secondary)', marginBottom: 18 }}>
           Sign in with Google to unlock real-time private messaging, literary circles, voice notes, and polls synced with Android.
         </p>
+        <button type="button" className="btn btn-gold" onClick={onOpenSignInModal}>
+          Sign in with Google
+        </button>
       </div>
     );
   }
@@ -301,7 +314,10 @@ export const MessengerPage: React.FC<{
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       <div className="messenger-grid">
         {/* Left Thread List */}
-        <aside className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12, padding: 14 }}>
+        <aside
+          className={`card ${mobileView === 'chat' ? 'messenger-hidden-mobile' : ''}`}
+          style={{ display: 'flex', flexDirection: 'column', gap: 12, padding: 14 }}
+        >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <CircularMessengerIcon size={24} />
@@ -333,6 +349,7 @@ export const MessengerPage: React.FC<{
                 const cid = await joinGroupByInviteCode(currentUser, inviteJoinInput);
                 setInviteJoinInput('');
                 onSelectConversation(cid);
+                setMobileView('chat');
                 onToast('Joined literary circle!');
               } catch (err: unknown) {
                 onToast((err as Error).message);
@@ -368,7 +385,10 @@ export const MessengerPage: React.FC<{
                   <button
                     key={conv.id}
                     type="button"
-                    onClick={() => onSelectConversation(conv.id)}
+                    onClick={() => {
+                      onSelectConversation(conv.id);
+                      setMobileView('chat');
+                    }}
                     className="card-compact"
                     style={{
                       textAlign: 'left',
@@ -409,7 +429,10 @@ export const MessengerPage: React.FC<{
         </aside>
 
         {/* Right Chat Window */}
-        <section className="card messenger-chat" style={{ padding: 0 }}>
+        <section
+          className={`card messenger-chat ${mobileView === 'list' ? 'messenger-hidden-mobile' : ''}`}
+          style={{ padding: 0 }}
+        >
           {selectedConv ? (
             <>
               {/* Chat Header */}
@@ -424,17 +447,27 @@ export const MessengerPage: React.FC<{
                   flexWrap: 'wrap',
                 }}
               >
-                <div
-                  style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: otherParticipant ? 'pointer' : 'default' }}
-                  onClick={() => otherParticipant && setProfilePreview(otherParticipant)}
-                >
-                  <WriterAvatar
-                    user={otherParticipant}
-                    name={buildConversationTitle(selectedConv, currentUser.userId, writersById)}
-                    avatarData={selectedConv.groupAvatarData}
-                    size={42}
-                    showOnline={selectedConv.conversationType !== 'GROUP'}
-                  />
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="btn btn-ghost mobile-only-btn"
+                    onClick={() => setMobileView('list')}
+                    aria-label="Back to conversations"
+                    style={{ padding: '4px 6px' }}
+                  >
+                    <ArrowLeft size={18} />
+                  </button>
+                  <div
+                    style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: otherParticipant ? 'pointer' : 'default' }}
+                    onClick={() => otherParticipant && setProfilePreview(otherParticipant)}
+                  >
+                    <WriterAvatar
+                      user={otherParticipant}
+                      name={buildConversationTitle(selectedConv, currentUser.userId, writersById)}
+                      avatarData={selectedConv.groupAvatarData}
+                      size={42}
+                      showOnline={selectedConv.conversationType !== 'GROUP'}
+                    />
                   <div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                       <strong>{buildConversationTitle(selectedConv, currentUser.userId, writersById)}</strong>
@@ -452,6 +485,7 @@ export const MessengerPage: React.FC<{
                         : 'Private conversation'}
                     </div>
                   </div>
+                </div>
                 </div>
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
@@ -874,6 +908,7 @@ export const MessengerPage: React.FC<{
                       const cid = await openOrCreateDirectConversation(currentUser, w);
                       setNewDmOpen(false);
                       onSelectConversation(cid);
+                      setMobileView('chat');
                     }}
                   >
                     <WriterAvatar user={w} size={38} />
@@ -897,6 +932,7 @@ export const MessengerPage: React.FC<{
           onCreated={(cid) => {
             setNewGroupOpen(false);
             onSelectConversation(cid);
+            setMobileView('chat');
             onToast('Group circle created!');
           }}
         />
@@ -924,13 +960,27 @@ export const MessengerPage: React.FC<{
               {selectedConv.groupDescription || 'A collaborative space for poets and readers.'}
             </p>
             {selectedConv.inviteCode && (
-              <div className="card-compact" style={{ marginBottom: 12 }}>
-                <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>Shareable Group Invite Code</div>
-                <strong style={{ color: 'var(--gold)', letterSpacing: '0.08em' }}>{selectedConv.inviteCode}</strong>
+              <div className="card-compact" style={{ marginBottom: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <div>
+                  <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>Shareable Community Invite Code</div>
+                  <strong style={{ color: 'var(--gold)', letterSpacing: '0.08em' }}>{selectedConv.inviteCode}</strong>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-outline"
+                  style={{ minHeight: 34, fontSize: '0.8rem' }}
+                  onClick={() => {
+                    const link = `${window.location.origin}/?join=${selectedConv.inviteCode}`;
+                    navigator.clipboard?.writeText(link);
+                    onToast('Community invite link copied!');
+                  }}
+                >
+                  <Copy size={14} /> Copy Invite Link
+                </button>
               </div>
             )}
             <strong style={{ display: 'block', marginBottom: 8 }}>Members ({selectedConv.participantIds.length})</strong>
-            <div style={{ display: 'grid', gap: 6, maxHeight: 240, overflowY: 'auto' }}>
+            <div style={{ display: 'grid', gap: 6, maxHeight: 190, overflowY: 'auto', marginBottom: 14 }}>
               {selectedConv.participantIds.map((pid) => {
                 const u = writersById[pid];
                 const isGroupAdmin = selectedConv.createdBy === pid || (selectedConv.adminIds || []).includes(pid);
@@ -947,6 +997,35 @@ export const MessengerPage: React.FC<{
                 );
               })}
             </div>
+            {writers.some((w) => !selectedConv.participantIds.includes(w.userId)) && (
+              <>
+                <strong style={{ display: 'block', marginBottom: 8, color: 'var(--lavender)' }}>
+                  Invite Friends & Writers
+                </strong>
+                <div style={{ display: 'grid', gap: 6, maxHeight: 160, overflowY: 'auto' }}>
+                  {writers
+                    .filter((w) => !selectedConv.participantIds.includes(w.userId))
+                    .slice(0, 12)
+                    .map((w) => (
+                      <div key={w.userId} className="card-compact" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                        <span style={{ fontSize: '0.86rem' }}>
+                          {w.displayName} <span style={{ color: 'var(--text-muted)' }}>@{w.username}</span>
+                        </span>
+                        <button
+                          type="button"
+                          className="pill"
+                          onClick={async () => {
+                            await inviteWriterToCommunity(currentUser, selectedConv, w);
+                            onToast(`Invitation sent to ${w.displayName}!`);
+                          }}
+                        >
+                          <UserPlus size={12} /> Invite
+                        </button>
+                      </div>
+                    ))}
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}

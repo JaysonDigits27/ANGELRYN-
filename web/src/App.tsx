@@ -1,9 +1,15 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
+import { Users, X } from 'lucide-react';
 import { auth, isFirebaseConfigured, signInWithGoogle } from './lib/firebase';
 import {
   ensureSignedInProfile,
+  fetchBookById,
+  fetchPostById,
+  fetchUserProfileById,
+  markNotificationRead,
   pingPresence,
+  sendFriendRequest,
   subscribeAnnouncements,
   subscribeBookmarks,
   subscribeChallenges,
@@ -23,6 +29,8 @@ import {
   toggleFollowWriter,
 } from './services/socialAndBooksService';
 import {
+  fetchCommunityByInviteCode,
+  fetchConversationById,
   joinGroupByInviteCode,
   openOrCreateDirectConversation,
   subscribeAnonymousInbox,
@@ -32,6 +40,7 @@ import {
   subscribeHelpTickets,
   subscribeMyVerificationRequests,
   subscribePaymentConfig,
+  subscribePublicCommunities,
 } from './services/messengerAndAdminService';
 import {
   isFounderAdminEmail,
@@ -59,7 +68,7 @@ import {
   type VerificationRequest,
 } from './types/models';
 import { Layout, type NavRoute } from './components/Layout';
-import { FounderProfileModal } from './components/SharedUi';
+import { AuthWelcomeModal, FounderProfileModal, GetAppModal, WriterAvatar } from './components/SharedUi';
 import { CommentsModal, ComposePostModal } from './components/PostCardAndComments';
 import { DiscoverPage, HomePage } from './pages/HomeAndDiscoverPage';
 import { BookshelfPage, PoetryPage } from './pages/PoetryAndBooksPage';
@@ -85,12 +94,25 @@ export function App() {
   const [route, setRoute] = useState<NavRoute>('home');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedProfileUid, setSelectedProfileUid] = useState<string | null>(null);
+  const [extraWritersById, setExtraWritersById] = useState<Record<string, UserProfile>>({});
   const [selectedBook, setSelectedBook] = useState<Book | null>(null);
   const [selectedConvId, setSelectedConvId] = useState<string | null>(null);
+  const [highlightedWhisperId, setHighlightedWhisperId] = useState<string | null>(null);
   const [commentsState, setCommentsState] = useState<{ post: Post; highlightId?: string | null } | null>(null);
   const [composeState, setComposeState] = useState<{ type?: PostType; challengeId?: string } | null>(null);
   const [founderCardOpen, setFounderCardOpen] = useState(false);
+  const [signInModalOpen, setSignInModalOpen] = useState(false);
+  const [getAppModalOpen, setGetAppModalOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+
+  const [pendingJoinCode, setPendingJoinCode] = useState<string | null>(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('join')?.trim().toUpperCase() || null;
+  });
+  const [invitePreviewGroup, setInvitePreviewGroup] = useState<Conversation | null>(null);
+  const [livePopupNotif, setLivePopupNotif] = useState<NotificationItem | null>(null);
+  const notifInitializedRef = useRef(false);
+  const seenNotifIdsRef = useRef<Set<string>>(new Set());
 
   const [writers, setWriters] = useState<UserProfile[]>([]);
   const [publicPosts, setPublicPosts] = useState<Post[]>([]);
@@ -105,6 +127,7 @@ export function App() {
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [featuredGroups, setFeaturedGroups] = useState<Conversation[]>([]);
+  const [publicCommunities, setPublicCommunities] = useState<Conversation[]>([]);
   const [friendships, setFriendships] = useState<Friendship[]>([]);
   const [incomingReq, setIncomingReq] = useState<FriendRequest[]>([]);
   const [outgoingReq, setOutgoingReq] = useState<FriendRequest[]>([]);
@@ -143,6 +166,8 @@ export function App() {
         }
       } else {
         setCurrentUser(null);
+        notifInitializedRef.current = false;
+        seenNotifIdsRef.current = new Set();
       }
     });
   }, []);
@@ -155,6 +180,8 @@ export function App() {
       setMyPosts([]);
       setBooks([]);
       setConversations([]);
+      setFeaturedGroups([]);
+      setPublicCommunities([]);
       setNotifications([]);
       return;
     }
@@ -175,6 +202,7 @@ export function App() {
       subscribeNotifications(uid, setNotifications),
       subscribeConversations(uid, setConversations),
       subscribeFeaturedGroups(setFeaturedGroups),
+      subscribePublicCommunities(setPublicCommunities),
       subscribeFriendships(uid, setFriendships),
       subscribeFriendRequests(uid, (inc, out) => {
         setIncomingReq(inc);
@@ -202,12 +230,58 @@ export function App() {
     };
   }, [authUser?.uid, isAdmin]);
 
+  // Resolve deep-linked ?join=CODE community invitation
+  useEffect(() => {
+    if (!pendingJoinCode || !authUser) {
+      setInvitePreviewGroup(null);
+      return;
+    }
+    let cancelled = false;
+    fetchCommunityByInviteCode(pendingJoinCode)
+      .then((group) => {
+        if (cancelled) return;
+        if (group) {
+          setInvitePreviewGroup(group);
+        } else {
+          showToast(`No community found for invite code "${pendingJoinCode}".`);
+          setPendingJoinCode(null);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [pendingJoinCode, authUser]);
+
+  // Live floating notification pop-up for newly arrived unread alerts
+  useEffect(() => {
+    if (!currentUser) return;
+    if (!notifInitializedRef.current) {
+      seenNotifIdsRef.current = new Set(notifications.map((n) => n.id));
+      notifInitializedRef.current = true;
+      return;
+    }
+    const freshUnread = notifications.find(
+      (n) => !n.readStatus && !seenNotifIdsRef.current.has(n.id)
+    );
+    for (const n of notifications) seenNotifIdsRef.current.add(n.id);
+    if (freshUnread) {
+      setLivePopupNotif(freshUnread);
+    }
+  }, [notifications, currentUser]);
+
+  useEffect(() => {
+    if (!livePopupNotif) return;
+    const timer = setTimeout(() => setLivePopupNotif(null), 6500);
+    return () => clearTimeout(timer);
+  }, [livePopupNotif]);
+
   const writersById = useMemo(() => {
-    const map: Record<string, UserProfile> = {};
+    const map: Record<string, UserProfile> = { ...extraWritersById };
     for (const w of writers) map[w.userId] = w;
     if (currentUser) map[currentUser.userId] = currentUser;
     return map;
-  }, [writers, currentUser]);
+  }, [writers, extraWritersById, currentUser]);
 
   const blockedSet = useMemo(
     () => new Set(privateAcc?.blockedUserIds || []),
@@ -242,6 +316,22 @@ export function App() {
     [follows]
   );
 
+  const friendSet = useMemo(() => {
+    const s = new Set<string>();
+    if (!currentUser) return s;
+    for (const f of friendships) {
+      for (const uid of f.userIds) {
+        if (uid !== currentUser.userId) s.add(uid);
+      }
+    }
+    return s;
+  }, [friendships, currentUser]);
+
+  const pendingFriendSet = useMemo(
+    () => new Set(outgoingReq.map((r) => r.toUserId)),
+    [outgoingReq]
+  );
+
   const unreadMessagesCount = useMemo(
     () =>
       currentUser
@@ -265,6 +355,44 @@ export function App() {
     setRoute('profile');
   };
 
+  const handleAddFriend = async (target: UserProfile) => {
+    if (!currentUser) {
+      setSignInModalOpen(true);
+      return;
+    }
+    if (target.userId === currentUser.userId) return;
+    if (friendSet.has(target.userId)) {
+      showToast(`You and ${target.displayName} are already friends.`);
+      return;
+    }
+    if (pendingFriendSet.has(target.userId)) {
+      showToast(`Friend request already sent to ${target.displayName}.`);
+      return;
+    }
+    await sendFriendRequest(currentUser, target);
+    showToast(`Friend request sent to ${target.displayName}!`);
+  };
+
+  const handleJoinGroupCode = async (code: string) => {
+    if (!currentUser) {
+      setSignInModalOpen(true);
+      return;
+    }
+    try {
+      const cid = await joinGroupByInviteCode(currentUser, code);
+      setSelectedConvId(cid);
+      setRoute('messenger');
+      setPendingJoinCode(null);
+      setInvitePreviewGroup(null);
+      if (window.location.search.includes('join=')) {
+        window.history.replaceState({}, '', window.location.pathname);
+      }
+      showToast('Joined literary community!');
+    } catch (err: unknown) {
+      showToast((err as Error).message);
+    }
+  };
+
   const handleMessageWriter = async (target: UserProfile) => {
     if (!currentUser) {
       showToast('Sign in with Google to message writers.');
@@ -275,52 +403,94 @@ export function App() {
     setRoute('messenger');
   };
 
-  const handleNotificationClick = (n: NotificationItem) => {
-    if (n.type === 'LIKE' || n.type === 'COMMENT' || n.type === 'REPLY') {
-      const post = mergedPosts.find((p) => p.id === n.targetId);
+  const handleNotificationClick = async (n: NotificationItem) => {
+    setLivePopupNotif(null);
+    if (currentUser && !n.readStatus) {
+      markNotificationRead(currentUser.userId, n.id).catch(() => undefined);
+    }
+
+    if (
+      n.type === 'LIKE' ||
+      n.type === 'COMMENT' ||
+      n.type === 'REPLY' ||
+      n.type === 'REPOST'
+    ) {
+      const post =
+        mergedPosts.find((p) => p.id === n.targetId) ||
+        (await fetchPostById(n.targetId));
       if (post) {
         setCommentsState({ post, highlightId: n.secondaryTargetId || null });
       } else {
         setRoute('home');
+        showToast('That post is no longer available.');
       }
       return;
     }
+
     if (n.type === 'FOLLOW' || n.type === 'FRIEND_REQUEST' || n.type === 'FRIEND_ACCEPT') {
-      handleOpenProfile(n.targetId || n.actorId);
+      const targetUid = n.targetId || n.actorId;
+      if (targetUid && !writersById[targetUid]) {
+        const fetched = await fetchUserProfileById(targetUid);
+        if (fetched) {
+          setExtraWritersById((prev) => ({ ...prev, [fetched.userId]: fetched }));
+        }
+      }
+      handleOpenProfile(targetUid);
       return;
     }
-    if (n.type === 'MESSAGE' || n.type === 'GROUP_INVITE' || n.type === 'GROUP_EVENT' || n.type === 'POEM_PERMISSION') {
+
+    if (n.type === 'GROUP_INVITE') {
+      if (currentUser && n.secondaryTargetId) {
+        await handleJoinGroupCode(n.secondaryTargetId);
+        return;
+      }
       if (n.targetId) setSelectedConvId(n.targetId);
       setRoute('messenger');
       return;
     }
+
+    if (
+      n.type === 'MESSAGE' ||
+      n.type === 'GROUP_EVENT' ||
+      n.type === 'POEM_PERMISSION'
+    ) {
+      if (n.targetId) {
+        const exists = conversations.some((c) => c.id === n.targetId);
+        if (!exists) {
+          await fetchConversationById(n.targetId);
+        }
+        setSelectedConvId(n.targetId);
+      }
+      setRoute('messenger');
+      return;
+    }
+
     if (n.type === 'BOOK_REVIEW') {
-      const book = books.find((b) => b.id === n.targetId);
+      const book =
+        books.find((b) => b.id === n.targetId) ||
+        (await fetchBookById(n.targetId));
       if (book) setSelectedBook(book);
       setRoute('books');
       return;
     }
+
     if (n.type === 'ANONYMOUS_MESSAGE') {
+      setHighlightedWhisperId(n.targetId || null);
       setRoute('ngl');
       return;
     }
+
     if (n.type === 'HELP_SUPPORT') {
       setRoute(isAdmin ? 'founder_panel' : 'help');
       return;
     }
+
     if (n.type === 'VERIFICATION') {
       setRoute('verify');
       return;
     }
-    setRoute('home');
-  };
 
-  const handleSignIn = async () => {
-    try {
-      await signInWithGoogle();
-    } catch (err: unknown) {
-      showToast((err as Error).message);
-    }
+    setRoute('home');
   };
 
   const activeProfileUser = selectedProfileUid ? writersById[selectedProfileUid] || null : currentUser;
@@ -331,14 +501,18 @@ export function App() {
       onNavigate={setRoute}
       currentUser={currentUser}
       isAdmin={isAdmin}
-      isFirebaseConfigured={isFirebaseConfigured}
       unreadMessagesCount={unreadMessagesCount}
       unreadNotificationsCount={unreadNotificationsCount}
       founderHelpUnreadCount={founderHelpUnreadCount}
       searchQuery={searchQuery}
       onSearchChange={setSearchQuery}
-      onSignIn={handleSignIn}
-      onOpenCompose={() => setComposeState({ type: 'POEM' })}
+      onOpenSignInModal={() => setSignInModalOpen(true)}
+      onOpenGetAppModal={() => setGetAppModalOpen(true)}
+      onOpenFounderCard={() => setFounderCardOpen(true)}
+      onOpenCompose={() => {
+        if (!currentUser) setSignInModalOpen(true);
+        else setComposeState({ type: 'POEM' });
+      }}
       onOpenProfileSelf={() => {
         setSelectedProfileUid(currentUser?.userId || null);
         setRoute('profile');
@@ -347,17 +521,24 @@ export function App() {
       {route === 'home' && (
         <HomePage
           currentUser={currentUser}
-          isFirebaseConfigured={isFirebaseConfigured}
           posts={mergedPosts.filter((p) => p.visibility === 'PUBLIC' || p.authorId === currentUser?.userId)}
           writers={writers}
           writersById={writersById}
           announcements={announcements}
+          publicCommunities={publicCommunities}
           likedMap={likedMap}
           bookmarkSet={bookmarkSet}
           followingSet={followingSet}
-          onSignIn={handleSignIn}
+          friendSet={friendSet}
+          pendingFriendSet={pendingFriendSet}
+          onAddFriend={handleAddFriend}
+          onJoinGroup={handleJoinGroupCode}
+          onOpenSignInModal={() => setSignInModalOpen(true)}
           onNavigate={setRoute}
-          onOpenCompose={(t) => setComposeState({ type: t || 'POEM' })}
+          onOpenCompose={(t) => {
+            if (!currentUser) setSignInModalOpen(true);
+            else setComposeState({ type: t || 'POEM' });
+          }}
           onOpenComments={(p) => setCommentsState({ post: p })}
           onAuthorClick={handleOpenProfile}
           onFounderBadgeClick={() => setFounderCardOpen(true)}
@@ -373,8 +554,12 @@ export function App() {
           posts={mergedPosts}
           books={books}
           featuredGroups={featuredGroups}
+          publicCommunities={publicCommunities}
           followingSet={followingSet}
+          friendSet={friendSet}
+          pendingFriendSet={pendingFriendSet}
           onFollow={(t, f) => currentUser && toggleFollowWriter(currentUser, t, f)}
+          onAddFriend={handleAddFriend}
           onMessageWriter={handleMessageWriter}
           onAuthorClick={handleOpenProfile}
           onFounderBadgeClick={() => setFounderCardOpen(true)}
@@ -382,13 +567,13 @@ export function App() {
             setSelectedBook(b);
             setRoute('books');
           }}
-          onJoinGroup={async (code) => {
-            if (!currentUser) return;
-            const cid = await joinGroupByInviteCode(currentUser, code);
+          onJoinGroup={handleJoinGroupCode}
+          onCommunityCreated={(cid) => {
             setSelectedConvId(cid);
             setRoute('messenger');
-            showToast('Joined group circle!');
+            showToast('Community created & invite links ready!');
           }}
+          onToast={showToast}
         />
       )}
 
@@ -396,7 +581,7 @@ export function App() {
         <PoetryPage
           posts={mergedPosts}
           onOpenComposePoem={() => {
-            if (!currentUser) showToast('Sign in to publish poems.');
+            if (!currentUser) setSignInModalOpen(true);
             else setComposeState({ type: 'POEM' });
           }}
           onAuthorClick={handleOpenProfile}
@@ -419,7 +604,7 @@ export function App() {
         <VideoHubPage
           posts={mergedPosts}
           onOpenComposeVideo={() => {
-            if (!currentUser) showToast('Sign in to post videos.');
+            if (!currentUser) setSignInModalOpen(true);
             else setComposeState({ type: 'VIDEO' });
           }}
           onAuthorClick={handleOpenProfile}
@@ -431,7 +616,7 @@ export function App() {
           currentUser={currentUser}
           challenges={challenges}
           onSubmitChallengeEntry={(cid) => {
-            if (!currentUser) showToast('Sign in to enter challenges.');
+            if (!currentUser) setSignInModalOpen(true);
             else setComposeState({ type: 'CHALLENGE_ENTRY', challengeId: cid });
           }}
           onToast={showToast}
@@ -448,6 +633,7 @@ export function App() {
           onSelectConversation={setSelectedConvId}
           onOpenFullProfile={handleOpenProfile}
           onFounderBadgeClick={() => setFounderCardOpen(true)}
+          onOpenSignInModal={() => setSignInModalOpen(true)}
           onToast={showToast}
         />
       )}
@@ -495,7 +681,13 @@ export function App() {
         />
       )}
       {route === 'ngl' && (
-        <NglWhispersPage currentUser={currentUser} writers={writers} inbox={nglInbox} onToast={showToast} />
+        <NglWhispersPage
+          currentUser={currentUser}
+          writers={writers}
+          inbox={nglInbox}
+          highlightWhisperId={highlightedWhisperId}
+          onToast={showToast}
+        />
       )}
       {(route === 'verify' || route === 'help') && (
         <VerificationAndHelpPage
@@ -519,6 +711,107 @@ export function App() {
           helpTickets={helpTickets}
           onToast={showToast}
         />
+      )}
+
+      {/* Community Invite Preview Modal (via ?join=CODE link) */}
+      {pendingJoinCode && (invitePreviewGroup || !authUser) && (
+        <div
+          className="modal-backdrop"
+          onClick={() => {
+            setPendingJoinCode(null);
+            setInvitePreviewGroup(null);
+          }}
+        >
+          <div className="modal-panel" style={{ maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+              <span className="badge-tag badge-gold">
+                <Users size={12} /> Community Invitation
+              </span>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => {
+                  setPendingJoinCode(null);
+                  setInvitePreviewGroup(null);
+                }}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <h3 className="font-serif" style={{ margin: '0 0 6px' }}>
+              {invitePreviewGroup?.groupName || `Join Circle (${pendingJoinCode})`}
+            </h3>
+            <p style={{ margin: '0 0 16px', fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
+              {invitePreviewGroup?.groupDescription ||
+                'You were invited to join an ANGELRYN literary community chat.'}
+            </p>
+            {authUser ? (
+              <button
+                type="button"
+                className="btn btn-primary"
+                style={{ width: '100%' }}
+                onClick={() => handleJoinGroupCode(pendingJoinCode)}
+              >
+                Accept Invite & Enter Community
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-gold"
+                style={{ width: '100%' }}
+                onClick={() => setSignInModalOpen(true)}
+              >
+                Sign in with Google to Join
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Live Floating Notification Pop-up */}
+      {livePopupNotif && (
+        <div className="live-notif-popup" role="alert">
+          <WriterAvatar
+            name={livePopupNotif.actorName}
+            avatarKey={livePopupNotif.actorAvatarKey}
+            avatarData={livePopupNotif.actorAvatarData}
+            size={40}
+            showOnline={false}
+          />
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--gold)' }}>
+              {livePopupNotif.actorName} • {livePopupNotif.type.replace(/_/g, ' ')}
+            </div>
+            <div
+              style={{
+                fontSize: '0.82rem',
+                color: 'var(--text-secondary)',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {livePopupNotif.message}
+            </div>
+          </div>
+          <button
+            type="button"
+            className="btn btn-primary"
+            style={{ minHeight: 32, padding: '4px 11px', fontSize: '0.78rem' }}
+            onClick={() => handleNotificationClick(livePopupNotif)}
+          >
+            View
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            style={{ padding: 4, minHeight: 28 }}
+            onClick={() => setLivePopupNotif(null)}
+            aria-label="Dismiss alert"
+          >
+            <X size={15} />
+          </button>
+        </div>
       )}
 
       {/* Modals */}
@@ -546,6 +839,18 @@ export function App() {
       )}
 
       {founderCardOpen && <FounderProfileModal onClose={() => setFounderCardOpen(false)} />}
+
+      {signInModalOpen && (
+        <AuthWelcomeModal
+          isFirebaseConfigured={isFirebaseConfigured}
+          onContinueWithGoogle={async () => {
+            await signInWithGoogle();
+          }}
+          onClose={() => setSignInModalOpen(false)}
+        />
+      )}
+
+      {getAppModalOpen && <GetAppModal onClose={() => setGetAppModalOpen(false)} />}
 
       {/* Toast */}
       {toast && (

@@ -14,7 +14,7 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import { FREE_LITERATURE_RESOURCES } from '../lib/curatedDirectories';
+import { FREE_LITERATURE_RESOURCES, GUEST_SHOWCASE_POSTS } from '../lib/curatedDirectories';
 import {
   base64ToBlobUrl,
   fileToCompressedImageDataUrl,
@@ -53,7 +53,8 @@ export const PoetryPage: React.FC<{
 
   const poems = useMemo(() => {
     const q = queryText.trim().toLowerCase();
-    return posts.filter(
+    const source = posts.length > 0 ? posts : GUEST_SHOWCASE_POSTS;
+    return source.filter(
       (p) =>
         (p.postType === 'POEM' || p.postType === 'CHALLENGE_ENTRY') &&
         (selectedCat === 'All' || p.category === selectedCat) &&

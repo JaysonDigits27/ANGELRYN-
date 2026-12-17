@@ -110,6 +110,7 @@ export type NotificationType =
   | 'LIKE'
   | 'COMMENT'
   | 'REPLY'
+  | 'REPOST'
   | 'BOOK_REVIEW'
   | 'MENTION'
   | 'CHALLENGE'
@@ -228,6 +229,12 @@ export interface Post {
   challengeId?: string;
   bookId?: string;
   bookTitle?: string;
+  repostedFromPostId?: string;
+  repostedFromAuthorId?: string;
+  repostedFromAuthorName?: string;
+  repostedFromAuthorUsername?: string;
+  repostedFromTitle?: string;
+  repostedFromBody?: string;
   aiAssisted: boolean;
   visibility: 'PUBLIC' | 'PRIVATE' | 'FOLLOWERS' | 'HIDDEN';
   featured: boolean;
