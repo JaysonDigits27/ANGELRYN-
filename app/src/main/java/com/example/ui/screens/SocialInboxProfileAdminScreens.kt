@@ -164,7 +164,8 @@ fun NotificationsScreen(
     onMarkRead: (String) -> Unit,
     onMarkAllRead: () -> Unit = {},
     onNotificationClick: (NotificationItem) -> Unit = {},
-    onBadgeClick: (VerifiedBadgeTier, UserProfile?) -> Unit = { _, _ -> }
+    onBadgeClick: (VerifiedBadgeTier, UserProfile?) -> Unit = { _, _ -> },
+    onRetry: () -> Unit = {}
 ) {
     var founderNotifChannel by remember { mutableStateOf("NORMAL") }
     val allNotifs = (notificationsState as? UiState.Success)?.data.orEmpty()
@@ -252,7 +253,12 @@ fun NotificationsScreen(
                     CircularProgressIndicator()
                 }
             }
-            is UiState.Error -> item { Text(notificationsState.message, color = MaterialTheme.colorScheme.error) }
+            is UiState.Error -> item {
+                ErrorLiteraryCard(
+                    message = notificationsState.message,
+                    onRetry = onRetry
+                )
+            }
             is UiState.Success -> {
                 val itemsList = if (isAdmin) {
                     if (founderNotifChannel == "HELP") helpNotifs else normalNotifs

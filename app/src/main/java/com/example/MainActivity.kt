@@ -318,6 +318,7 @@ private fun AngelrynAppShell(
     val aiState by vm.aiState.collectAsStateWithLifecycle()
     val quizState by vm.quizState.collectAsStateWithLifecycle()
     val angelHelpState by vm.angelHelpState.collectAsStateWithLifecycle()
+    val founderBriefingState by vm.founderBriefingState.collectAsStateWithLifecycle()
     val anonymousMessagesState by vm.anonymousMessagesState.collectAsStateWithLifecycle()
     val paymentConfig by vm.paymentConfig.collectAsStateWithLifecycle()
     val myVerificationRequests by vm.myVerificationRequests.collectAsStateWithLifecycle()
@@ -966,7 +967,8 @@ private fun AngelrynAppShell(
                                 onAddChapter = vm::addChapter,
                                 onSubmitReview = vm::submitReview,
                                 onSaveProgress = vm::saveReadingProgress,
-                                onAuthorClick = openWriterProfile
+                                onAuthorClick = openWriterProfile,
+                                onRetry = vm::retryAllStreams
                             )
 
                             ROUTE_VIDEOS -> VideoHubScreen(
@@ -1039,7 +1041,8 @@ private fun AngelrynAppShell(
                                 onEndLive = vm::endLiveRoom,
                                 onSendChat = vm::sendLiveChatMessage,
                                 onAdjustViewerCount = vm::adjustLiveViewerCount,
-                                onAuthorClick = openWriterProfile
+                                onAuthorClick = openWriterProfile,
+                                onRetry = vm::retryAllStreams
                             )
 
                             ROUTE_CHALLENGES -> ChallengesScreen(
@@ -1141,6 +1144,7 @@ private fun AngelrynAppShell(
                                 onMarkRead = vm::markNotificationRead,
                                 onMarkAllRead = vm::markAllNotificationsRead,
                                 onBadgeClick = handleBadgeClick,
+                                onRetry = vm::retryAllStreams,
                                 onNotificationClick = { notif ->
                                     val type = NotificationType.fromRaw(notif.type)
                                     when (type) {
@@ -1376,7 +1380,8 @@ private fun AngelrynAppShell(
                                         label = grp.groupName.ifBlank { "this group" }
                                     )
                                 },
-                                onCopyFeedback = { vm.showBanner("Group invite link copied to clipboard.") }
+                                onCopyFeedback = { vm.showBanner("Group invite link copied to clipboard.") },
+                                onRetry = vm::retryAllStreams
                             )
 
                             ROUTE_PROFILE -> {
@@ -1495,7 +1500,8 @@ private fun AngelrynAppShell(
                                 onOpenVerificationCenter = { currentRoute = ROUTE_VERIFICATION },
                                 onOpenAuthorProfile = openWriterProfile,
                                 onCopyLinkFeedback = { vm.showBanner("Personal NGL link copied! Share it anywhere.") },
-                                onBack = { currentRoute = ROUTE_SETTINGS }
+                                onBack = { currentRoute = ROUTE_SETTINGS },
+                                onRetry = vm::retryAllStreams
                             )
 
                             ROUTE_VERIFICATION -> VerificationCenterScreen(
@@ -1546,17 +1552,24 @@ private fun AngelrynAppShell(
                                     initialSection = adminInitialTab,
                                     rawPaymentConfig = paymentConfig,
                                     verificationRequests = adminVerificationRequests,
+                                    founderBriefingState = founderBriefingState,
+                                    onGenerateBriefing = vm::generateFounderBriefing,
+                                    onResetBriefing = vm::resetFounderBriefing,
                                     onSavePaymentConfig = vm::adminSavePaymentConfig,
                                     onReviewVerificationRequest = vm::adminReviewVerificationRequest,
                                     onGrantFreeBlueBadge = vm::adminGrantFreeBlueBadge,
                                     onRevokeBadge = vm::adminRevokeVerificationBadge,
                                     onNominateUser = vm::adminNominateUser,
+                                    onAwardWriter = vm::adminAwardWriter,
                                     onToggleFeatureUser = vm::adminToggleUserFeatured,
                                     onToggleRestrictUser = vm::adminToggleUserRestricted,
                                     onToggleSuspendUser = vm::adminToggleUserSuspended,
                                     onToggleFeaturePost = vm::adminToggleFeaturedPost,
                                     onToggleHidePost = vm::adminToggleHidePost,
+                                    onDeletePost = vm::adminDeletePost,
                                     onToggleFeatureBook = vm::adminToggleFeaturedBook,
+                                    onToggleHideBook = vm::adminToggleHideBook,
+                                    onDeleteBook = vm::adminDeleteBook,
                                     onToggleFeatureGroup = vm::adminToggleFeaturedGroup,
                                     onModerateAnonymousMessage = vm::adminModerateAnonymousMessage,
                                     onHelpAnonymousUser = { msg, audit ->
@@ -1572,12 +1585,14 @@ private fun AngelrynAppShell(
                                     },
                                     onUpdateHelpTicketStatus = vm::adminUpdateHelpTicketStatus,
                                     onResolveReport = vm::adminResolveReport,
+                                    onDeleteReport = vm::adminDeleteReport,
                                     onCreateChallenge = vm::createChallenge,
                                     onSetChallengeStatus = vm::adminSetChallengeStatus,
                                     onDeleteChallenge = vm::adminDeleteChallenge,
                                     onCreateCategory = vm::adminAddCategory,
                                     onPublishAnnouncement = vm::adminPublishAnnouncement,
                                     onToggleAnnouncementActive = vm::adminToggleAnnouncementActive,
+                                    onDeleteAnnouncement = vm::adminDeleteAnnouncement,
                                     onBack = {
                                         adminInitialTab = "Analytics"
                                         vm.selectHelpTicket(null, isAdminViewer = true)

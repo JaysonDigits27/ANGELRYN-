@@ -14,7 +14,7 @@ import {
   POETRY_WEB_RESOURCES,
   WRITER_DIRECTORY_ENTRIES,
 } from '../lib/curatedDirectories';
-import { isSafeExternalUrl } from '../lib/firebase';
+import { isEmbeddedIframe, isSafeExternalUrl } from '../lib/firebase';
 import {
   BRAND_IDENTITY,
   FOUNDER_DISPLAY_CREDIT,
@@ -381,11 +381,12 @@ export const GetAppModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
 
 export const AuthWelcomeModal: React.FC<{
   isFirebaseConfigured: boolean;
-  onContinueWithGoogle: () => Promise<void>;
+  onContinueWithGoogle: () => Promise<boolean>;
   onClose: () => void;
 }> = ({ isFirebaseConfigured, onContinueWithGoogle, onClose }) => {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const embedded = isEmbeddedIframe();
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -418,31 +419,56 @@ export const AuthWelcomeModal: React.FC<{
         </div>
 
         {err && (
-          <div style={{ fontSize: '0.82rem', color: 'var(--danger)', marginBottom: 10, textAlign: 'center' }}>
+          <div
+            role="alert"
+            style={{
+              fontSize: '0.82rem',
+              color: '#fecdd3',
+              background: 'rgba(244, 63, 94, 0.14)',
+              border: '1px solid rgba(244, 63, 94, 0.4)',
+              borderRadius: 10,
+              padding: '9px 12px',
+              marginBottom: 12,
+              lineHeight: 1.45,
+            }}
+          >
             {err}
           </div>
         )}
 
-        <button
-          type="button"
-          className="btn btn-gold"
-          style={{ width: '100%' }}
-          disabled={busy || !isFirebaseConfigured}
-          onClick={async () => {
-            setBusy(true);
-            setErr(null);
-            try {
-              await onContinueWithGoogle();
-              onClose();
-            } catch (e: unknown) {
-              setErr((e as Error).message || 'Could not complete sign in.');
-            } finally {
-              setBusy(false);
-            }
-          }}
-        >
-          {busy ? 'Signing in...' : isFirebaseConfigured ? 'Continue with Google' : 'Live Sync Connecting Soon'}
-        </button>
+        <div style={{ display: 'grid', gap: 10 }}>
+          <button
+            type="button"
+            className="btn btn-gold"
+            style={{ width: '100%' }}
+            disabled={busy || !isFirebaseConfigured}
+            onClick={async () => {
+              setBusy(true);
+              setErr(null);
+              try {
+                const completedImmediately = await onContinueWithGoogle();
+                if (completedImmediately) onClose();
+              } catch (e: unknown) {
+                setErr((e as Error).message || 'Could not complete sign in.');
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            {busy ? 'Connecting with Google...' : isFirebaseConfigured ? 'Continue with Google' : 'Connecting Live Sync...'}
+          </button>
+
+          {embedded && isFirebaseConfigured && (
+            <button
+              type="button"
+              className="btn btn-outline"
+              style={{ width: '100%' }}
+              onClick={() => window.open(window.location.href, '_blank', 'noopener,noreferrer')}
+            >
+              <ExternalLink size={15} /> Open in New Tab to Sign In
+            </button>
+          )}
+        </div>
 
         {!isFirebaseConfigured && (
           <p style={{ margin: '10px 0 0', fontSize: '0.78rem', color: 'var(--text-muted)', textAlign: 'center' }}>

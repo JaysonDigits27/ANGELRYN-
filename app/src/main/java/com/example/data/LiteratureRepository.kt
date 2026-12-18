@@ -268,39 +268,62 @@ class LiteratureRepository(
         val path = "books/${book.id}/reviews/$uid"
         return try {
             val clampedRating = rating.coerceIn(1L, 5L)
-            require(comment.trim().isNotEmpty()) { "Please write a short review." }
-            val revRef = db.collection("books").document(book.id).collection("reviews").document(uid)
-            val existing = revRef.get().await()
-            if (existing.exists()) {
-                revRef.update(
-                    mapOf(
-                        "rating" to clampedRating,
-                        "comment" to comment.trim().take(1000),
-                        "updatedAt" to FieldValue.serverTimestamp()
+            val bookRef = db.collection("books").document(book.id)
+            val revRef = bookRef.collection("reviews").document(uid)
+            val cleanComment = comment.trim().take(1000)
+            require(cleanComment.isNotEmpty()) { "Please write a short review." }
+            db.runTransaction { tx ->
+                val bookSnap = tx.get(bookRef)
+                val existingRev = tx.get(revRef)
+                val currentCount = (bookSnap.getLong("reviewsCount") ?: book.reviewsCount).coerceAtLeast(0L)
+                val currentAvg = (bookSnap.getDouble("averageRating") ?: book.averageRating).coerceIn(0.0, 5.0)
+                if (existingRev.exists()) {
+                    val previousRating = (existingRev.getLong("rating") ?: clampedRating).coerceIn(1L, 5L)
+                    val denominator = currentCount.coerceAtLeast(1L)
+                    val recomputedAvg = (((currentAvg * currentCount) - previousRating + clampedRating) / denominator)
+                        .coerceIn(0.0, 5.0)
+                    tx.update(
+                        revRef,
+                        mapOf(
+                            "rating" to clampedRating,
+                            "comment" to cleanComment,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
                     )
-                ).await()
-            } else {
-                revRef.set(
-                    mapOf(
-                        "bookId" to book.id,
-                        "userId" to uid,
-                        "reviewerName" to reviewer.displayName.ifBlank { "Reader" }.take(80),
-                        "rating" to clampedRating,
-                        "comment" to comment.trim().take(1000),
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
+                    tx.update(
+                        bookRef,
+                        mapOf(
+                            "reviewsCount" to currentCount,
+                            "averageRating" to recomputedAvg,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
                     )
-                ).await()
-                val newCount = book.reviewsCount + 1L
-                val newAvg = ((book.averageRating * book.reviewsCount) + clampedRating.toDouble()) / newCount
-                db.collection("books").document(book.id).update(
-                    mapOf(
-                        "reviewsCount" to newCount,
-                        "averageRating" to newAvg,
-                        "updatedAt" to FieldValue.serverTimestamp()
+                } else {
+                    val newCount = currentCount + 1L
+                    val newAvg = (((currentAvg * currentCount) + clampedRating.toDouble()) / newCount)
+                        .coerceIn(0.0, 5.0)
+                    tx.set(
+                        revRef,
+                        mapOf(
+                            "bookId" to book.id,
+                            "userId" to uid,
+                            "reviewerName" to reviewer.displayName.ifBlank { "Reader" }.take(80),
+                            "rating" to clampedRating,
+                            "comment" to cleanComment,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
                     )
-                ).await()
-            }
+                    tx.update(
+                        bookRef,
+                        mapOf(
+                            "reviewsCount" to newCount,
+                            "averageRating" to newAvg,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+            }.await()
             if (book.authorId != uid) {
                 val notifId = "n_${UUID.randomUUID().toString().replace("-", "").take(14)}"
                 runCatching {
@@ -877,6 +900,20 @@ class LiteratureRepository(
         ).await()
     }
 
+    suspend fun adminSetBookVisibility(bookId: String, visibility: String): Result<Unit> = runAdminWrite("books/$bookId") {
+        val normalized = if (visibility == "HIDDEN") "HIDDEN" else "PUBLIC"
+        db.collection("books").document(bookId).update(
+            mapOf(
+                "visibility" to normalized,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+    }
+
+    suspend fun adminDeleteBook(bookId: String): Result<Unit> = runAdminWrite("books/$bookId") {
+        db.collection("books").document(bookId).delete().await()
+    }
+
     suspend fun adminToggleUserSuspended(user: UserProfile): Result<Unit> = runAdminWrite("users/${user.userId}") {
         db.collection("users").document(user.userId).update(
             mapOf(
@@ -930,6 +967,16 @@ class LiteratureRepository(
             db.collection("announcements").document(announcement.id).update(
                 mapOf("active" to !announcement.active)
             ).await()
+        }
+
+    suspend fun adminDeleteAnnouncement(announcementId: String): Result<Unit> =
+        runAdminWrite("announcements/$announcementId") {
+            db.collection("announcements").document(announcementId).delete().await()
+        }
+
+    suspend fun adminDeleteReport(reportId: String): Result<Unit> =
+        runAdminWrite("reports/$reportId") {
+            db.collection("reports").document(reportId).delete().await()
         }
 
     suspend fun adminCloseChallenge(challengeId: String): Result<Unit> = runAdminWrite("challenges/$challengeId") {

@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -35,10 +36,12 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
@@ -52,10 +55,12 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -117,6 +122,7 @@ import com.example.ui.theme.LiteraryGold
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.RosePoetry
 import com.example.util.MediaUtils
+import com.example.viewmodel.FounderBriefingUiState
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -138,17 +144,24 @@ fun FounderControlPanelScreen(
     paymentConfig: PaymentConfigCompat = PaymentConfigCompat(),
     rawPaymentConfig: com.example.data.PaymentConfig = com.example.data.PaymentConfig(),
     verificationRequests: List<VerificationRequest> = emptyList(),
+    founderBriefingState: FounderBriefingUiState = FounderBriefingUiState.Idle,
+    onGenerateBriefing: () -> Unit = {},
+    onResetBriefing: () -> Unit = {},
     onSavePaymentConfig: (gcashQrData: String, gcashAccountName: String, stapayQrData: String, stapayAccountName: String, instructions: String) -> Unit,
     onReviewVerificationRequest: (VerificationRequest, Boolean, String) -> Unit,
     onGrantFreeBlueBadge: (UserProfile) -> Unit,
     onRevokeBadge: (UserProfile) -> Unit,
     onNominateUser: (UserProfile, String) -> Unit,
+    onAwardWriter: (UserProfile, pointsToAdd: Long, customBadge: String, reasonNote: String) -> Unit = { _, _, _, _ -> },
     onToggleFeatureUser: (UserProfile) -> Unit,
     onToggleRestrictUser: (UserProfile) -> Unit,
     onToggleSuspendUser: (UserProfile) -> Unit,
     onToggleFeaturePost: (Post) -> Unit,
     onToggleHidePost: (Post) -> Unit,
+    onDeletePost: (Post) -> Unit = {},
     onToggleFeatureBook: (Book) -> Unit,
+    onToggleHideBook: (Book) -> Unit = {},
+    onDeleteBook: (Book) -> Unit = {},
     onToggleFeatureGroup: (Conversation) -> Unit,
     onModerateAnonymousMessage: (AnonymousMessage, status: String, blocked: Boolean, note: String) -> Unit,
     onHelpAnonymousUser: (AnonymousMessage, AnonSafetyAudit) -> Unit = { _, _ -> },
@@ -156,12 +169,14 @@ fun FounderControlPanelScreen(
     onSendHelpReply: (HelpTicket, String) -> Unit = { _, _ -> },
     onUpdateHelpTicketStatus: (HelpTicket, String) -> Unit = { _, _ -> },
     onResolveReport: (reportId: String, status: String, note: String) -> Unit,
+    onDeleteReport: (String) -> Unit = {},
     onCreateChallenge: (title: String, prompt: String, type: String, wordsCsv: String) -> Unit,
     onSetChallengeStatus: (String, String) -> Unit,
     onDeleteChallenge: (String) -> Unit,
     onCreateCategory: (String) -> Unit,
     onPublishAnnouncement: (String, String) -> Unit,
     onToggleAnnouncementActive: (AnnouncementItem) -> Unit,
+    onDeleteAnnouncement: (String) -> Unit = {},
     onBack: () -> Unit
 ) {
     BackHandler {
@@ -181,8 +196,16 @@ fun FounderControlPanelScreen(
         }
     }
     var featuredSubTab by remember { mutableStateOf("Posts") }
+    var contentSearch by remember { mutableStateOf("") }
+    var contentFilter by remember { mutableStateOf("All") }
     var userSearch by remember { mutableStateOf("") }
+    var userFilter by remember { mutableStateOf("All") }
+    var helpStatusFilter by remember { mutableStateOf("All") }
+    var reportStatusFilter by remember { mutableStateOf("All") }
     var nominateTarget by remember { mutableStateOf<UserProfile?>(null) }
+    var awardTarget by remember { mutableStateOf<UserProfile?>(null) }
+    var confirmDeletePost by remember { mutableStateOf<Post?>(null) }
+    var confirmDeleteBook by remember { mutableStateOf<Book?>(null) }
 
     var newCategory by remember { mutableStateOf("") }
     var annTitle by remember { mutableStateOf("") }
@@ -242,6 +265,8 @@ fun FounderControlPanelScreen(
     val anonHelpNeedsAttention = remember(anonymousMessages) {
         anonymousMessages.count { it.needsHelp && it.helpTicketId.isBlank() }
     }
+    val postsById = remember(posts) { posts.associateBy { it.id } }
+    val usersById = remember(users) { users.associateBy { it.userId } }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -301,6 +326,63 @@ fun FounderControlPanelScreen(
                         label = { Text(label) },
                         modifier = Modifier.testTag("admin_tab_$key")
                     )
+                }
+            }
+        }
+
+        val hasUrgentQueues = openHelpCount > 0 || openReportCount > 0 || pendingVerificationCount > 0 || (anonReportIds.isNotEmpty() || anonHelpNeedsAttention > 0)
+        if (hasUrgentQueues && selectedHelpTicketId == null) {
+            item {
+                AnimatedVisibility(visible = true) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = LiteraryGold.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, LiteraryGold.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "Founder Priority Queue",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = LiteraryGold
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (openHelpCount > 0) {
+                                    AssistChip(
+                                        onClick = { section = "HelpInbox" },
+                                        label = { Text("$openHelpCount Tutulungan Waiting") },
+                                        modifier = Modifier.testTag("queue_pill_help")
+                                    )
+                                }
+                                if (pendingVerificationCount > 0) {
+                                    AssistChip(
+                                        onClick = { section = "Payments" },
+                                        label = { Text("$pendingVerificationCount Pending ₱49") },
+                                        modifier = Modifier.testTag("queue_pill_payments")
+                                    )
+                                }
+                                if (openReportCount > 0) {
+                                    AssistChip(
+                                        onClick = { section = "Reports" },
+                                        label = { Text("$openReportCount Open Reports") },
+                                        modifier = Modifier.testTag("queue_pill_reports")
+                                    )
+                                }
+                                val anonUrgent = anonReportIds.size + anonHelpNeedsAttention
+                                if (anonUrgent > 0) {
+                                    AssistChip(
+                                        onClick = { section = "AnonSafety" },
+                                        label = { Text("$anonUrgent Anon Flags") },
+                                        modifier = Modifier.testTag("queue_pill_anon")
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -408,6 +490,32 @@ fun FounderControlPanelScreen(
                                     }
                                 }
 
+                                val quickReplies = listOf(
+                                    "Kumusta! Nakita ko na ang concern mo. Inaasikaso ko na ito ngayon — salamat sa pag-abot.",
+                                    "Naayos at na-check ko na ito para sa'yo. Paki-refresh lang ang app at sabihin mo kung may kailangan pa.",
+                                    "Nandito lang ako bilang Founder para tumulong. Puwede mo pang ikuwento ang detalye dito."
+                                )
+                                Row(
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    quickReplies.forEachIndexed { idx, preset ->
+                                        AssistChip(
+                                            onClick = { founderReply = preset },
+                                            label = {
+                                                Text(
+                                                    text = when (idx) {
+                                                        0 -> "Quick Acknowledge"
+                                                        1 -> "Issue Fixed"
+                                                        else -> "Warm Check-In"
+                                                    },
+                                                    style = MaterialTheme.typography.labelSmall
+                                                )
+                                            }
+                                        )
+                                    }
+                                }
+
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -456,15 +564,42 @@ fun FounderControlPanelScreen(
                             }
                         }
                     }
-                    if (helpTickets.isEmpty()) {
+                    item {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(
+                                "All" to "All (${helpTickets.size})",
+                                "NeedsReply" to "Needs Reply (${helpTickets.count { it.unreadByFounder || it.status == "OPEN" }})",
+                                "IN_PROGRESS" to "In Progress (${helpTickets.count { it.status == "IN_PROGRESS" }})",
+                                "RESOLVED" to "Resolved (${helpTickets.count { it.status == "RESOLVED" }})"
+                            ).forEach { (key, label) ->
+                                FilterChip(
+                                    selected = helpStatusFilter == key,
+                                    onClick = { helpStatusFilter = key },
+                                    label = { Text(label) }
+                                )
+                            }
+                        }
+                    }
+                    val filteredTickets = helpTickets.filter { t ->
+                        when (helpStatusFilter) {
+                            "NeedsReply" -> t.unreadByFounder || t.status == "OPEN"
+                            "IN_PROGRESS" -> t.status == "IN_PROGRESS"
+                            "RESOLVED" -> t.status == "RESOLVED"
+                            else -> true
+                        }
+                    }
+                    if (filteredTickets.isEmpty()) {
                         item {
                             EmptyLiteraryState(
-                                title = "No Help Requests Yet",
+                                title = "No Matching Help Requests",
                                 subtitle = "Angel-verified requests from Need Help & Anonymous Urgent Help will appear here."
                             )
                         }
                     } else {
-                        items(helpTickets, key = { "ht_${it.id}" }) { ticket ->
+                        items(filteredTickets, key = { "ht_${it.id}" }) { ticket ->
                             Card(
                                 shape = RoundedCornerShape(16.dp),
                                 border = BorderStroke(
@@ -534,6 +669,138 @@ fun FounderControlPanelScreen(
                                 StatPill("Pending ₱49", "$pendingVerificationCount")
                                 StatPill("Approved ₱49", "$approvedVerificationCount (₱${approvedVerificationCount * VERIFICATION_FEE_PHP})")
                                 StatPill("Active Challenges", "${challenges.count { it.status == "ACTIVE" }}")
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    val totalLikes = remember(posts) { posts.sumOf { it.likesCount } }
+                    val totalComments = remember(posts) { posts.sumOf { it.commentsCount } }
+                    val totalShares = remember(posts) { posts.sumOf { it.sharesCount } }
+                    val verifiedWritersCount = remember(users) { users.count { it.badgeTier() != VerifiedBadgeTier.NONE } }
+                    val moderatedUsersCount = remember(users) { users.count { it.suspended || it.restricted } }
+                    val verifiedRatio = if (users.isNotEmpty()) verifiedWritersCount.toFloat() / users.size.toFloat() else 0f
+                    val avgLikes = if (posts.isNotEmpty()) String.format("%.1f", totalLikes.toDouble() / posts.size) else "0.0"
+
+                    Card(shape = RoundedCornerShape(18.dp)) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("Community Engagement Breakdown", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                StatPill("Reactions", "$totalLikes")
+                                StatPill("Comments", "$totalComments")
+                                StatPill("Shares", "$totalShares")
+                                StatPill("Avg Likes/Piece", avgLikes)
+                                StatPill("Verified Writers", "$verifiedWritersCount")
+                                StatPill("Moderated", "$moderatedUsersCount")
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text("Verified Writer Ratio", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("${(verifiedRatio * 100).toInt()}%", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                }
+                                LinearProgressIndicator(
+                                    progress = { verifiedRatio.coerceIn(0f, 1f) },
+                                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(4.dp)),
+                                    color = EmeraldSuccess
+                                )
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = DeepNavy),
+                        border = BorderStroke(1.dp, LiteraryGold.copy(alpha = 0.65f))
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Icon(Icons.Default.AutoAwesome, null, tint = LiteraryGold, modifier = Modifier.size(20.dp))
+                                    Text("Ask Angel: AI Founder Briefing", style = MaterialTheme.typography.titleMedium, color = PureWhite, fontWeight = FontWeight.Bold)
+                                }
+                                if (founderBriefingState is FounderBriefingUiState.Success) {
+                                    TextButton(onClick = onResetBriefing) {
+                                        Text("Clear", color = Color(0xFFD9D5EA))
+                                    }
+                                }
+                            }
+                            Text(
+                                text = "Get an instant real-time executive summary of community health, urgent queues, and challenge ideas.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFFD9D5EA)
+                            )
+                            Button(
+                                onClick = onGenerateBriefing,
+                                enabled = founderBriefingState !is FounderBriefingUiState.Loading,
+                                colors = ButtonDefaults.buttonColors(containerColor = LiteraryGold, contentColor = DeepNavy),
+                                modifier = Modifier.fillMaxWidth().testTag("admin_generate_briefing")
+                            ) {
+                                Icon(Icons.Default.AutoAwesome, null, Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    when (founderBriefingState) {
+                                        is FounderBriefingUiState.Loading -> "Analyzing Live Community..."
+                                        is FounderBriefingUiState.Success -> "Refresh AI Pulse Briefing"
+                                        else -> "Generate AI Founder Briefing"
+                                    }
+                                )
+                            }
+                            when (founderBriefingState) {
+                                is FounderBriefingUiState.Loading -> {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = LiteraryGold)
+                                        Text("Angel is reviewing writers, posts, reports & help inbox...", style = MaterialTheme.typography.bodySmall, color = Color(0xFFD9D5EA))
+                                    }
+                                }
+                                is FounderBriefingUiState.Success -> {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = PureWhite.copy(alpha = 0.08f)
+                                    ) {
+                                        Text(
+                                            text = founderBriefingState.summary,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = PureWhite,
+                                            modifier = Modifier.padding(12.dp)
+                                        )
+                                    }
+                                }
+                                is FounderBriefingUiState.Error -> {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.errorContainer
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = founderBriefingState.message,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            TextButton(onClick = onGenerateBriefing) {
+                                                Text("Retry")
+                                            }
+                                        }
+                                    }
+                                }
+                                FounderBriefingUiState.Idle -> Unit
                             }
                         }
                     }
@@ -618,121 +885,170 @@ fun FounderControlPanelScreen(
 
             "Users" -> {
                 item {
-                    OutlinedTextField(
-                        value = userSearch,
-                        onValueChange = { userSearch = it },
-                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search writers") },
-                        placeholder = { Text("Search name, @username, or nomination...") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.fillMaxWidth().testTag("admin_user_search")
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = userSearch,
+                            onValueChange = { userSearch = it },
+                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search writers") },
+                            placeholder = { Text("Search name, @username, or nomination...") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("admin_user_search")
+                        )
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf("All", "Online", "Verified", "Featured", "Moderated").forEach { f ->
+                                FilterChip(
+                                    selected = userFilter == f,
+                                    onClick = { userFilter = f },
+                                    label = { Text(f) }
+                                )
+                            }
+                        }
+                    }
                 }
                 val filteredUsers = users.filter { u ->
                     val q = userSearch.trim().lowercase()
-                    q.isEmpty() || u.displayName.lowercase().contains(q) ||
+                    val matchesQuery = q.isEmpty() || u.displayName.lowercase().contains(q) ||
                         u.username.lowercase().contains(q) ||
                         u.nominatedTitle.lowercase().contains(q)
+                    val matchesStatus = when (userFilter) {
+                        "Online" -> u.isCurrentlyOnline()
+                        "Verified" -> u.badgeTier() != VerifiedBadgeTier.NONE
+                        "Featured" -> u.featured
+                        "Moderated" -> u.suspended || u.restricted
+                        else -> true
+                    }
+                    matchesQuery && matchesStatus
                 }
-                items(filteredUsers, key = { "adm_u_${it.userId}" }) { u ->
-                    val badge = u.badgeTier()
-                    Card(
-                        shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(
-                            1.dp,
-                            when {
-                                u.suspended -> MaterialTheme.colorScheme.error
-                                u.featured -> LiteraryGold
-                                else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
-                            }
+                if (filteredUsers.isEmpty()) {
+                    item {
+                        EmptyLiteraryState(
+                            title = "No Matching Writers",
+                            subtitle = "Try clearing the search query or choosing another status filter."
                         )
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                WriterAvatar(
-                                    displayName = u.displayName,
-                                    avatarKey = u.avatarKey,
-                                    avatarData = u.avatarData,
-                                    sizeDp = 46,
-                                    isOnline = u.isCurrentlyOnline()
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text("${u.displayName} (@${u.username})", style = MaterialTheme.typography.titleSmall)
-                                        if (badge != VerifiedBadgeTier.NONE) {
-                                            Spacer(Modifier.width(5.dp))
-                                            VerifiedBadgeIcon(tier = badge, sizeDp = 15)
+                    }
+                } else {
+                    items(filteredUsers, key = { "adm_u_${it.userId}" }) { u ->
+                        val badge = u.badgeTier()
+                        Card(
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                when {
+                                    u.suspended -> MaterialTheme.colorScheme.error
+                                    u.featured -> LiteraryGold
+                                    else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                                }
+                            )
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    WriterAvatar(
+                                        displayName = u.displayName,
+                                        avatarKey = u.avatarKey,
+                                        avatarData = u.avatarData,
+                                        sizeDp = 46,
+                                        isOnline = u.isCurrentlyOnline()
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text("${u.displayName} (@${u.username})", style = MaterialTheme.typography.titleSmall)
+                                            if (badge != VerifiedBadgeTier.NONE) {
+                                                Spacer(Modifier.width(5.dp))
+                                                VerifiedBadgeIcon(tier = badge, sizeDp = 15)
+                                            }
+                                        }
+                                        Text(
+                                            text = buildString {
+                                                append("${u.poemsCount} poems • ${u.followersCount} followers • ${u.points} pts")
+                                                if (u.suspended) append(" • SUSPENDED")
+                                                else if (u.restricted) append(" • RESTRICTED")
+                                                if (u.featured) append(" • Featured")
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (u.suspended || u.restricted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        if (u.nominatedTitle.isNotBlank()) {
+                                            Text(
+                                                text = "★ Nominated: ${u.nominatedTitle}",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = LiteraryGold,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                        if (u.badges.isNotEmpty()) {
+                                            Text(
+                                                text = "Badges: ${u.badges.take(3).joinToString(" • ")}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = LavenderAccent,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                         }
                                     }
-                                    Text(
-                                        text = buildString {
-                                            append("${u.poemsCount} poems • ${u.followersCount} followers")
-                                            if (u.suspended) append(" • SUSPENDED")
-                                            else if (u.restricted) append(" • RESTRICTED")
-                                            if (u.featured) append(" • Featured")
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (u.suspended || u.restricted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    if (u.nominatedTitle.isNotBlank()) {
-                                        Text(
-                                            text = "★ Nominated: ${u.nominatedTitle}",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = LiteraryGold,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
                                 }
-                            }
 
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                if (badge != VerifiedBadgeTier.GOLD) {
-                                    if (badge == VerifiedBadgeTier.BLUE) {
-                                        OutlinedButton(onClick = { onRevokeBadge(u) }) {
-                                            Text("Revoke Blue Badge")
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (badge != VerifiedBadgeTier.GOLD) {
+                                        if (badge == VerifiedBadgeTier.BLUE) {
+                                            OutlinedButton(onClick = { onRevokeBadge(u) }) {
+                                                Text("Revoke Blue Badge")
+                                            }
+                                        } else {
+                                            Button(
+                                                onClick = { onGrantFreeBlueBadge(u) },
+                                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1D9BF0), contentColor = PureWhite)
+                                            ) {
+                                                Icon(Icons.Default.Verified, null, Modifier.size(15.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Grant Free Blue Badge")
+                                            }
                                         }
                                     } else {
-                                        Button(
-                                            onClick = { onGrantFreeBlueBadge(u) },
-                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1D9BF0), contentColor = PureWhite)
-                                        ) {
-                                            Icon(Icons.Default.Verified, null, Modifier.size(15.dp))
-                                            Spacer(Modifier.width(4.dp))
-                                            Text("Grant Free Blue Badge")
-                                        }
+                                        AssistChip(onClick = {}, label = { Text("Founder Gold Seal") })
                                     }
-                                } else {
-                                    AssistChip(onClick = {}, label = { Text("Founder Gold Seal") })
-                                }
 
-                                OutlinedButton(onClick = { nominateTarget = u }) {
-                                    Icon(Icons.Default.Star, null, Modifier.size(15.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(if (u.nominatedTitle.isNotBlank()) "Edit Nomination" else "Nominate")
-                                }
+                                    OutlinedButton(onClick = { nominateTarget = u }) {
+                                        Icon(Icons.Default.Star, null, Modifier.size(15.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(if (u.nominatedTitle.isNotBlank()) "Edit Nomination" else "Nominate")
+                                    }
 
-                                FilterChip(
-                                    selected = u.featured,
-                                    onClick = { onToggleFeatureUser(u) },
-                                    label = { Text(if (u.featured) "Featured on Discover" else "Feature User") }
-                                )
+                                    OutlinedButton(
+                                        onClick = { awardTarget = u },
+                                        modifier = Modifier.testTag("admin_award_${u.userId}")
+                                    ) {
+                                        Icon(Icons.Default.CardGiftcard, null, Modifier.size(15.dp), tint = LiteraryGold)
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Award Pts")
+                                    }
 
-                                FilterChip(
-                                    selected = u.restricted,
-                                    onClick = { onToggleRestrictUser(u) },
-                                    label = { Text(if (u.restricted) "Unrestrict" else "Restrict") }
-                                )
+                                    FilterChip(
+                                        selected = u.featured,
+                                        onClick = { onToggleFeatureUser(u) },
+                                        label = { Text(if (u.featured) "Featured on Discover" else "Feature User") }
+                                    )
 
-                                if (badge != VerifiedBadgeTier.GOLD) {
-                                    OutlinedButton(onClick = { onToggleSuspendUser(u) }) {
-                                        Text(
-                                            text = if (u.suspended) "Reinstate" else "Suspend",
-                                            color = if (u.suspended) EmeraldSuccess else MaterialTheme.colorScheme.error
-                                        )
+                                    FilterChip(
+                                        selected = u.restricted,
+                                        onClick = { onToggleRestrictUser(u) },
+                                        label = { Text(if (u.restricted) "Unrestrict" else "Restrict") }
+                                    )
+
+                                    if (badge != VerifiedBadgeTier.GOLD) {
+                                        OutlinedButton(onClick = { onToggleSuspendUser(u) }) {
+                                            Text(
+                                                text = if (u.suspended) "Reinstate" else "Suspend",
+                                                color = if (u.suspended) EmeraldSuccess else MaterialTheme.colorScheme.error
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -743,70 +1059,156 @@ fun FounderControlPanelScreen(
 
             "Featured" -> {
                 item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("Posts" to "Poems & Quotes (${posts.size})", "Books" to "Books (${books.size})", "Groups" to "Groups (${groups.size})")
-                            .forEach { (k, l) ->
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf("Posts" to "Poems & Quotes (${posts.size})", "Books" to "Books (${books.size})", "Groups" to "Groups (${groups.size})")
+                                .forEach { (k, l) ->
+                                    FilterChip(
+                                        selected = featuredSubTab == k,
+                                        onClick = { featuredSubTab = k },
+                                        label = { Text(l) }
+                                    )
+                                }
+                        }
+                        OutlinedTextField(
+                            value = contentSearch,
+                            onValueChange = { contentSearch = it },
+                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search content") },
+                            placeholder = { Text("Search title, author, or group...") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("admin_content_search")
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf("All", "Featured", "Hidden").forEach { cf ->
                                 FilterChip(
-                                    selected = featuredSubTab == k,
-                                    onClick = { featuredSubTab = k },
-                                    label = { Text(l) }
+                                    selected = contentFilter == cf,
+                                    onClick = { contentFilter = cf },
+                                    label = { Text(cf) }
                                 )
                             }
+                        }
                     }
                 }
+                val qContent = contentSearch.trim().lowercase()
                 when (featuredSubTab) {
-                    "Posts" -> items(posts, key = { "adm_p_${it.id}" }) { p ->
-                        Card(shape = RoundedCornerShape(14.dp)) {
-                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(
-                                    text = "${p.title.ifBlank { PostType.fromRaw(p.postType).label }} by ${p.authorName}",
-                                    style = MaterialTheme.typography.titleSmall
+                    "Posts" -> {
+                        val filteredPosts = posts.filter { p ->
+                            val matchesQ = qContent.isEmpty() || p.title.lowercase().contains(qContent) ||
+                                p.authorName.lowercase().contains(qContent) || p.body.lowercase().contains(qContent)
+                            val matchesF = when (contentFilter) {
+                                "Featured" -> p.featured
+                                "Hidden" -> p.visibility == "HIDDEN"
+                                else -> true
+                            }
+                            matchesQ && matchesF
+                        }
+                        if (filteredPosts.isEmpty()) {
+                            item {
+                                EmptyLiteraryState(
+                                    title = "No Matching Posts",
+                                    subtitle = "Adjust your search or status filter above."
                                 )
-                                Text(
-                                    text = p.body,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                                Text(
-                                    text = "Type: ${p.postType} • Visibility: ${p.visibility} • Featured: ${p.featured}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = LavenderAccent
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    AssistChip(onClick = { onToggleFeaturePost(p) }, label = { Text(if (p.featured) "Unfeature" else "Feature") })
-                                    AssistChip(onClick = { onToggleHidePost(p) }, label = { Text(if (p.visibility == "HIDDEN") "Restore" else "Hide") })
+                            }
+                        } else {
+                            items(filteredPosts, key = { "adm_p_${it.id}" }) { p ->
+                                Card(shape = RoundedCornerShape(14.dp)) {
+                                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(
+                                            text = "${p.title.ifBlank { PostType.fromRaw(p.postType).label }} by ${p.authorName}",
+                                            style = MaterialTheme.typography.titleSmall
+                                        )
+                                        Text(
+                                            text = p.body,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                        Text(
+                                            text = "Type: ${p.postType} • Visibility: ${p.visibility} • Featured: ${p.featured}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = LavenderAccent
+                                        )
+                                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            AssistChip(onClick = { onToggleFeaturePost(p) }, label = { Text(if (p.featured) "Unfeature" else "Feature") })
+                                            AssistChip(onClick = { onToggleHidePost(p) }, label = { Text(if (p.visibility == "HIDDEN") "Restore" else "Hide") })
+                                            OutlinedButton(onClick = { confirmDeletePost = p }) {
+                                                Icon(Icons.Default.DeleteOutline, contentDescription = "Delete post", modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error)
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Delete", color = MaterialTheme.colorScheme.error)
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
-                    "Books" -> items(books, key = { "adm_b_${it.id}" }) { b ->
-                        Card(shape = RoundedCornerShape(14.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(12.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(b.title, style = MaterialTheme.typography.titleSmall)
-                                    Text("by ${b.authorName} • Featured: ${b.featured}", style = MaterialTheme.typography.bodySmall)
-                                }
-                                Button(onClick = { onToggleFeatureBook(b) }) {
-                                    Text(if (b.featured) "Unfeature" else "Feature")
+                    "Books" -> {
+                        val filteredBooks = books.filter { b ->
+                            val matchesQ = qContent.isEmpty() || b.title.lowercase().contains(qContent) || b.authorName.lowercase().contains(qContent)
+                            val matchesF = when (contentFilter) {
+                                "Featured" -> b.featured
+                                "Hidden" -> b.visibility == "HIDDEN"
+                                else -> true
+                            }
+                            matchesQ && matchesF
+                        }
+                        if (filteredBooks.isEmpty()) {
+                            item {
+                                EmptyLiteraryState(
+                                    title = "No Matching Books",
+                                    subtitle = "Adjust your search or status filter above."
+                                )
+                            }
+                        } else {
+                            items(filteredBooks, key = { "adm_b_${it.id}" }) { b ->
+                                Card(shape = RoundedCornerShape(14.dp)) {
+                                    Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Column {
+                                            Text(b.title, style = MaterialTheme.typography.titleSmall)
+                                            Text(
+                                                text = "by ${b.authorName} • Visibility: ${b.visibility} • Featured: ${b.featured}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = LavenderAccent
+                                            )
+                                        }
+                                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Button(onClick = { onToggleFeatureBook(b) }) {
+                                                Text(if (b.featured) "Unfeature" else "Feature")
+                                            }
+                                            OutlinedButton(onClick = { onToggleHideBook(b) }) {
+                                                Text(if (b.visibility == "HIDDEN") "Restore" else "Hide")
+                                            }
+                                            IconButton(onClick = { confirmDeleteBook = b }) {
+                                                Icon(Icons.Default.DeleteOutline, contentDescription = "Delete book", tint = MaterialTheme.colorScheme.error)
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                     else -> {
-                        if (groups.isEmpty()) {
+                        val filteredGroups = groups.filter { g ->
+                            val matchesQ = qContent.isEmpty() || g.groupName.lowercase().contains(qContent) || g.groupDescription.lowercase().contains(qContent)
+                            val matchesF = when (contentFilter) {
+                                "Featured" -> g.featuredGroup
+                                else -> true
+                            }
+                            matchesQ && matchesF
+                        }
+                        if (filteredGroups.isEmpty()) {
                             item {
                                 EmptyLiteraryState(
-                                    title = "No Group Chats Yet",
+                                    title = "No Matching Group Chats",
                                     subtitle = "Writers can create community groups in Messenger; feature standout circles here."
                                 )
                             }
                         } else {
-                            items(groups, key = { "adm_g_${it.id}" }) { g ->
+                            items(filteredGroups, key = { "adm_g_${it.id}" }) { g ->
                                 Card(
                                     shape = RoundedCornerShape(14.dp),
                                     border = if (g.featuredGroup) BorderStroke(1.5.dp, LiteraryGold) else null
@@ -1105,6 +1507,24 @@ fun FounderControlPanelScreen(
                     Card(shape = RoundedCornerShape(16.dp)) {
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Publish Official Announcement", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf(
+                                    "Weekend Poetry Slam" to "Join our live Tagalog & English Poetry Slam this weekend! Submit entries via Challenges or Live PK Stage.",
+                                    "Community Kindness" to "Reminder from the Founder: keep verses respectful, credit original poets, and use Need Help if you ever feel unsafe.",
+                                    "Verification Center" to "Want a Blue Verified Badge? Visit the ₱49 Verification Center in Settings or keep sharing soulful poetry!"
+                                ).forEach { (presetTitle, presetBody) ->
+                                    AssistChip(
+                                        onClick = {
+                                            annTitle = presetTitle
+                                            annBody = presetBody
+                                        },
+                                        label = { Text(presetTitle, style = MaterialTheme.typography.labelSmall) }
+                                    )
+                                }
+                            }
                             OutlinedTextField(value = annTitle, onValueChange = { annTitle = it }, label = { Text("Announcement Title") }, modifier = Modifier.fillMaxWidth())
                             OutlinedTextField(value = annBody, onValueChange = { annBody = it }, label = { Text("Message") }, modifier = Modifier.fillMaxWidth())
                             Button(
@@ -1131,8 +1551,13 @@ fun FounderControlPanelScreen(
                                     Text(ann.title, style = MaterialTheme.typography.titleSmall)
                                     Text(ann.body, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 }
-                                OutlinedButton(onClick = { onToggleAnnouncementActive(ann) }) {
-                                    Text(if (ann.active) "Archive" else "Activate")
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    OutlinedButton(onClick = { onToggleAnnouncementActive(ann) }) {
+                                        Text(if (ann.active) "Archive" else "Activate")
+                                    }
+                                    IconButton(onClick = { onDeleteAnnouncement(ann.id) }) {
+                                        Icon(Icons.Default.DeleteOutline, contentDescription = "Delete announcement", tint = MaterialTheme.colorScheme.error)
+                                    }
                                 }
                             }
                         }
@@ -1353,24 +1778,78 @@ fun FounderControlPanelScreen(
             }
 
             else -> {
-                if (reports.isEmpty()) {
+                item {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf("All", "OPEN", "RESOLVED", "DISMISSED").forEach { st ->
+                            val count = if (st == "All") reports.size else reports.count { it.status == st }
+                            FilterChip(
+                                selected = reportStatusFilter == st,
+                                onClick = { reportStatusFilter = st },
+                                label = { Text("$st ($count)") }
+                            )
+                        }
+                    }
+                }
+                val filteredReports = reports.filter { rep ->
+                    reportStatusFilter == "All" || rep.status == reportStatusFilter
+                }
+
+                if (filteredReports.isEmpty()) {
                     item {
                         EmptyLiteraryState(
                             title = "Moderation Queue Clear",
-                            subtitle = "All community reports on posts, messages, groups, and users have been addressed."
+                            subtitle = "All matching community reports on posts, messages, groups, and users have been addressed."
                         )
                     }
                 } else {
-                    items(reports, key = { it.id }) { rep ->
+                    items(filteredReports, key = { it.id }) { rep ->
                         var repNote by remember(rep.id, rep.adminNote) { mutableStateOf(rep.adminNote) }
-                        Card(shape = RoundedCornerShape(14.dp)) {
+                        val targetPost = if (rep.targetType == "POST") postsById[rep.targetId] else null
+                        val targetOwner = usersById[rep.targetOwnerId.ifBlank { targetPost?.authorId.orEmpty() }]
+                        Card(
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (rep.status == "OPEN") MaterialTheme.colorScheme.error.copy(alpha = 0.5f)
+                                else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                            )
+                        ) {
                             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.Shield, null, tint = LavenderAccent, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("${rep.targetType} • ${rep.status}", style = MaterialTheme.typography.labelLarge, color = LavenderAccent)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.Default.Shield, null, tint = LavenderAccent, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("${rep.targetType} • ${rep.status}", style = MaterialTheme.typography.labelLarge, color = LavenderAccent)
+                                    }
+                                    if (rep.status != "OPEN") {
+                                        IconButton(onClick = { onDeleteReport(rep.id) }) {
+                                            Icon(Icons.Default.DeleteOutline, contentDescription = "Delete closed report", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
                                 }
                                 Text(rep.reason, style = MaterialTheme.typography.bodyMedium)
+                                if (targetPost != null) {
+                                    Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)) {
+                                        Column(modifier = Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text("Reported Post: ${targetPost.title.ifBlank { targetPost.postType }} (${targetPost.visibility})", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                            Text(targetPost.body, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                }
+                                if (targetOwner != null) {
+                                    Text(
+                                        text = "Author: ${targetOwner.displayName} (@${targetOwner.username}) • Restricted: ${targetOwner.restricted}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                }
                                 Text("Target ID: ${rep.targetId} • ${rep.createdAt.dateTimeLabel()}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 if (rep.status == "OPEN") {
                                     OutlinedTextField(
@@ -1380,8 +1859,25 @@ fun FounderControlPanelScreen(
                                         singleLine = true,
                                         modifier = Modifier.fillMaxWidth()
                                     )
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Button(onClick = { onResolveReport(rep.id, "RESOLVED", repNote) }) { Text("Resolve") }
+                                        if (targetPost != null && targetPost.visibility != "HIDDEN") {
+                                            Button(
+                                                onClick = {
+                                                    onToggleHidePost(targetPost)
+                                                    onResolveReport(rep.id, "RESOLVED", repNote.ifBlank { "Hidden by moderation" })
+                                                },
+                                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                                            ) { Text("Resolve & Hide Post") }
+                                        }
+                                        if (targetOwner != null && !targetOwner.restricted && targetOwner.badgeTier() != VerifiedBadgeTier.GOLD) {
+                                            OutlinedButton(onClick = {
+                                                onToggleRestrictUser(targetOwner)
+                                                onResolveReport(rep.id, "RESOLVED", repNote.ifBlank { "Author restricted" })
+                                            }) {
+                                                Text("Restrict Author", color = MaterialTheme.colorScheme.error)
+                                            }
+                                        }
                                         OutlinedButton(onClick = { onResolveReport(rep.id, "DISMISSED", repNote) }) { Text("Dismiss") }
                                     }
                                 } else if (rep.adminNote.isNotBlank()) {
@@ -1402,6 +1898,61 @@ fun FounderControlPanelScreen(
             onSave = { title ->
                 onNominateUser(targetUser, title)
                 nominateTarget = null
+            }
+        )
+    }
+
+    awardTarget?.let { targetUser ->
+        AwardWriterDialog(
+            user = targetUser,
+            onDismiss = { awardTarget = null },
+            onAward = { pts, badge, note ->
+                onAwardWriter(targetUser, pts, badge, note)
+                awardTarget = null
+            }
+        )
+    }
+
+    confirmDeletePost?.let { targetPost ->
+        AlertDialog(
+            onDismissRequest = { confirmDeletePost = null },
+            title = { Text("Delete Post Permanently?") },
+            text = {
+                Text("Remove \"${targetPost.title.ifBlank { targetPost.postType }}\" by ${targetPost.authorName}? This cannot be undone.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeletePost(targetPost)
+                        confirmDeletePost = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) { Text("Delete Post") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeletePost = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    confirmDeleteBook?.let { targetBook ->
+        AlertDialog(
+            onDismissRequest = { confirmDeleteBook = null },
+            title = { Text("Delete Book Permanently?") },
+            text = {
+                Text("Remove \"${targetBook.title}\" by ${targetBook.authorName} from the Digital Bookshelf? This cannot be undone.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteBook(targetBook)
+                        confirmDeleteBook = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) { Text("Delete Book") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeleteBook = null }) { Text("Cancel") }
             }
         )
     }
@@ -1467,6 +2018,77 @@ private fun NominateWriterDialog(
         confirmButton = {
             Button(onClick = { onSave(draftTitle.trim()) }) {
                 Text("Save Nomination")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AwardWriterDialog(
+    user: UserProfile,
+    onDismiss: () -> Unit,
+    onAward: (points: Long, customBadge: String, reasonNote: String) -> Unit
+) {
+    var selectedPoints by remember(user.userId) { mutableStateOf(50L) }
+    var customBadge by remember(user.userId) { mutableStateOf("") }
+    var reasonNote by remember(user.userId) { mutableStateOf("") }
+    val badgePresets = listOf("Featured Poet", "Rising Star", "Heart of ANGELRYN", "Golden Pen", "Mentor Poet")
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Award ${user.displayName}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Gift literary points and an optional Honor Badge. ${user.displayName} currently has ${user.points} pts.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Text("Points to Gift", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(25L, 50L, 100L, 250L, 0L).forEach { pts ->
+                        FilterChip(
+                            selected = selectedPoints == pts,
+                            onClick = { selectedPoints = pts },
+                            label = { Text(if (pts == 0L) "Badge Only" else "+$pts pts") }
+                        )
+                    }
+                }
+                Text("Honor Badge (optional)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    badgePresets.forEach { preset ->
+                        FilterChip(
+                            selected = customBadge == preset,
+                            onClick = { customBadge = if (customBadge == preset) "" else preset },
+                            label = { Text(preset) }
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = customBadge,
+                    onValueChange = { customBadge = it },
+                    label = { Text("Custom Badge Label") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = reasonNote,
+                    onValueChange = { reasonNote = it },
+                    label = { Text("Personal Founder Note (optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onAward(selectedPoints, customBadge.trim(), reasonNote.trim()) },
+                enabled = selectedPoints > 0L || customBadge.isNotBlank()
+            ) {
+                Text("Send Reward")
             }
         },
         dismissButton = {

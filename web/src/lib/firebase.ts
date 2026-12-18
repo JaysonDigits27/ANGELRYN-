@@ -1,7 +1,10 @@
 import { initializeApp, type FirebaseApp } from 'firebase/app';
 import {
+  browserLocalPersistence,
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
+  setPersistence,
   signInWithPopup,
   signInWithRedirect,
   signOut,
@@ -38,6 +41,7 @@ let db: Firestore | null = null;
 if (isFirebaseConfigured) {
   app = initializeApp(firebaseConfig);
   auth = getAuth(app);
+  setPersistence(auth, browserLocalPersistence).catch(() => undefined);
   db = getFirestore(app, FIREBASE_DATABASE_ID);
 }
 
@@ -46,13 +50,59 @@ googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export { app, auth, db, googleProvider };
 
+export function isEmbeddedIframe(): boolean {
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+export function formatFirebaseAuthError(err: unknown): string {
+  const code = (err as { code?: string })?.code ?? '';
+  const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+  switch (code) {
+    case 'auth/unauthorized-domain':
+      return `Domain "${host}" is not yet authorized in Firebase Authentication. Add "${host}" under Firebase Console → Authentication → Settings → Authorized domains.`;
+    case 'auth/popup-blocked':
+      return isEmbeddedIframe()
+        ? 'The sign-in popup was blocked inside the preview frame. Click "Open in New Tab to Sign In" below or allow popups.'
+        : 'The Google sign-in popup was blocked by your browser. Please allow popups or try again.';
+    case 'auth/popup-closed-by-user':
+    case 'auth/cancelled-popup-request':
+      return 'Sign-in window was closed before completing Google login. Please try again.';
+    case 'auth/network-request-failed':
+      return 'Network error while reaching Google Sign-In. Please check your connection and try again.';
+    case 'auth/api-key-not-valid':
+    case 'auth/invalid-api-key':
+      return 'Firebase web configuration is invalid. Please verify your Firebase Web API key and App ID.';
+    case 'auth/operation-not-supported-in-this-environment':
+      return 'Google Sign-In requires a full browser tab with cookies/storage enabled. Please open ANGELRYN in a new tab.';
+    case 'auth/user-disabled':
+      return 'This Google account has been disabled for ANGELRYN.';
+    default:
+      return (err as Error)?.message || 'Could not complete Google sign-in.';
+  }
+}
+
+export async function handlePendingAuthRedirect(): Promise<User | null> {
+  if (!auth) return null;
+  try {
+    const res = await getRedirectResult(auth);
+    return res?.user ?? null;
+  } catch (err: unknown) {
+    throw new Error(formatFirebaseAuthError(err));
+  }
+}
+
 export async function signInWithGoogle(): Promise<User | null> {
   if (!auth) {
     throw new Error(
-      'Firebase web keys are missing. Add VITE_FIREBASE_API_KEY and VITE_FIREBASE_APP_ID in Vercel Environment Variables.'
+      'Firebase web keys are not connected yet. Provision Firebase Web setup to enable live Google Sign-In & Firestore sync.'
     );
   }
   try {
+    await setPersistence(auth, browserLocalPersistence).catch(() => undefined);
     const result = await signInWithPopup(auth, googleProvider);
     return result.user;
   } catch (err: unknown) {
@@ -61,10 +111,13 @@ export async function signInWithGoogle(): Promise<User | null> {
       code === 'auth/popup-blocked' ||
       code === 'auth/operation-not-supported-in-this-environment'
     ) {
+      if (isEmbeddedIframe()) {
+        throw new Error(formatFirebaseAuthError(err));
+      }
       await signInWithRedirect(auth, googleProvider);
       return null;
     }
-    throw err;
+    throw new Error(formatFirebaseAuthError(err));
   }
 }
 

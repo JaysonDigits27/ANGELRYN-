@@ -1,7 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { Users, X } from 'lucide-react';
-import { auth, isFirebaseConfigured, signInWithGoogle } from './lib/firebase';
+import {
+  auth,
+  handlePendingAuthRedirect,
+  isFirebaseConfigured,
+  signInWithGoogle,
+} from './lib/firebase';
 import {
   ensureSignedInProfile,
   fetchBookById,
@@ -104,6 +109,8 @@ export function App() {
   const [signInModalOpen, setSignInModalOpen] = useState(false);
   const [getAppModalOpen, setGetAppModalOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [syncRetryNonce, setSyncRetryNonce] = useState(0);
 
   const [pendingJoinCode, setPendingJoinCode] = useState<string | null>(() => {
     const params = new URLSearchParams(window.location.search);
@@ -141,7 +148,7 @@ export function App() {
   const [adminVerifs, setAdminVerifs] = useState<VerificationRequest[]>([]);
   const [adminAudits, setAdminAudits] = useState<AnonSafetyAudit[]>([]);
 
-  const isAdmin = isFounderAdminEmail(authUser?.email);
+  const isAdmin = isFounderAdminEmail(authUser?.email) && Boolean(authUser?.emailVerified);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -153,16 +160,36 @@ export function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  // Auth listener
+  // Auth listener + redirect completion
   useEffect(() => {
     if (!auth) return;
+    let active = true;
+    handlePendingAuthRedirect()
+      .then((redirectUser) => {
+        if (active && redirectUser) {
+          showToast('Signed in with Google!');
+        }
+      })
+      .catch((err: unknown) => {
+        if (active) showToast((err as Error).message);
+      });
+
     return onAuthStateChanged(auth, async (u) => {
+      if (!active) return;
       setAuthUser(u);
+      setSyncError(null);
       if (u) {
         try {
-          await ensureSignedInProfile(u);
+          const profile = await ensureSignedInProfile(u);
+          if (active && profile) {
+            setCurrentUser(profile);
+          }
         } catch (err: unknown) {
-          showToast((err as Error).message);
+          const msg = (err as Error).message || 'Could not sync your profile with Firestore.';
+          if (active) {
+            setSyncError(msg);
+            showToast(msg);
+          }
         }
       } else {
         setCurrentUser(null);
@@ -171,6 +198,26 @@ export function App() {
       }
     });
   }, []);
+
+  // Re-attempt profile sync manually when requested
+  useEffect(() => {
+    if (!authUser || syncRetryNonce === 0) return;
+    let active = true;
+    setSyncError(null);
+    ensureSignedInProfile(authUser)
+      .then((profile) => {
+        if (active && profile) {
+          setCurrentUser(profile);
+          showToast('ANGELRYN live sync reconnected.');
+        }
+      })
+      .catch((err: unknown) => {
+        if (active) setSyncError((err as Error).message || 'Sync retry failed.');
+      });
+    return () => {
+      active = false;
+    };
+  }, [authUser, syncRetryNonce]);
 
   // Live Firestore subscriptions while signed in
   useEffect(() => {
@@ -186,11 +233,14 @@ export function App() {
       return;
     }
     const uid = authUser.uid;
+    const handleSyncErr = (err: Error) => {
+      setSyncError(err.message || 'Live Firestore sync interrupted.');
+    };
     const unsubs = [
-      subscribeCurrentProfile(uid, setCurrentUser),
+      subscribeCurrentProfile(uid, setCurrentUser, handleSyncErr),
       subscribePrivateAccount(uid, setPrivateAcc),
-      subscribePublicUsers(isAdmin, setWriters),
-      subscribePublicPosts(uid, isAdmin, setPublicPosts),
+      subscribePublicUsers(isAdmin, setWriters, handleSyncErr),
+      subscribePublicPosts(uid, isAdmin, setPublicPosts, handleSyncErr),
       subscribeMyPosts(uid, setMyPosts),
       subscribePublicBooks(setBooks),
       subscribeReadingLists(uid, setReadingLists),
@@ -228,7 +278,7 @@ export function App() {
       clearInterval(hb);
       unsubs.forEach((fn) => fn());
     };
-  }, [authUser?.uid, isAdmin]);
+  }, [authUser?.uid, isAdmin, syncRetryNonce]);
 
   // Resolve deep-linked ?join=CODE community invitation
   useEffect(() => {
@@ -518,6 +568,35 @@ export function App() {
         setRoute('profile');
       }}
     >
+      {authUser && syncError && (
+        <div
+          className="card-compact"
+          role="alert"
+          style={{
+            marginBottom: 14,
+            borderColor: 'rgba(244, 63, 94, 0.45)',
+            background: 'rgba(244, 63, 94, 0.12)',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 12,
+            flexWrap: 'wrap',
+          }}
+        >
+          <span style={{ fontSize: '0.86rem', color: '#fecdd3' }}>
+            Sync notice: {syncError}
+          </span>
+          <button
+            type="button"
+            className="btn btn-outline"
+            style={{ minHeight: 34, padding: '5px 12px', fontSize: '0.8rem' }}
+            onClick={() => setSyncRetryNonce((n) => n + 1)}
+          >
+            Retry Sync
+          </button>
+        </div>
+      )}
+
       {route === 'home' && (
         <HomePage
           currentUser={currentUser}
@@ -844,7 +923,8 @@ export function App() {
         <AuthWelcomeModal
           isFirebaseConfigured={isFirebaseConfigured}
           onContinueWithGoogle={async () => {
-            await signInWithGoogle();
+            const signedInUser = await signInWithGoogle();
+            return Boolean(signedInUser);
           }}
           onClose={() => setSignInModalOpen(false)}
         />

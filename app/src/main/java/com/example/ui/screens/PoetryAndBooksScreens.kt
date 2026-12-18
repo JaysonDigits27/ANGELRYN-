@@ -266,7 +266,10 @@ fun PoetryLibraryScreen(
                     }
                 }
                 is UiState.Error -> item {
-                    Text(postsState.message, color = MaterialTheme.colorScheme.error)
+                    ErrorLiteraryCard(
+                        message = postsState.message,
+                        onRetry = onRefreshFeed
+                    )
                 }
                 is UiState.Success -> {
                     if (poems.isEmpty()) {
@@ -365,7 +368,8 @@ fun BookshelfScreen(
     onAddChapter: (Book, String, String) -> Unit,
     onSubmitReview: (Book, Long, String) -> Unit,
     onSaveProgress: (Book, String, Long, Long) -> Unit,
-    onAuthorClick: (String) -> Unit
+    onAuthorClick: (String) -> Unit,
+    onRetry: () -> Unit = {}
 ) {
     val uriHandler = LocalUriHandler.current
     var showPublishDialog by remember { mutableStateOf(false) }
@@ -464,7 +468,10 @@ fun BookshelfScreen(
                 }
             }
             is UiState.Error -> item {
-                Text(booksState.message, color = MaterialTheme.colorScheme.error)
+                ErrorLiteraryCard(
+                    message = booksState.message,
+                    onRetry = onRetry
+                )
             }
             is UiState.Success -> {
                 val filtered = booksState.data.filter { b ->

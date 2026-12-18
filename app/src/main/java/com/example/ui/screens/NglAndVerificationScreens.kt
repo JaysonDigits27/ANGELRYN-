@@ -145,7 +145,8 @@ fun NglInboxScreen(
     onOpenVerificationCenter: () -> Unit,
     onOpenAuthorProfile: (String) -> Unit,
     onCopyLinkFeedback: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onRetry: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -414,7 +415,10 @@ fun NglInboxScreen(
                     }
                 }
                 is UiState.Error -> item {
-                    Text(messagesState.message, color = MaterialTheme.colorScheme.error)
+                    ErrorLiteraryCard(
+                        message = messagesState.message,
+                        onRetry = onRetry
+                    )
                 }
                 is UiState.Success -> {
                     val displayed = if (activeTab == "Blocked") blockedMessages else inboxMessages

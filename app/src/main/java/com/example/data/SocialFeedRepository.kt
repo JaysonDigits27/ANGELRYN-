@@ -521,10 +521,17 @@ class SocialFeedRepository(
         val likeDocRef = db.collection("users").document(uid).collection("liked_posts").document(post.id)
         val postRef = db.collection("posts").document(post.id)
         return try {
-            if (existingReaction == reactionType.name) {
-                // Remove reaction
+            val likeSnap = likeDocRef.get().await()
+            val liveExisting = if (likeSnap.exists()) {
+                likeSnap.getString("reactionType") ?: existingReaction
+            } else {
+                null
+            }
+            if (liveExisting == reactionType.name) {
                 likeDocRef.delete().await()
-                if (post.likesCount > 0L) {
+                val postSnap = postRef.get().await()
+                val currentLikes = postSnap.getLong("likesCount") ?: post.likesCount
+                if (currentLikes > 0L) {
                     postRef.update(
                         mapOf(
                             "likesCount" to FieldValue.increment(-1L),
@@ -532,11 +539,22 @@ class SocialFeedRepository(
                         )
                     ).await()
                 }
-            } else if (existingReaction != null) {
-                // Change reaction type without altering count
+                runCatching {
+                    val authorRef = db.collection("users").document(post.authorId)
+                    val authorSnap = authorRef.get().await()
+                    val currentReceived = authorSnap.getLong("likesReceivedCount") ?: 0L
+                    if (currentReceived > 0L) {
+                        authorRef.update(
+                            mapOf(
+                                "likesReceivedCount" to FieldValue.increment(-1L),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    }
+                }
+            } else if (liveExisting != null) {
                 likeDocRef.update("reactionType", reactionType.name).await()
             } else {
-                // Add new reaction
                 likeDocRef.set(
                     mapOf(
                         "userId" to uid,
@@ -1054,6 +1072,72 @@ class SocialFeedRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminAwardWriter(
+        targetUser: UserProfile,
+        pointsToAdd: Long,
+        customBadge: String,
+        reasonNote: String
+    ): Result<Unit> {
+        val adminUid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "users/${targetUser.userId}"
+        return try {
+            val safePoints = pointsToAdd.coerceIn(0L, 5000L)
+            val cleanBadge = customBadge.trim().take(48)
+            require(safePoints > 0L || cleanBadge.isNotEmpty()) {
+                "Enter points or a custom honor badge to award."
+            }
+            val updatedBadges = targetUser.badges.toMutableList()
+            if (cleanBadge.isNotEmpty() && cleanBadge !in updatedBadges) {
+                updatedBadges.add(0, cleanBadge)
+            }
+            val newPoints = (targetUser.points + safePoints).coerceAtLeast(0L)
+            db.collection("users").document(targetUser.userId).update(
+                mapOf(
+                    "points" to newPoints,
+                    "badges" to updatedBadges.take(25),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            if (targetUser.userId != adminUid) {
+                val rewardSummary = buildList {
+                    if (safePoints > 0L) add("+$safePoints literary pts")
+                    if (cleanBadge.isNotEmpty()) add("badge \"$cleanBadge\"")
+                }.joinToString(" & ")
+                val noteSuffix = reasonNote.trim().takeIf { it.isNotBlank() }?.let { " — $it" } ?: ""
+                createNotificationInternal(
+                    recipientId = targetUser.userId,
+                    actorId = adminUid,
+                    actorName = FOUNDER_NAME,
+                    actorUsername = FOUNDER_USERNAME,
+                    actorAvatarKey = "sampaguita_gold",
+                    type = NotificationType.ADMIN_NOTICE,
+                    message = "Founder awarded you $rewardSummary$noteSuffix",
+                    targetId = targetUser.userId
+                )
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminDeletePost(postId: String): Result<Unit> {
+        val path = "posts/$postId"
+        return try {
+            requireUserId()
+            db.collection("posts").document(postId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }

@@ -118,7 +118,8 @@ fun LiveBattleScreen(
     onEndLive: (LiveRoom) -> Unit,
     onSendChat: (String, String) -> Unit,
     onAdjustViewerCount: (LiveRoom, Long) -> Unit,
-    onAuthorClick: (String) -> Unit
+    onAuthorClick: (String) -> Unit,
+    onRetry: () -> Unit = {}
 ) {
     val rooms = (roomsState as? UiState.Success)?.data ?: emptyList()
     val activeRoom = remember(rooms, selectedRoomId) {
@@ -148,7 +149,8 @@ fun LiveBattleScreen(
             categories = categories,
             writersById = writersById,
             onEnterRoom = { room -> onSelectRoom(room.id) },
-            onCreateRoom = onCreateRoom
+            onCreateRoom = onCreateRoom,
+            onRetry = onRetry
         )
     }
 }
@@ -159,7 +161,8 @@ private fun LiveArenaLobbyView(
     categories: List<String>,
     writersById: Map<String, UserProfile>,
     onEnterRoom: (LiveRoom) -> Unit,
-    onCreateRoom: (String, String, LiveRoomType, String, Long) -> Unit
+    onCreateRoom: (String, String, LiveRoomType, String, Long) -> Unit,
+    onRetry: () -> Unit = {}
 ) {
     var filter by remember { mutableStateOf("All Stages") }
     var showCreateDialog by remember { mutableStateOf(false) }
@@ -277,13 +280,10 @@ private fun LiveArenaLobbyView(
             }
             is UiState.Error -> {
                 item {
-                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
-                        Text(
-                            text = roomsState.message,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.padding(14.dp)
-                        )
-                    }
+                    ErrorLiteraryCard(
+                        message = roomsState.message,
+                        onRetry = onRetry
+                    )
                 }
             }
             is UiState.Success -> {

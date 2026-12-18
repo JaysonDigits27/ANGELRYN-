@@ -34,8 +34,8 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
 
-  // Never intercept external Firebase / Google APIs
-  if (url.origin !== self.location.origin) return;
+  // Never intercept external Firebase / Google APIs or Firebase Auth handler paths
+  if (url.origin !== self.location.origin || url.pathname.startsWith('/__/')) return;
 
   if (request.mode === 'navigate') {
     event.respondWith(

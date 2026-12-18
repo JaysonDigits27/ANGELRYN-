@@ -38,19 +38,27 @@ import { cleanObj, deterministicPairId, emitNotification } from './socialAndBook
 export function subscribeConversations(uid: string, cb: (convs: Conversation[]) => void): Unsubscribe {
   if (!db) return () => undefined;
   const q = query(collection(db, 'conversations'), where('participantIds', 'array-contains', uid), limit(80));
-  return onSnapshot(q, (snap) => {
-    const list = snap.docs.map((d) => ({ ...(d.data() as Omit<Conversation, 'id'>), id: d.id }));
-    list.sort((a, b) => (b.updatedAt?.toDate().getTime() ?? 0) - (a.updatedAt?.toDate().getTime() ?? 0));
-    cb(list);
-  });
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs.map((d) => ({ ...(d.data() as Omit<Conversation, 'id'>), id: d.id }));
+      list.sort((a, b) => (b.updatedAt?.toDate().getTime() ?? 0) - (a.updatedAt?.toDate().getTime() ?? 0));
+      cb(list);
+    },
+    (err) => console.warn('[ANGELRYN] subscribeConversations error:', err)
+  );
 }
 
 export function subscribeFeaturedGroups(cb: (groups: Conversation[]) => void): Unsubscribe {
   if (!db) return () => undefined;
   const q = query(collection(db, 'conversations'), where('featuredGroup', '==', true), limit(25));
-  return onSnapshot(q, (snap) => {
-    cb(snap.docs.map((d) => ({ ...(d.data() as Omit<Conversation, 'id'>), id: d.id })));
-  });
+  return onSnapshot(
+    q,
+    (snap) => {
+      cb(snap.docs.map((d) => ({ ...(d.data() as Omit<Conversation, 'id'>), id: d.id })));
+    },
+    (err) => console.warn('[ANGELRYN] subscribeFeaturedGroups error:', err)
+  );
 }
 
 export function subscribePublicCommunities(cb: (groups: Conversation[]) => void): Unsubscribe {
@@ -231,9 +239,13 @@ export function subscribeConversationMessages(
     orderBy('createdAt', 'asc'),
     limit(150)
   );
-  return onSnapshot(q, (snap) => {
-    cb(snap.docs.map((d) => ({ ...(d.data() as Omit<DirectMessage, 'id'>), id: d.id })));
-  });
+  return onSnapshot(
+    q,
+    (snap) => {
+      cb(snap.docs.map((d) => ({ ...(d.data() as Omit<DirectMessage, 'id'>), id: d.id })));
+    },
+    (err) => console.warn('[ANGELRYN] subscribeConversationMessages error:', err)
+  );
 }
 
 export function subscribeConversationPolls(
@@ -246,9 +258,13 @@ export function subscribeConversationPolls(
     orderBy('createdAt', 'desc'),
     limit(20)
   );
-  return onSnapshot(q, (snap) => {
-    cb(snap.docs.map((d) => ({ ...(d.data() as Omit<GroupPoll, 'id'>), id: d.id })));
-  });
+  return onSnapshot(
+    q,
+    (snap) => {
+      cb(snap.docs.map((d) => ({ ...(d.data() as Omit<GroupPoll, 'id'>), id: d.id })));
+    },
+    (err) => console.warn('[ANGELRYN] subscribeConversationPolls error:', err)
+  );
 }
 
 export async function sendMessengerMessage(
@@ -477,11 +493,15 @@ export function subscribeAnonymousInbox(
 ): Unsubscribe {
   if (!db) return () => undefined;
   const q = query(collection(db, 'anonymous_messages'), where('recipientId', '==', recipientId), limit(80));
-  return onSnapshot(q, (snap) => {
-    const list = snap.docs.map((d) => ({ ...(d.data() as Omit<AnonymousMessage, 'id'>), id: d.id }));
-    list.sort((a, b) => (b.createdAt?.toDate().getTime() ?? 0) - (a.createdAt?.toDate().getTime() ?? 0));
-    cb(list);
-  });
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs.map((d) => ({ ...(d.data() as Omit<AnonymousMessage, 'id'>), id: d.id }));
+      list.sort((a, b) => (b.createdAt?.toDate().getTime() ?? 0) - (a.createdAt?.toDate().getTime() ?? 0));
+      cb(list);
+    },
+    (err) => console.warn('[ANGELRYN] subscribeAnonymousInbox error:', err)
+  );
 }
 
 export async function sendAnonymousWhisper(
@@ -568,9 +588,13 @@ export async function replyOrUpdateAnonymousWhisper(
 
 export function subscribePaymentConfig(cb: (cfg: PaymentConfig | null) => void): Unsubscribe {
   if (!db) return () => undefined;
-  return onSnapshot(doc(db, 'payment_config', 'official'), (snap) => {
-    cb(snap.exists() ? { ...(snap.data() as Omit<PaymentConfig, 'id'>), id: snap.id } : null);
-  });
+  return onSnapshot(
+    doc(db, 'payment_config', 'official'),
+    (snap) => {
+      cb(snap.exists() ? { ...(snap.data() as Omit<PaymentConfig, 'id'>), id: snap.id } : null);
+    },
+    (err) => console.warn('[ANGELRYN] subscribePaymentConfig error:', err)
+  );
 }
 
 export function subscribeMyVerificationRequests(
@@ -579,9 +603,13 @@ export function subscribeMyVerificationRequests(
 ): Unsubscribe {
   if (!db) return () => undefined;
   const q = query(collection(db, 'verification_requests'), where('userId', '==', uid));
-  return onSnapshot(q, (snap) => {
-    cb(snap.docs.map((d) => ({ ...(d.data() as Omit<VerificationRequest, 'id'>), id: d.id })));
-  });
+  return onSnapshot(
+    q,
+    (snap) => {
+      cb(snap.docs.map((d) => ({ ...(d.data() as Omit<VerificationRequest, 'id'>), id: d.id })));
+    },
+    (err) => console.warn('[ANGELRYN] subscribeMyVerificationRequests error:', err)
+  );
 }
 
 export async function submitVerificationRequest(
@@ -619,11 +647,15 @@ export function subscribeHelpTickets(
   const q = isAdmin
     ? query(collection(db, 'help_tickets'), orderBy('updatedAt', 'desc'), limit(60))
     : query(collection(db, 'help_tickets'), where('requesterId', '==', uid), limit(40));
-  return onSnapshot(q, (snap) => {
-    const list = snap.docs.map((d) => ({ ...(d.data() as Omit<HelpTicket, 'id'>), id: d.id }));
-    list.sort((a, b) => (b.updatedAt?.toDate().getTime() ?? 0) - (a.updatedAt?.toDate().getTime() ?? 0));
-    cb(list);
-  });
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs.map((d) => ({ ...(d.data() as Omit<HelpTicket, 'id'>), id: d.id }));
+      list.sort((a, b) => (b.updatedAt?.toDate().getTime() ?? 0) - (a.updatedAt?.toDate().getTime() ?? 0));
+      cb(list);
+    },
+    (err) => console.warn('[ANGELRYN] subscribeHelpTickets error:', err)
+  );
 }
 
 export function subscribeHelpMessages(
@@ -632,9 +664,13 @@ export function subscribeHelpMessages(
 ): Unsubscribe {
   if (!db) return () => undefined;
   const q = query(collection(db, 'help_tickets', ticketId, 'messages'), orderBy('createdAt', 'asc'));
-  return onSnapshot(q, (snap) => {
-    cb(snap.docs.map((d) => ({ ...(d.data() as Omit<HelpChatMessage, 'id'>), id: d.id })));
-  });
+  return onSnapshot(
+    q,
+    (snap) => {
+      cb(snap.docs.map((d) => ({ ...(d.data() as Omit<HelpChatMessage, 'id'>), id: d.id })));
+    },
+    (err) => console.warn('[ANGELRYN] subscribeHelpMessages error:', err)
+  );
 }
 
 export async function createAngelHelpTicket(
@@ -737,28 +773,44 @@ export function subscribeFounderModerationData(
   let anonMessages: AnonymousMessage[] = [];
   const emit = () => cb({ reports, verifications, audits, anonMessages });
 
-  const u1 = onSnapshot(query(collection(db, 'reports'), limit(80)), (snap) => {
-    reports = snap.docs.map((d) => ({ ...(d.data() as Omit<ReportItem, 'id'>), id: d.id }));
-    emit();
-  });
-  const u2 = onSnapshot(query(collection(db, 'verification_requests'), limit(80)), (snap) => {
-    verifications = snap.docs.map((d) => ({
-      ...(d.data() as Omit<VerificationRequest, 'id'>),
-      id: d.id,
-    }));
-    emit();
-  });
-  const u3 = onSnapshot(query(collectionGroup(db, 'safety_audit'), limit(80)), (snap) => {
-    audits = snap.docs.map((d) => ({ ...(d.data() as Omit<AnonSafetyAudit, 'id'>), id: d.id }));
-    emit();
-  });
-  const u4 = onSnapshot(query(collection(db, 'anonymous_messages'), limit(80)), (snap) => {
-    anonMessages = snap.docs.map((d) => ({
-      ...(d.data() as Omit<AnonymousMessage, 'id'>),
-      id: d.id,
-    }));
-    emit();
-  });
+  const u1 = onSnapshot(
+    query(collection(db, 'reports'), limit(80)),
+    (snap) => {
+      reports = snap.docs.map((d) => ({ ...(d.data() as Omit<ReportItem, 'id'>), id: d.id }));
+      emit();
+    },
+    (err) => console.warn('[ANGELRYN] admin reports error:', err)
+  );
+  const u2 = onSnapshot(
+    query(collection(db, 'verification_requests'), limit(80)),
+    (snap) => {
+      verifications = snap.docs.map((d) => ({
+        ...(d.data() as Omit<VerificationRequest, 'id'>),
+        id: d.id,
+      }));
+      emit();
+    },
+    (err) => console.warn('[ANGELRYN] admin verifications error:', err)
+  );
+  const u3 = onSnapshot(
+    query(collectionGroup(db, 'safety_audit'), limit(80)),
+    (snap) => {
+      audits = snap.docs.map((d) => ({ ...(d.data() as Omit<AnonSafetyAudit, 'id'>), id: d.id }));
+      emit();
+    },
+    (err) => console.warn('[ANGELRYN] admin safety_audit error:', err)
+  );
+  const u4 = onSnapshot(
+    query(collection(db, 'anonymous_messages'), limit(80)),
+    (snap) => {
+      anonMessages = snap.docs.map((d) => ({
+        ...(d.data() as Omit<AnonymousMessage, 'id'>),
+        id: d.id,
+      }));
+      emit();
+    },
+    (err) => console.warn('[ANGELRYN] admin anonymous_messages error:', err)
+  );
   return () => {
     u1();
     u2();

@@ -406,4 +406,52 @@ class AiPoetryAssistantRepository {
             summaryForFounder = summary
         )
     }
+
+    suspend fun generateFounderCommunityBriefing(
+        totalUsers: Int,
+        onlineNow: Int,
+        totalPosts: Int,
+        totalReels: Int,
+        totalBooks: Int,
+        totalGroups: Int,
+        openHelpTickets: Int,
+        openReports: Int,
+        pendingVerifications: Int,
+        anonHelpFlags: Int,
+        topCategories: List<String>
+    ): String = withContext(Dispatchers.IO) {
+        val catsText = topCategories.takeIf { it.isNotEmpty() }?.joinToString(", ") ?: "Love Poems, Spoken Word"
+        val prompt = """
+            Generate an executive Founder Pulse Briefing for ANGELRYN's Founder (JayBenta Digits).
+            Live metrics snapshot:
+            - Writers: $totalUsers total ($onlineNow currently online)
+            - Literary Content: $totalPosts posts/poems, $totalReels video reels, $totalBooks bookshelf titles, $totalGroups community circles
+            - Pending Founder Queues: $openHelpTickets Tutulungan help tickets, $openReports community reports, $pendingVerifications pending ₱49 verification requests, $anonHelpFlags unrouted anonymous urgent flags
+            - Top Active Categories: $catsText
+
+            Provide 4 short, actionable plain-text sections (no markdown symbols like ** or #):
+            1. Community Health Summary (1-2 sentences)
+            2. Immediate Founder Priorities (2-3 concrete bullet points based on pending queues)
+            3. Growth & Engagement Recommendation (1 challenge or broadcast idea tailored to the top categories)
+            4. Quick Motivational Note for the Founder
+        """.trimIndent()
+
+        val result = runWithFallback(
+            primary = primaryModel,
+            fallback = fallbackModel
+        ) { model ->
+            val buffer = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                val delta = chunk.text
+                if (!delta.isNullOrEmpty()) {
+                    buffer.append(delta)
+                }
+            }
+            buffer.toString().trim()
+        }
+        if (result.isBlank()) {
+            throw IllegalStateException("AI Assistant (Angel) returned an empty briefing. Please try again.")
+        }
+        result
+    }
 }

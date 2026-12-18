@@ -503,13 +503,10 @@ fun HomeFeedScreen(
                 }
                 is UiState.Error -> {
                     item {
-                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
-                            Text(
-                                text = postsState.message,
-                                modifier = Modifier.padding(16.dp),
-                                color = MaterialTheme.colorScheme.onErrorContainer
-                            )
-                        }
+                        ErrorLiteraryCard(
+                            message = postsState.message,
+                            onRetry = onRefreshFeed
+                        )
                     }
                 }
                 is UiState.Success -> {
@@ -1365,6 +1362,42 @@ fun EmptyLiteraryState(
                 Spacer(modifier = Modifier.height(12.dp))
                 Button(onClick = onAction) {
                     Text(actionLabel)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ErrorLiteraryCard(
+    message: String,
+    onRetry: (() -> Unit)? = null
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = message.ifBlank { "Unable to sync right now. Please check your connection." },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onErrorContainer
+            )
+            if (onRetry != null) {
+                OutlinedButton(
+                    onClick = onRetry,
+                    modifier = Modifier.testTag("error_retry_button")
+                ) {
+                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Retry Sync")
                 }
             }
         }

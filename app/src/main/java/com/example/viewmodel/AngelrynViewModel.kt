@@ -110,6 +110,13 @@ sealed interface AngelHelpUiState {
     data class Error(val message: String) : AngelHelpUiState
 }
 
+sealed interface FounderBriefingUiState {
+    data object Idle : FounderBriefingUiState
+    data object Loading : FounderBriefingUiState
+    data class Success(val summary: String) : FounderBriefingUiState
+    data class Error(val message: String) : FounderBriefingUiState
+}
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class AngelrynViewModel(
     private val socialRepo: SocialFeedRepository,
@@ -151,6 +158,10 @@ class AngelrynViewModel(
     val angelHelpState: StateFlow<AngelHelpUiState> = _angelHelpState.asStateFlow()
     private var helpJob: Job? = null
 
+    private val _founderBriefingState = MutableStateFlow<FounderBriefingUiState>(FounderBriefingUiState.Idle)
+    val founderBriefingState: StateFlow<FounderBriefingUiState> = _founderBriefingState.asStateFlow()
+    private var briefingJob: Job? = null
+
     private val _appearOnlinePreference = MutableStateFlow(true)
     val appearOnlinePreference: StateFlow<Boolean> = _appearOnlinePreference.asStateFlow()
 
@@ -159,6 +170,8 @@ class AngelrynViewModel(
 
     private val _isRefreshingFeed = MutableStateFlow(false)
     val isRefreshingFeed: StateFlow<Boolean> = _isRefreshingFeed.asStateFlow()
+
+    private val _streamRetryTrigger = MutableStateFlow(0)
 
     init {
         viewModelScope.launch {
@@ -196,6 +209,27 @@ class AngelrynViewModel(
                 initialValue = UiState.Loading
             )
 
+    private fun <T> retryableUiState(label: String, provider: () -> Flow<T>): StateFlow<UiState<T>> =
+        _streamRetryTrigger
+            .flatMapLatest {
+                provider()
+                    .map<T, UiState<T>> { UiState.Success(it) }
+                    .catch { error ->
+                        val firestoreError = generateSequence(error) { it.cause }
+                            .filterIsInstance<FirebaseFirestoreException>()
+                            .firstOrNull()
+                        if (firestoreError == null && error is CancellationException) throw error
+                        val root = firestoreError ?: error
+                        Log.w(TAG, "Error observing $label", root)
+                        emit(UiState.Error(root.message ?: "Failed to load $label"))
+                    }
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000L),
+                initialValue = UiState.Loading
+            )
+
     private fun <T> Flow<T>.toSafeState(defaultValue: T, label: String): StateFlow<T> =
         catch { error ->
             val firestoreError = generateSequence(error) { it.cause }
@@ -211,31 +245,31 @@ class AngelrynViewModel(
         )
 
     val currentUserProfile: StateFlow<UiState<UserProfile?>> =
-        socialRepo.observeUserProfile(currentUserId).toUiState("profile")
+        retryableUiState("profile") { socialRepo.observeUserProfile(currentUserId) }
 
     val privateAccount: StateFlow<PrivateAccount?> =
         socialRepo.observePrivateAccount(currentUserId).toSafeState(null, "privateAccount")
 
     val postsState: StateFlow<UiState<List<Post>>> =
-        socialRepo.observePublicPosts().toUiState("feed")
+        retryableUiState("feed") { socialRepo.observePublicPosts() }
 
     val myPosts: StateFlow<List<Post>> =
         socialRepo.observeUserPosts(currentUserId).toSafeState(emptyList(), "myPosts")
 
     val writersState: StateFlow<UiState<List<UserProfile>>> =
-        socialRepo.observePublicWriters().toUiState("writers")
+        retryableUiState("writers") { socialRepo.observePublicWriters() }
 
     val booksState: StateFlow<UiState<List<Book>>> =
-        litRepo.observePublicBooks().toUiState("books")
+        retryableUiState("books") { litRepo.observePublicBooks() }
 
     val challengesState: StateFlow<UiState<List<Challenge>>> =
-        litRepo.observeChallenges().toUiState("challenges")
+        retryableUiState("challenges") { litRepo.observeChallenges() }
 
     val notificationsState: StateFlow<UiState<List<NotificationItem>>> =
-        litRepo.observeNotifications().toUiState("notifications")
+        retryableUiState("notifications") { litRepo.observeNotifications() }
 
     val conversationsState: StateFlow<UiState<List<Conversation>>> =
-        messengerRepo.observeConversations().toUiState("conversations")
+        retryableUiState("conversations") { messengerRepo.observeConversations() }
 
     val featuredGroups: StateFlow<List<Conversation>> =
         messengerRepo.observeFeaturedGroups().toSafeState(emptyList(), "featuredGroups")
@@ -312,7 +346,7 @@ class AngelrynViewModel(
             .toSafeState(null, "developerPrivate")
 
     val anonymousMessagesState: StateFlow<UiState<List<AnonymousMessage>>> =
-        nglRepo.observeAnonymousMessages().toUiState("anonymousMessages")
+        retryableUiState("anonymousMessages") { nglRepo.observeAnonymousMessages() }
 
     val paymentConfig: StateFlow<PaymentConfig> =
         nglRepo.observePaymentConfig().toSafeState(PaymentConfig(), "paymentConfig")
@@ -389,7 +423,7 @@ class AngelrynViewModel(
         }.toSafeState(emptyList(), "writerPosts")
 
     val liveRoomsState: StateFlow<UiState<List<LiveRoom>>> =
-        liveRepo.observeLiveRooms().toUiState("liveRooms")
+        retryableUiState("liveRooms") { liveRepo.observeLiveRooms() }
 
     val selectedLiveRoomMessages: StateFlow<List<LiveChatMessage>> =
         _selectedLiveRoomId.flatMapLatest { roomId ->
@@ -541,10 +575,17 @@ class AngelrynViewModel(
         _selectedPostId.value = postId
     }
 
+    fun retryAllStreams() {
+        _streamRetryTrigger.value = _streamRetryTrigger.value + 1
+    }
+
     fun refreshFeed() {
         if (_isRefreshingFeed.value) return
         viewModelScope.launch {
             _isRefreshingFeed.value = true
+            if (postsState.value is UiState.Error) {
+                retryAllStreams()
+            }
             runCatching {
                 socialRepo.refreshPublicPosts()
             }
@@ -1374,16 +1415,38 @@ class AngelrynViewModel(
         val next = if (post.visibility == "HIDDEN") "PUBLIC" else "HIDDEN"
         litRepo.adminSetPostVisibility(post.id, next)
             .onSuccess { _actionBanner.value = "Post visibility set to $next." }
+            .onFailure { _actionBanner.value = it.localizedMessage ?: "Failed to update post visibility." }
+    }
+
+    fun adminDeletePost(post: Post) = viewModelScope.launch {
+        socialRepo.adminDeletePost(post.id)
+            .onSuccess { _actionBanner.value = "Post deleted by Founder Moderation." }
+            .onFailure { _actionBanner.value = it.localizedMessage ?: "Failed to delete post." }
     }
 
     fun adminToggleFeaturedBook(book: Book) = viewModelScope.launch {
         litRepo.adminToggleBookFeatured(book)
             .onSuccess { _actionBanner.value = if (book.featured) "Book unfeatured." else "Book featured!" }
+            .onFailure { _actionBanner.value = it.localizedMessage ?: "Failed to update book." }
+    }
+
+    fun adminToggleHideBook(book: Book) = viewModelScope.launch {
+        val next = if (book.visibility == "HIDDEN") "PUBLIC" else "HIDDEN"
+        litRepo.adminSetBookVisibility(book.id, next)
+            .onSuccess { _actionBanner.value = "Book visibility set to $next." }
+            .onFailure { _actionBanner.value = it.localizedMessage ?: "Failed to update book visibility." }
+    }
+
+    fun adminDeleteBook(book: Book) = viewModelScope.launch {
+        litRepo.adminDeleteBook(book.id)
+            .onSuccess { _actionBanner.value = "Book \"${book.title}\" deleted." }
+            .onFailure { _actionBanner.value = it.localizedMessage ?: "Failed to delete book." }
     }
 
     fun adminToggleUserSuspended(user: UserProfile) = viewModelScope.launch {
         litRepo.adminToggleUserSuspended(user)
             .onSuccess { _actionBanner.value = if (user.suspended) "${user.displayName} reinstated." else "${user.displayName} suspended." }
+            .onFailure { _actionBanner.value = it.localizedMessage ?: "Failed to update suspension." }
     }
 
     fun adminToggleUserRestricted(user: UserProfile) = viewModelScope.launch {
@@ -1416,6 +1479,12 @@ class AngelrynViewModel(
             .onFailure { _actionBanner.value = it.localizedMessage ?: "Failed to nominate user." }
     }
 
+    fun adminAwardWriter(user: UserProfile, pointsToAdd: Long, customBadge: String, reasonNote: String) = viewModelScope.launch {
+        socialRepo.adminAwardWriter(user, pointsToAdd, customBadge, reasonNote)
+            .onSuccess { _actionBanner.value = "Reward sent to ${user.displayName}!" }
+            .onFailure { _actionBanner.value = it.localizedMessage ?: "Failed to send writer reward." }
+    }
+
     fun adminToggleFeaturedGroup(group: Conversation) = viewModelScope.launch {
         messengerRepo.adminToggleFeaturedGroup(group)
             .onSuccess { _actionBanner.value = if (group.featuredGroup) "Group unfeatured." else "\"${group.groupName}\" featured in Discover & Messenger!" }
@@ -1431,21 +1500,37 @@ class AngelrynViewModel(
     fun adminResolveReport(reportId: String, status: String, note: String = "") = viewModelScope.launch {
         litRepo.adminUpdateReportStatus(reportId, status, note)
             .onSuccess { _actionBanner.value = "Report marked $status." }
+            .onFailure { _actionBanner.value = it.localizedMessage ?: "Failed to update report." }
+    }
+
+    fun adminDeleteReport(reportId: String) = viewModelScope.launch {
+        litRepo.adminDeleteReport(reportId)
+            .onSuccess { _actionBanner.value = "Report removed." }
+            .onFailure { _actionBanner.value = it.localizedMessage ?: "Failed to remove report." }
     }
 
     fun adminAddCategory(name: String) = viewModelScope.launch {
         litRepo.adminCreateCategory(name)
             .onSuccess { _actionBanner.value = "Category \"$name\" added." }
+            .onFailure { _actionBanner.value = it.localizedMessage ?: "Failed to add category." }
     }
 
     fun adminPublishAnnouncement(title: String, body: String) = viewModelScope.launch {
         litRepo.adminPublishAnnouncement(title, body)
             .onSuccess { _actionBanner.value = "Announcement published!" }
+            .onFailure { _actionBanner.value = it.localizedMessage ?: "Failed to publish announcement." }
     }
 
     fun adminToggleAnnouncementActive(announcement: AnnouncementItem) = viewModelScope.launch {
         litRepo.adminToggleAnnouncementActive(announcement)
             .onSuccess { _actionBanner.value = if (announcement.active) "Announcement archived." else "Announcement activated." }
+            .onFailure { _actionBanner.value = it.localizedMessage ?: "Failed to update announcement." }
+    }
+
+    fun adminDeleteAnnouncement(announcementId: String) = viewModelScope.launch {
+        litRepo.adminDeleteAnnouncement(announcementId)
+            .onSuccess { _actionBanner.value = "Announcement deleted." }
+            .onFailure { _actionBanner.value = it.localizedMessage ?: "Failed to delete announcement." }
     }
 
     fun adminCloseChallenge(challengeId: String) = viewModelScope.launch {
@@ -1461,6 +1546,64 @@ class AngelrynViewModel(
     fun adminDeleteChallenge(challengeId: String) = viewModelScope.launch {
         litRepo.adminDeleteChallenge(challengeId)
             .onSuccess { _actionBanner.value = "Challenge removed." }
+    }
+
+    fun generateFounderBriefing() {
+        if (!isAdmin) return
+        val users = adminAllUsers.value
+        val posts = adminAllPosts.value
+        val books = adminAllBooks.value
+        val groups = adminAllGroups.value
+        val tickets = adminHelpTickets.value
+        val reps = reportsState.value
+        val verifs = adminVerificationRequests.value
+        val anons = adminAnonymousMessages.value
+
+        briefingJob?.cancel()
+        briefingJob = viewModelScope.launch {
+            _founderBriefingState.value = FounderBriefingUiState.Loading
+            try {
+                val topCategories = posts
+                    .map { it.category }
+                    .filter { it.isNotBlank() }
+                    .groupingBy { it }
+                    .eachCount()
+                    .entries
+                    .sortedByDescending { it.value }
+                    .take(4)
+                    .map { it.key }
+                val summary = aiRepo.generateFounderCommunityBriefing(
+                    totalUsers = users.size,
+                    onlineNow = users.count { it.isCurrentlyOnline() },
+                    totalPosts = posts.size,
+                    totalReels = posts.count { it.postType == PostType.VIDEO.name || it.mediaType == "VIDEO" },
+                    totalBooks = books.size,
+                    totalGroups = groups.size,
+                    openHelpTickets = tickets.count { it.unreadByFounder || it.status != "RESOLVED" },
+                    openReports = reps.count { it.status == "OPEN" },
+                    pendingVerifications = verifs.count { it.status == "PENDING" },
+                    anonHelpFlags = anons.count { it.needsHelp && it.helpTicketId.isBlank() },
+                    topCategories = topCategories
+                )
+                _founderBriefingState.value = FounderBriefingUiState.Success(summary)
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Founder AI briefing timed out", e)
+                _founderBriefingState.value = FounderBriefingUiState.Error("AI Assistant (Angel) timed out. Please try again.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Founder AI briefing failed", e)
+                _founderBriefingState.value = FounderBriefingUiState.Error(
+                    e.localizedMessage ?: "Could not generate Founder Pulse Briefing."
+                )
+            }
+        }
+    }
+
+    fun resetFounderBriefing() {
+        briefingJob?.cancel()
+        briefingJob = null
+        _founderBriefingState.value = FounderBriefingUiState.Idle
     }
 
     fun saveDeveloperProfile(

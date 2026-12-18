@@ -227,7 +227,8 @@ fun MessagesScreen(
     onOpenPoemDraftFromMessage: (String) -> Unit = {},
     onReportUser: (String) -> Unit,
     onReportGroup: (Conversation) -> Unit = {},
-    onCopyFeedback: () -> Unit = {}
+    onCopyFeedback: () -> Unit = {},
+    onRetry: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1905,7 +1906,12 @@ fun MessagesScreen(
             is UiState.Loading -> item {
                 Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             }
-            is UiState.Error -> item { Text(conversationsState.message, color = MaterialTheme.colorScheme.error) }
+            is UiState.Error -> item {
+                ErrorLiteraryCard(
+                    message = conversationsState.message,
+                    onRetry = onRetry
+                )
+            }
             is UiState.Success -> {
                 if (filteredConvs.isEmpty()) {
                     item {

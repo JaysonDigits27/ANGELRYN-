@@ -59,19 +59,23 @@ export function deterministicPairId(a: string, b: string): string {
   return a < b ? `${a}_${b}` : `${b}_${a}`;
 }
 
-export async function ensureSignedInProfile(user: User): Promise<void> {
-  if (!db) return;
+export async function ensureSignedInProfile(user: User): Promise<UserProfile | null> {
+  if (!db) return null;
   const uid = user.uid;
-  const isFounder = isFounderAdminEmail(user.email);
+  const isFounder = isFounderAdminEmail(user.email) && Boolean(user.emailVerified);
   const userRef = doc(db, 'users', uid);
   const snap = await getDoc(userRef);
   const rawName = (user.displayName || user.email?.split('@')[0] || 'Poet').trim().slice(0, 60);
-  const baseHandle = (isFounder ? 'jaybenta_digits' : rawName.toLowerCase().replace(/[^a-z0-9_]/g, ''))
-    .slice(0, 26)
-    .padEnd(3, 'x');
+  const cleanHandle =
+    rawName.toLowerCase().replace(/[^a-z0-9_]/g, '_').replace(/^_+|_+$/g, '') || 'poet';
+  const baseHandle = isFounder
+    ? 'jaybenta_digits'
+    : `${cleanHandle.slice(0, 20)}_${uid.slice(0, 4)}`;
+
+  let profile: UserProfile | null = null;
 
   if (!snap.exists()) {
-    await setDoc(userRef, {
+    const newProfilePayload = {
       userId: uid,
       username: baseHandle,
       displayName: isFounder ? `${FOUNDER_NAME} (${FOUNDER_USERNAME})` : rawName,
@@ -90,13 +94,13 @@ export async function ensureSignedInProfile(user: User): Promise<void> {
       likesReceivedCount: 0,
       poemsCount: 0,
       booksCount: 0,
-      points: 0,
-      badges: isFounder ? ['Founder & Publisher'] : [],
+      points: 10,
+      badges: isFounder ? ['Founder & Publisher'] : ['Poetry Contributor'],
       suspended: false,
       restricted: false,
       featured: false,
       nominatedTitle: '',
-      verifiedBadgeTier: isFounder ? 'GOLD' : 'NONE',
+      verifiedBadgeTier: isFounder ? ('GOLD' as const) : ('NONE' as const),
       anonymousRevealUnlocked: false,
       nglPrompt: DEFAULT_NGL_PROMPT,
       allowAnonymousMessages: true,
@@ -106,32 +110,78 @@ export async function ensureSignedInProfile(user: User): Promise<void> {
       lastActiveAt: serverTimestamp(),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
-    });
+    };
+    await setDoc(userRef, newProfilePayload);
+    const createdSnap = await getDoc(userRef).catch(() => null);
+    profile =
+      createdSnap && createdSnap.exists()
+        ? { ...(createdSnap.data() as Omit<UserProfile, 'id'>), id: createdSnap.id }
+        : {
+            id: uid,
+            userId: uid,
+            username: baseHandle,
+            displayName: newProfilePayload.displayName,
+            nickname: newProfilePayload.nickname,
+            gender: '',
+            location: newProfilePayload.location,
+            bio: newProfilePayload.bio,
+            favoriteCategory: 'Filipino Poetry',
+            avatarKey: 'quill_navy',
+            coverTheme: 'midnight_lavender',
+            publicAccount: true,
+            followersCount: 0,
+            followingCount: 0,
+            likesReceivedCount: 0,
+            poemsCount: 0,
+            booksCount: 0,
+            points: 10,
+            badges: newProfilePayload.badges,
+            suspended: false,
+            restricted: false,
+            featured: false,
+            nominatedTitle: '',
+            verifiedBadgeTier: newProfilePayload.verifiedBadgeTier,
+            anonymousRevealUnlocked: false,
+            nglPrompt: DEFAULT_NGL_PROMPT,
+            allowAnonymousMessages: true,
+            nglBlockedWords: [],
+            online: true,
+            activityStatus: '',
+          };
   } else {
-    const existing = snap.data() as UserProfile;
+    const existing = { ...(snap.data() as Omit<UserProfile, 'id'>), id: snap.id };
     await updateDoc(userRef, {
       online: true,
       lastActiveAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
-    });
+    }).catch((e) => console.warn('[ANGELRYN] presence update skipped:', e));
+
+    let tier = existing.verifiedBadgeTier;
     if (isFounder && existing.verifiedBadgeTier !== 'GOLD') {
       await updateDoc(userRef, {
         verifiedBadgeTier: 'GOLD',
         updatedAt: serverTimestamp(),
-      });
+      })
+        .then(() => {
+          tier = 'GOLD';
+        })
+        .catch((e) => console.warn('[ANGELRYN] founder badge update skipped:', e));
     }
+    profile = { ...existing, online: true, verifiedBadgeTier: tier };
   }
 
   const privRef = doc(db, 'users', uid, 'private', 'account');
-  const privSnap = await getDoc(privRef);
-  if (!privSnap.exists()) {
+  const privSnap = await getDoc(privRef).catch(() => null);
+  if (!privSnap || !privSnap.exists()) {
     await setDoc(privRef, {
       userId: uid,
-      email: user.email || '',
+      email: (user.email || '').slice(0, 160),
       blockedUserIds: [],
       updatedAt: serverTimestamp(),
-    });
+    }).catch((e) => console.warn('[ANGELRYN] private account init skipped:', e));
   }
+
+  return profile;
 }
 
 export async function pingPresence(uid: string, online: boolean, activityStatus?: string): Promise<void> {
@@ -142,7 +192,7 @@ export async function pingPresence(uid: string, online: boolean, activityStatus?
     updatedAt: serverTimestamp(),
   };
   if (activityStatus !== undefined) payload.activityStatus = activityStatus.slice(0, 60);
-  await updateDoc(doc(db, 'users', uid), payload);
+  await updateDoc(doc(db, 'users', uid), payload).catch(() => undefined);
 }
 
 export async function emitNotification(params: {
@@ -183,65 +233,104 @@ export async function emitNotification(params: {
 
 export function subscribePublicUsers(
   isAdmin: boolean,
-  cb: (users: UserProfile[]) => void
+  cb: (users: UserProfile[]) => void,
+  onError?: (err: Error) => void
 ): Unsubscribe {
   if (!db) return () => undefined;
   const q = isAdmin
     ? query(collection(db, 'users'), limit(120))
     : query(collection(db, 'users'), where('publicAccount', '==', true), limit(120));
-  return onSnapshot(q, (snap) => {
-    const list = snap.docs.map((d) => ({ ...(d.data() as Omit<UserProfile, 'id'>), id: d.id }));
-    cb(list);
-  });
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs.map((d) => ({ ...(d.data() as Omit<UserProfile, 'id'>), id: d.id }));
+      cb(list);
+    },
+    (err) => {
+      console.warn('[ANGELRYN] subscribePublicUsers error:', err);
+      onError?.(err);
+    }
+  );
 }
 
-export function subscribeCurrentProfile(uid: string, cb: (p: UserProfile | null) => void): Unsubscribe {
+export function subscribeCurrentProfile(
+  uid: string,
+  cb: (p: UserProfile | null) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
   if (!db) return () => undefined;
-  return onSnapshot(doc(db, 'users', uid), (snap) => {
-    cb(snap.exists() ? { ...(snap.data() as Omit<UserProfile, 'id'>), id: snap.id } : null);
-  });
+  return onSnapshot(
+    doc(db, 'users', uid),
+    (snap) => {
+      cb(snap.exists() ? { ...(snap.data() as Omit<UserProfile, 'id'>), id: snap.id } : null);
+    },
+    (err) => {
+      console.warn('[ANGELRYN] subscribeCurrentProfile error:', err);
+      onError?.(err);
+    }
+  );
 }
 
 export function subscribePrivateAccount(
   uid: string,
-  cb: (p: PrivateAccount | null) => void
+  cb: (p: PrivateAccount | null) => void,
+  onError?: (err: Error) => void
 ): Unsubscribe {
   if (!db) return () => undefined;
-  return onSnapshot(doc(db, 'users', uid, 'private', 'account'), (snap) => {
-    cb(snap.exists() ? { ...(snap.data() as Omit<PrivateAccount, 'id'>), id: snap.id } : null);
-  });
+  return onSnapshot(
+    doc(db, 'users', uid, 'private', 'account'),
+    (snap) => {
+      cb(snap.exists() ? { ...(snap.data() as Omit<PrivateAccount, 'id'>), id: snap.id } : null);
+    },
+    (err) => {
+      console.warn('[ANGELRYN] subscribePrivateAccount error:', err);
+      onError?.(err);
+    }
+  );
 }
 
 export function subscribePublicPosts(
   uid: string,
   isAdmin: boolean,
-  cb: (posts: Post[]) => void
+  cb: (posts: Post[]) => void,
+  onError?: (err: Error) => void
 ): Unsubscribe {
   if (!db) return () => undefined;
   const q = isAdmin
     ? query(collection(db, 'posts'), orderBy('createdAt', 'desc'), limit(100))
     : query(collection(db, 'posts'), where('visibility', '==', 'PUBLIC'), limit(100));
-  return onSnapshot(q, (snap) => {
-    const list = snap.docs.map((d) => ({ ...(d.data() as Omit<Post, 'id'>), id: d.id }));
-    list.sort((a, b) => {
-      if (a.featured !== b.featured) return a.featured ? -1 : 1;
-      const ta = a.createdAt?.toDate().getTime() ?? 0;
-      const tb = b.createdAt?.toDate().getTime() ?? 0;
-      return tb - ta;
-    });
-    cb(list);
-  });
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs.map((d) => ({ ...(d.data() as Omit<Post, 'id'>), id: d.id }));
+      list.sort((a, b) => {
+        if (a.featured !== b.featured) return a.featured ? -1 : 1;
+        const ta = a.createdAt?.toDate().getTime() ?? 0;
+        const tb = b.createdAt?.toDate().getTime() ?? 0;
+        return tb - ta;
+      });
+      cb(list);
+    },
+    (err) => {
+      console.warn('[ANGELRYN] subscribePublicPosts error:', err);
+      onError?.(err);
+    }
+  );
   void uid;
 }
 
 export function subscribeMyPosts(uid: string, cb: (posts: Post[]) => void): Unsubscribe {
   if (!db) return () => undefined;
   const q = query(collection(db, 'posts'), where('authorId', '==', uid), limit(60));
-  return onSnapshot(q, (snap) => {
-    const list = snap.docs.map((d) => ({ ...(d.data() as Omit<Post, 'id'>), id: d.id }));
-    list.sort((a, b) => (b.createdAt?.toDate().getTime() ?? 0) - (a.createdAt?.toDate().getTime() ?? 0));
-    cb(list);
-  });
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs.map((d) => ({ ...(d.data() as Omit<Post, 'id'>), id: d.id }));
+      list.sort((a, b) => (b.createdAt?.toDate().getTime() ?? 0) - (a.createdAt?.toDate().getTime() ?? 0));
+      cb(list);
+    },
+    (err) => console.warn('[ANGELRYN] subscribeMyPosts error:', err)
+  );
 }
 
 export async function fetchPostById(postId: string): Promise<Post | null> {
@@ -266,72 +355,104 @@ export async function fetchBookById(bookId: string): Promise<Book | null> {
 
 export function subscribeLikedPosts(uid: string, cb: (items: LikedPostItem[]) => void): Unsubscribe {
   if (!db) return () => undefined;
-  return onSnapshot(collection(db, 'users', uid, 'liked_posts'), (snap) => {
-    cb(snap.docs.map((d) => ({ ...(d.data() as Omit<LikedPostItem, 'id'>), id: d.id })));
-  });
+  return onSnapshot(
+    collection(db, 'users', uid, 'liked_posts'),
+    (snap) => {
+      cb(snap.docs.map((d) => ({ ...(d.data() as Omit<LikedPostItem, 'id'>), id: d.id })));
+    },
+    (err) => console.warn('[ANGELRYN] subscribeLikedPosts error:', err)
+  );
 }
 
 export function subscribeBookmarks(uid: string, cb: (items: BookmarkItem[]) => void): Unsubscribe {
   if (!db) return () => undefined;
-  return onSnapshot(collection(db, 'users', uid, 'bookmarks'), (snap) => {
-    cb(snap.docs.map((d) => ({ ...(d.data() as Omit<BookmarkItem, 'id'>), id: d.id })));
-  });
+  return onSnapshot(
+    collection(db, 'users', uid, 'bookmarks'),
+    (snap) => {
+      cb(snap.docs.map((d) => ({ ...(d.data() as Omit<BookmarkItem, 'id'>), id: d.id })));
+    },
+    (err) => console.warn('[ANGELRYN] subscribeBookmarks error:', err)
+  );
 }
 
 export function subscribeFollows(uid: string, cb: (items: FollowRecord[]) => void): Unsubscribe {
   if (!db) return () => undefined;
   const q = query(collection(db, 'follows'), where('followerId', '==', uid));
-  return onSnapshot(q, (snap) => {
-    cb(snap.docs.map((d) => ({ ...(d.data() as Omit<FollowRecord, 'id'>), id: d.id })));
-  });
+  return onSnapshot(
+    q,
+    (snap) => {
+      cb(snap.docs.map((d) => ({ ...(d.data() as Omit<FollowRecord, 'id'>), id: d.id })));
+    },
+    (err) => console.warn('[ANGELRYN] subscribeFollows error:', err)
+  );
 }
 
 export function subscribePublicBooks(cb: (books: Book[]) => void): Unsubscribe {
   if (!db) return () => undefined;
   const q = query(collection(db, 'books'), where('visibility', '==', 'PUBLIC'), limit(80));
-  return onSnapshot(q, (snap) => {
-    const list = snap.docs.map((d) => ({ ...(d.data() as Omit<Book, 'id'>), id: d.id }));
-    list.sort((a, b) => {
-      if (a.featured !== b.featured) return a.featured ? -1 : 1;
-      return (b.createdAt?.toDate().getTime() ?? 0) - (a.createdAt?.toDate().getTime() ?? 0);
-    });
-    cb(list);
-  });
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs.map((d) => ({ ...(d.data() as Omit<Book, 'id'>), id: d.id }));
+      list.sort((a, b) => {
+        if (a.featured !== b.featured) return a.featured ? -1 : 1;
+        return (b.createdAt?.toDate().getTime() ?? 0) - (a.createdAt?.toDate().getTime() ?? 0);
+      });
+      cb(list);
+    },
+    (err) => console.warn('[ANGELRYN] subscribePublicBooks error:', err)
+  );
 }
 
 export function subscribeReadingLists(uid: string, cb: (items: ReadingProgress[]) => void): Unsubscribe {
   if (!db) return () => undefined;
-  return onSnapshot(collection(db, 'users', uid, 'reading_lists'), (snap) => {
-    cb(snap.docs.map((d) => ({ ...(d.data() as Omit<ReadingProgress, 'id'>), id: d.id })));
-  });
+  return onSnapshot(
+    collection(db, 'users', uid, 'reading_lists'),
+    (snap) => {
+      cb(snap.docs.map((d) => ({ ...(d.data() as Omit<ReadingProgress, 'id'>), id: d.id })));
+    },
+    (err) => console.warn('[ANGELRYN] subscribeReadingLists error:', err)
+  );
 }
 
 export function subscribeChallenges(cb: (items: Challenge[]) => void): Unsubscribe {
   if (!db) return () => undefined;
   const q = query(collection(db, 'challenges'), where('status', 'in', ['ACTIVE', 'CLOSED']), limit(40));
-  return onSnapshot(q, (snap) => {
-    const list = snap.docs.map((d) => ({ ...(d.data() as Omit<Challenge, 'id'>), id: d.id }));
-    list.sort((a, b) => (b.createdAt?.toDate().getTime() ?? 0) - (a.createdAt?.toDate().getTime() ?? 0));
-    cb(list);
-  });
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs.map((d) => ({ ...(d.data() as Omit<Challenge, 'id'>), id: d.id }));
+      list.sort((a, b) => (b.createdAt?.toDate().getTime() ?? 0) - (a.createdAt?.toDate().getTime() ?? 0));
+      cb(list);
+    },
+    (err) => console.warn('[ANGELRYN] subscribeChallenges error:', err)
+  );
 }
 
 export function subscribeNotifications(uid: string, cb: (items: NotificationItem[]) => void): Unsubscribe {
   if (!db) return () => undefined;
   const q = query(collection(db, 'users', uid, 'notifications'), orderBy('createdAt', 'desc'), limit(80));
-  return onSnapshot(q, (snap) => {
-    cb(snap.docs.map((d) => ({ ...(d.data() as Omit<NotificationItem, 'id'>), id: d.id })));
-  });
+  return onSnapshot(
+    q,
+    (snap) => {
+      cb(snap.docs.map((d) => ({ ...(d.data() as Omit<NotificationItem, 'id'>), id: d.id })));
+    },
+    (err) => console.warn('[ANGELRYN] subscribeNotifications error:', err)
+  );
 }
 
 export function subscribeAnnouncements(cb: (items: AnnouncementItem[]) => void): Unsubscribe {
   if (!db) return () => undefined;
   const q = query(collection(db, 'announcements'), where('active', '==', true), limit(15));
-  return onSnapshot(q, (snap) => {
-    const list = snap.docs.map((d) => ({ ...(d.data() as Omit<AnnouncementItem, 'id'>), id: d.id }));
-    list.sort((a, b) => (b.createdAt?.toDate().getTime() ?? 0) - (a.createdAt?.toDate().getTime() ?? 0));
-    cb(list);
-  });
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs.map((d) => ({ ...(d.data() as Omit<AnnouncementItem, 'id'>), id: d.id }));
+      list.sort((a, b) => (b.createdAt?.toDate().getTime() ?? 0) - (a.createdAt?.toDate().getTime() ?? 0));
+      cb(list);
+    },
+    (err) => console.warn('[ANGELRYN] subscribeAnnouncements error:', err)
+  );
 }
 
 export function subscribeLiveRooms(cb: (items: LiveRoom[]) => void): Unsubscribe {
@@ -341,11 +462,15 @@ export function subscribeLiveRooms(cb: (items: LiveRoom[]) => void): Unsubscribe
     where('status', 'in', ['WAITING_OPPONENT', 'LIVE', 'ENDED']),
     limit(30)
   );
-  return onSnapshot(q, (snap) => {
-    const list = snap.docs.map((d) => ({ ...(d.data() as Omit<LiveRoom, 'id'>), id: d.id }));
-    list.sort((a, b) => (b.createdAt?.toDate().getTime() ?? 0) - (a.createdAt?.toDate().getTime() ?? 0));
-    cb(list);
-  });
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs.map((d) => ({ ...(d.data() as Omit<LiveRoom, 'id'>), id: d.id }));
+      list.sort((a, b) => (b.createdAt?.toDate().getTime() ?? 0) - (a.createdAt?.toDate().getTime() ?? 0));
+      cb(list);
+    },
+    (err) => console.warn('[ANGELRYN] subscribeLiveRooms error:', err)
+  );
 }
 
 export async function createPost(
@@ -612,9 +737,13 @@ export async function repostPost(
 export function subscribePostComments(postId: string, cb: (comments: PostComment[]) => void): Unsubscribe {
   if (!db) return () => undefined;
   const q = query(collection(db, 'posts', postId, 'comments'), orderBy('createdAt', 'asc'), limit(120));
-  return onSnapshot(q, (snap) => {
-    cb(snap.docs.map((d) => ({ ...(d.data() as Omit<PostComment, 'id'>), id: d.id })));
-  });
+  return onSnapshot(
+    q,
+    (snap) => {
+      cb(snap.docs.map((d) => ({ ...(d.data() as Omit<PostComment, 'id'>), id: d.id })));
+    },
+    (err) => console.warn('[ANGELRYN] subscribePostComments error:', err)
+  );
 }
 
 export async function addPostComment(
@@ -832,17 +961,25 @@ export async function addBookChapter(
 export function subscribeBookChapters(bookId: string, cb: (chapters: Chapter[]) => void): Unsubscribe {
   if (!db) return () => undefined;
   const q = query(collection(db, 'books', bookId, 'chapters'), orderBy('chapterNumber', 'asc'));
-  return onSnapshot(q, (snap) => {
-    cb(snap.docs.map((d) => ({ ...(d.data() as Omit<Chapter, 'id'>), id: d.id })));
-  });
+  return onSnapshot(
+    q,
+    (snap) => {
+      cb(snap.docs.map((d) => ({ ...(d.data() as Omit<Chapter, 'id'>), id: d.id })));
+    },
+    (err) => console.warn('[ANGELRYN] subscribeBookChapters error:', err)
+  );
 }
 
 export function subscribeBookReviews(bookId: string, cb: (reviews: BookReview[]) => void): Unsubscribe {
   if (!db) return () => undefined;
   const q = query(collection(db, 'books', bookId, 'reviews'), orderBy('createdAt', 'desc'));
-  return onSnapshot(q, (snap) => {
-    cb(snap.docs.map((d) => ({ ...(d.data() as Omit<BookReview, 'id'>), id: d.id })));
-  });
+  return onSnapshot(
+    q,
+    (snap) => {
+      cb(snap.docs.map((d) => ({ ...(d.data() as Omit<BookReview, 'id'>), id: d.id })));
+    },
+    (err) => console.warn('[ANGELRYN] subscribeBookReviews error:', err)
+  );
 }
 
 export async function submitBookReview(
@@ -966,7 +1103,8 @@ export function subscribeFriendRequests(
         .map((d) => ({ ...(d.data() as Omit<FriendRequest, 'id'>), id: d.id }))
         .filter((r) => r.status === 'PENDING');
       cb(inc, out);
-    }
+    },
+    (err) => console.warn('[ANGELRYN] subscribeFriendRequests incoming error:', err)
   );
   const u2 = onSnapshot(
     query(collection(db, 'friend_requests'), where('fromUserId', '==', uid)),
@@ -975,7 +1113,8 @@ export function subscribeFriendRequests(
         .map((d) => ({ ...(d.data() as Omit<FriendRequest, 'id'>), id: d.id }))
         .filter((r) => r.status === 'PENDING');
       cb(inc, out);
-    }
+    },
+    (err) => console.warn('[ANGELRYN] subscribeFriendRequests outgoing error:', err)
   );
   return () => {
     u1();
@@ -989,7 +1128,8 @@ export function subscribeFriendships(uid: string, cb: (list: Friendship[]) => vo
     query(collection(db, 'friendships'), where('userIds', 'array-contains', uid)),
     (snap) => {
       cb(snap.docs.map((d) => ({ ...(d.data() as Omit<Friendship, 'id'>), id: d.id })));
-    }
+    },
+    (err) => console.warn('[ANGELRYN] subscribeFriendships error:', err)
   );
 }
 
@@ -1146,9 +1286,13 @@ export function subscribeLiveRoomChat(
 ): Unsubscribe {
   if (!db) return () => undefined;
   const q = query(collection(db, 'live_rooms', roomId, 'messages'), orderBy('createdAt', 'asc'), limit(80));
-  return onSnapshot(q, (snap) => {
-    cb(snap.docs.map((d) => ({ ...(d.data() as Omit<LiveChatMessage, 'id'>), id: d.id })));
-  });
+  return onSnapshot(
+    q,
+    (snap) => {
+      cb(snap.docs.map((d) => ({ ...(d.data() as Omit<LiveChatMessage, 'id'>), id: d.id })));
+    },
+    (err) => console.warn('[ANGELRYN] subscribeLiveRoomChat error:', err)
+  );
 }
 
 export async function sendLiveChatMessage(
