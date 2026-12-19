@@ -57,6 +57,7 @@ import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Verified
@@ -143,6 +144,8 @@ import com.example.ui.theme.PureWhite
 import com.example.ui.theme.RosePoetry
 import com.example.data.DirectoryWriterEntry
 import com.example.data.ExternalPoetryResource
+import com.example.data.HELLO_POETRY_ALLOWED_HOSTS
+import com.example.data.HELLO_POETRY_QUICK_TOPICS
 import com.example.data.POETRY_WEB_RESOURCES
 import com.example.data.WRITER_DIRECTORY_ENTRIES
 import com.example.util.MediaUtils
@@ -408,18 +411,21 @@ fun BlueVerifiedInfoDialog(
                     style = MaterialTheme.typography.bodyMedium
                 )
                 Text(
-                    text = "Blue Badges are reviewed and manually confirmed by the Founder after ₱49 GCash/StaPay payment verification.",
+                    text = "Blue Badges are unlocked for recognized ANGELRYN writers and manually confirmed by the Founder after ₱49 GCash/StaPay review.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         },
         confirmButton = {
-            Button(onClick = {
-                onDismiss()
-                onOpenVerificationCenter()
-            }) {
-                Text("Get Verified (₱49)")
+            Button(
+                onClick = {
+                    onDismiss()
+                    onOpenVerificationCenter()
+                },
+                modifier = Modifier.testTag("blue_verified_dialog_open_center")
+            ) {
+                Text("Open Verification Center")
             }
         },
         dismissButton = {
@@ -529,12 +535,15 @@ fun PostCard(
     onCommentClick: () -> Unit,
     onBookmarkClick: () -> Unit,
     onShareClick: () -> Unit,
+    onRepostClick: (() -> Unit)? = null,
     onReportClick: () -> Unit,
     onEditClick: (() -> Unit)? = null,
     onDeleteClick: (() -> Unit)? = null,
     onChangeVisibility: ((String) -> Unit)? = null,
     onReadFullClick: (() -> Unit)? = null,
     onWatchReelClick: (() -> Unit)? = null,
+    onTranslateClick: (() -> Unit)? = null,
+    onSaveToCollectionClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -632,7 +641,11 @@ fun PostCard(
                     color = MaterialTheme.colorScheme.secondaryContainer
                 ) {
                     Text(
-                        text = if (isPrivate) "🔒 Private" else postType.label,
+                        text = when {
+                            isPrivate -> "🔒 Private"
+                            !post.repostedFromPostId.isNullOrBlank() -> "↻ Repost"
+                            else -> postType.label
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
@@ -732,6 +745,36 @@ fun PostCard(
                                 }
                             )
                         }
+                        if (onRepostClick != null) {
+                            DropdownMenuItem(
+                                text = { Text("Repost to Feed") },
+                                leadingIcon = { Icon(Icons.Default.Repeat, contentDescription = null) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    onRepostClick()
+                                }
+                            )
+                        }
+                        if (onSaveToCollectionClick != null) {
+                            DropdownMenuItem(
+                                text = { Text("Save to Collection") },
+                                leadingIcon = { Icon(Icons.Default.BookmarkBorder, contentDescription = null) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    onSaveToCollectionClick()
+                                }
+                            )
+                        }
+                        if (onTranslateClick != null) {
+                            DropdownMenuItem(
+                                text = { Text("Translate Poem") },
+                                leadingIcon = { Icon(androidx.compose.material.icons.Icons.Default.AutoAwesome, contentDescription = null) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    onTranslateClick()
+                                }
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text("Copy Text") },
                             leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) },
@@ -778,7 +821,94 @@ fun PostCard(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            if (postType == PostType.QUOTE_CARD) {
+            val isRepost = !post.repostedFromPostId.isNullOrBlank()
+            if (isRepost) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                    modifier = Modifier
+                        .then(
+                            if (post.repostedFromAuthorId.isNotBlank()) {
+                                Modifier.clickable { onAuthorClick(post.repostedFromAuthorId) }
+                            } else Modifier
+                        )
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Repeat,
+                            contentDescription = "Reposted",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Reposted from ${post.repostedFromAuthorName.ifBlank { "Writer" }} (@${post.repostedFromAuthorUsername.ifBlank { "writer" }})",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+
+                val hasCustomCaption = post.body.isNotBlank() && !post.body.startsWith("Reposted from @")
+                if (hasCustomCaption) {
+                    Text(
+                        text = post.body,
+                        fontFamily = PlusJakartaSansFamily,
+                        fontSize = 14.5.sp,
+                        lineHeight = 22.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+
+                if (postType == PostType.QUOTE_CARD) {
+                    QuoteCardVisual(
+                        quoteText = post.repostedFromBody.ifBlank { post.body },
+                        authorName = post.repostedFromAuthorName.ifBlank { post.authorName },
+                        backgroundKey = post.quoteBackground,
+                        fontStyleKey = post.quoteFontStyle
+                    )
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(
+                                if (onReadFullClick != null) Modifier.clickable { onReadFullClick() } else Modifier
+                            )
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            if (post.repostedFromTitle.isNotBlank()) {
+                                Text(
+                                    text = post.repostedFromTitle,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                            }
+                            val origText = post.repostedFromBody.ifBlank { post.body }
+                            Text(
+                                text = origText,
+                                fontFamily = LoraSerifFamily,
+                                fontSize = 14.5.sp,
+                                lineHeight = 22.sp,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = if (onReadFullClick != null) 6 else Int.MAX_VALUE,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            } else if (postType == PostType.QUOTE_CARD) {
                 QuoteCardVisual(
                     quoteText = post.body,
                     authorName = post.authorName,
@@ -1060,6 +1190,37 @@ fun PostCard(
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                }
+
+                if (onRepostClick != null) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color.Transparent,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clickable { onRepostClick() }
+                            .testTag("post_repost_button_${post.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Repeat,
+                                contentDescription = "Repost post",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            if (post.sharesCount > 0) {
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(
+                                    text = "${post.sharesCount}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -1865,6 +2026,108 @@ fun EditPostDialog(
 }
 
 @Composable
+fun RepostPostDialog(
+    post: Post,
+    onDismiss: () -> Unit,
+    onConfirmRepost: (commentary: String, visibility: String) -> Unit
+) {
+    var commentary by remember(post.id) { mutableStateOf("") }
+    var visibility by remember(post.id) { mutableStateOf("PUBLIC") }
+    val origTitle = if (!post.repostedFromPostId.isNullOrBlank()) {
+        post.repostedFromTitle
+    } else post.title
+    val origAuthor = if (!post.repostedFromPostId.isNullOrBlank()) {
+        post.repostedFromAuthorName.ifBlank { post.authorName }
+    } else post.authorName
+    val origBody = if (!post.repostedFromPostId.isNullOrBlank()) {
+        post.repostedFromBody.ifBlank { post.body }
+    } else post.body
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Repeat, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(8.dp))
+                Text("Repost to Feed")
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = commentary,
+                    onValueChange = { if (it.length <= 500) commentary = it },
+                    label = { Text("Add your thoughts (optional)") },
+                    placeholder = { Text("Share why this piece resonates with you...") },
+                    maxLines = 4,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("repost_commentary_input")
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+                ) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "Original by $origAuthor",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                        if (origTitle.isNotBlank()) {
+                            Text(
+                                text = origTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Text(
+                            text = origBody,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = visibility == "PUBLIC",
+                        onClick = { visibility = "PUBLIC" },
+                        leadingIcon = { Icon(Icons.Default.Public, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                        label = { Text("Public Feed") }
+                    )
+                    FilterChip(
+                        selected = visibility == "PRIVATE",
+                        onClick = { visibility = "PRIVATE" },
+                        leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                        label = { Text("Only Me") }
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirmRepost(commentary, visibility) },
+                modifier = Modifier.testTag("confirm_repost_button")
+            ) {
+                Text(if (visibility == "PUBLIC") "Repost Publicly" else "Save Repost")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@Composable
 fun CircularMessengerIcon(
     tint: Color = MaterialTheme.colorScheme.onSurface,
     modifier: Modifier = Modifier.size(22.dp)
@@ -1930,7 +2193,7 @@ fun PoetryAroundWebSection(
     resources: List<ExternalPoetryResource> = POETRY_WEB_RESOURCES,
     compact: Boolean = false
 ) {
-    val uriHandler = LocalUriHandler.current
+    var activeReader by remember { mutableStateOf<ExternalPoetryResource?>(null) }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1939,24 +2202,27 @@ fun PoetryAroundWebSection(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "POETRY AROUND THE WEB",
+                    text = "HELLO POETRY • DIRECT READ",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Curated external literary portals • Original sources open directly",
+                    text = "Read Hello Poetry posts right inside ANGELRYN — no switching apps or browsers.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
-        val displayed = if (compact) resources.take(4) else resources
+        val displayed = if (compact) resources.take(3) else resources
         displayed.forEach { res ->
             Card(
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, LavenderAccent.copy(alpha = 0.35f)),
-                modifier = Modifier.fillMaxWidth()
+                border = BorderStroke(1.dp, LavenderAccent.copy(alpha = 0.4f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { activeReader = res }
+                    .testTag("hello_poetry_card_${res.id}")
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(
@@ -1984,7 +2250,7 @@ fun PoetryAroundWebSection(
                     }
                     Text(res.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text(
-                        text = "Curated / Author: ${res.poetOrCurator}",
+                        text = res.poetOrCurator,
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.secondary
                     )
@@ -1999,24 +2265,36 @@ fun PoetryAroundWebSection(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = res.sourceUrl,
+                            text = "Opens inside ANGELRYN Reader",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = EmeraldSuccess,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
                         Spacer(Modifier.width(8.dp))
                         Button(
-                            onClick = { runCatching { uriHandler.openUri(res.sourceUrl) } },
-                            modifier = Modifier.minimumInteractiveComponentSize()
+                            onClick = { activeReader = res },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("hello_poetry_read_button_${res.id}")
                         ) {
-                            Text("Read Original")
+                            Text("Read Here")
                         }
                     }
                 }
             }
         }
+    }
+
+    activeReader?.let { res ->
+        InAppWebReaderDialog(
+            title = "Hello Poetry",
+            initialUrl = res.sourceUrl,
+            allowedHosts = HELLO_POETRY_ALLOWED_HOSTS,
+            quickTopics = HELLO_POETRY_QUICK_TOPICS,
+            onDismiss = { activeReader = null }
+        )
     }
 }
 

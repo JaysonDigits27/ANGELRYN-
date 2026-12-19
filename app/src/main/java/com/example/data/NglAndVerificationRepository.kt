@@ -413,11 +413,17 @@ class NglAndVerificationRepository(
         gcashAccountName: String,
         stapayQrData: String,
         stapayAccountName: String,
-        instructions: String
+        instructions: String,
+        blueBadgeRequireFounderUnlock: Boolean = true,
+        autoUnlockRecognizedWriters: Boolean = false,
+        minFollowersForBlueBadge: Long = 50L,
+        minPoemsForBlueBadge: Long = 10L,
+        blueBadgeLockReason: String = PaymentConfig().blueBadgeLockReason
     ): Result<Unit> {
         val path = "payment_config/official"
         return try {
             requireUserId()
+            val cleanLockReason = blueBadgeLockReason.trim().ifBlank { PaymentConfig().blueBadgeLockReason }.take(400)
             db.collection("payment_config").document("official").set(
                 mapOf(
                     "gcashQrData" to gcashQrData.take(295000),
@@ -426,6 +432,11 @@ class NglAndVerificationRepository(
                     "stapayAccountName" to stapayAccountName.trim().take(80),
                     "instructions" to instructions.trim().take(1000),
                     "feeAmountPhp" to VERIFICATION_FEE_PHP.toLong(),
+                    "blueBadgeRequireFounderUnlock" to blueBadgeRequireFounderUnlock,
+                    "autoUnlockRecognizedWriters" to autoUnlockRecognizedWriters,
+                    "minFollowersForBlueBadge" to minFollowersForBlueBadge.coerceIn(0L, 100000L),
+                    "minPoemsForBlueBadge" to minPoemsForBlueBadge.coerceIn(0L, 10000L),
+                    "blueBadgeLockReason" to cleanLockReason,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -497,6 +508,19 @@ class NglAndVerificationRepository(
         val docId = "${uid}_${featureType.name}".take(128)
         val path = "verification_requests/$docId"
         return try {
+            if (featureType == VerificationFeatureType.BLUE_BADGE) {
+                val freshUser = db.collection("users").document(uid).get().await()
+                    .toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    ?: user
+                val freshConfig = runCatching {
+                    db.collection("payment_config").document("official").get().await()
+                        .toObject(PaymentConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }.getOrNull() ?: PaymentConfig()
+                if (!freshUser.isRecognizedForBlueBadge(freshConfig)) {
+                    val reason = freshConfig.blueBadgeLockReason.ifBlank { PaymentConfig().blueBadgeLockReason }
+                    return Result.failure(IllegalStateException(reason))
+                }
+            }
             val docRef = db.collection("verification_requests").document(docId)
             val existing = docRef.get().await()
             if (existing.exists()) {

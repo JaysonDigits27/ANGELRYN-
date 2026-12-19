@@ -1172,6 +1172,7 @@ fun ChallengesScreen(
     onCommentClick: (Post) -> Unit,
     onBookmarkClick: (Post) -> Unit,
     onShareClick: (Post) -> Unit,
+    onRepostClick: (Post) -> Unit = {},
     onReportClick: (Post) -> Unit,
     onChangeVisibility: ((Post, String) -> Unit)? = null,
     onDeletePost: ((Post) -> Unit)? = null,
@@ -1315,6 +1316,7 @@ fun ChallengesScreen(
                     onCommentClick = { onCommentClick(post) },
                     onBookmarkClick = { onBookmarkClick(post) },
                     onShareClick = { onShareClick(post) },
+                    onRepostClick = { onRepostClick(post) },
                     onReportClick = { onReportClick(post) },
                     onChangeVisibility = if (post.authorId == currentUserId && onChangeVisibility != null) ({ vis -> onChangeVisibility(post, vis) }) else null,
                     onDeleteClick = if (post.authorId == currentUserId && onDeletePost != null) ({ onDeletePost(post) }) else null

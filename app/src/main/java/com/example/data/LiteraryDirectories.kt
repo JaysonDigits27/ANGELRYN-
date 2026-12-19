@@ -36,66 +36,67 @@ data class FreePublicBookEntry(
     val coverKey: String = "moonlight"
 )
 
+val HELLO_POETRY_ALLOWED_HOSTS = setOf("hellopoetry.com", "www.hellopoetry.com")
+
+val HELLO_POETRY_QUICK_TOPICS = listOf(
+    "Tagalog" to "https://hellopoetry.com/tags/tagalog/",
+    "Filipino" to "https://hellopoetry.com/tags/filipino/",
+    "Love" to "https://hellopoetry.com/tags/love/",
+    "Heartbreak" to "https://hellopoetry.com/tags/heartbreak/",
+    "Spoken Word" to "https://hellopoetry.com/tags/spoken-word/",
+    "Latest" to "https://hellopoetry.com/"
+)
+
 val POETRY_WEB_RESOURCES = listOf(
     ExternalPoetryResource(
         id = "hellopoetry_tagalog",
-        websiteName = "HelloPoetry",
-        title = "Tagalog Poetry Collection",
-        poetOrCurator = "Tagalog Poets Community",
+        websiteName = "Hello Poetry",
+        title = "Tagalog Poetry Posts",
+        poetOrCurator = "Hello Poetry • Tagalog Community",
         language = "Tagalog",
         category = "Tagalog Poetry",
-        shortDescription = "Contemporary Tagalog poems, spoken-word reflections, and heartfelt verses written by poets on HelloPoetry.",
-        sourceUrl = "https://hellopoetry.com/tags/tagalog"
+        shortDescription = "Read Tagalog poems, spoken-word pieces, and heartfelt verses directly inside ANGELRYN without leaving the app.",
+        sourceUrl = "https://hellopoetry.com/tags/tagalog/"
+    ),
+    ExternalPoetryResource(
+        id = "hellopoetry_filipino",
+        websiteName = "Hello Poetry",
+        title = "Filipino Poetry & Tula",
+        poetOrCurator = "Hello Poetry • Filipino Writers",
+        language = "Filipino / Taglish",
+        category = "Filipino Poetry",
+        shortDescription = "Discover Filipino poets sharing hugot, romance, longing, and life reflections straight from Hello Poetry.",
+        sourceUrl = "https://hellopoetry.com/tags/filipino/"
     ),
     ExternalPoetryResource(
         id = "hellopoetry_love",
-        websiteName = "HelloPoetry",
-        title = "English & Bilingual Love Verse",
-        poetOrCurator = "Independent Poets",
-        language = "English",
-        category = "English Poetry",
-        shortDescription = "Explore modern lyrical love poems and free-verse confessions published directly by authors.",
+        websiteName = "Hello Poetry",
+        title = "Love & Romance Poems",
+        poetOrCurator = "Hello Poetry Community",
+        language = "English / Tagalog",
+        category = "Love Poetry",
+        shortDescription = "Browse modern lyrical love poems and tender confessions directly inside our built-in reader.",
         sourceUrl = "https://hellopoetry.com/tags/love/"
     ),
     ExternalPoetryResource(
-        id = "wikisource_tl_panitikan",
-        websiteName = "Tagalog Wikisource",
-        title = "Panitikang Pilipino & Mga Tula",
-        poetOrCurator = "Philippine Literary Archives",
-        language = "Tagalog",
-        category = "Filipino Literature",
-        shortDescription = "Public-domain Tagalog poetry, awit, korido, and historical Filipino literary manuscripts preserved openly.",
-        sourceUrl = "https://tl.wikisource.org/wiki/Unang_Pahina"
-    ),
-    ExternalPoetryResource(
-        id = "wikisource_en_ph",
-        websiteName = "English Wikisource",
-        title = "Portal: Philippine Literature",
-        poetOrCurator = "Wikisource Contributors",
+        id = "hellopoetry_heartbreak",
+        websiteName = "Hello Poetry",
+        title = "Heartbreak & Moving On",
+        poetOrCurator = "Hello Poetry Community",
         language = "English / Tagalog",
-        category = "Filipino Literature",
-        shortDescription = "Curated public-domain classics and historical Filipino essays, poems, and translations.",
-        sourceUrl = "https://en.wikisource.org/wiki/Portal:Philippine_literature"
+        category = "Heartbreak",
+        shortDescription = "Late-night verses about healing, goodbyes, and quiet strength read right here in ANGELRYN.",
+        sourceUrl = "https://hellopoetry.com/tags/heartbreak/"
     ),
     ExternalPoetryResource(
-        id = "gutenberg_poetry_shelf",
-        websiteName = "Project Gutenberg",
-        title = "Classic World Poetry Bookshelf",
-        poetOrCurator = "Project Gutenberg Archive",
-        language = "English",
-        category = "Classic Poems",
-        shortDescription = "Thousands of free public-domain poetry anthologies and classic verse volumes available to read online.",
-        sourceUrl = "https://www.gutenberg.org/ebooks/bookshelf/60"
-    ),
-    ExternalPoetryResource(
-        id = "gutenberg_rizal",
-        websiteName = "Project Gutenberg",
-        title = "Dr. José Rizal Literary Works",
-        poetOrCurator = "José Rizal (Public Domain)",
-        language = "Tagalog / English / Spanish",
-        category = "Filipino Literature",
-        shortDescription = "Complete public-domain editions of José Rizal's historical novels, poems, and correspondence.",
-        sourceUrl = "https://www.gutenberg.org/ebooks/author/2183"
+        id = "hellopoetry_spoken",
+        websiteName = "Hello Poetry",
+        title = "Spoken Word & Free Verse",
+        poetOrCurator = "Hello Poetry Community",
+        language = "English / Tagalog",
+        category = "Spoken Word",
+        shortDescription = "Performative free-verse poetry posts curated on Hello Poetry — open and read immediately.",
+        sourceUrl = "https://hellopoetry.com/tags/spoken-word/"
     )
 )
 

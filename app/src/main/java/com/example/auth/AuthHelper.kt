@@ -116,6 +116,59 @@ fun attemptAutoSignIn(
     }
 }
 
+/**
+ * Attempts silent Credential Manager Google Sign-In without popping up an account picker dialog.
+ * Used when tapping a saved account card so users do not have to tap their Google account again
+ * when their device already authorizes it.
+ */
+fun attemptSilentSignInForSavedAccount(
+    context: Context,
+    credentialManager: CredentialManager,
+    scope: CoroutineScope,
+    onResult: (FirebaseUser?) -> Unit
+) {
+    val existing = Firebase.auth.currentUser
+    if (existing != null) {
+        onResult(existing)
+        return
+    }
+    val activity = context.findActivity() ?: run {
+        onResult(null)
+        return
+    }
+    val clientId = try {
+        context.getString(R.string.default_web_client_id)
+    } catch (_: Exception) {
+        onResult(null)
+        return
+    }
+    val googleIdOption = GetGoogleIdOption.Builder()
+        .setFilterByAuthorizedAccounts(true)
+        .setServerClientId(clientId)
+        .setAutoSelectEnabled(true)
+        .build()
+    val request = GetCredentialRequest.Builder()
+        .addCredentialOption(googleIdOption)
+        .build()
+
+    scope.launch {
+        try {
+            val cred = credentialManager.getCredential(activity, request).credential
+            if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
+                val authResult = Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                onResult(authResult.user ?: Firebase.auth.currentUser)
+            } else {
+                onResult(null)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            onResult(null)
+        }
+    }
+}
+
 fun onGoogleSignInClicked(
     context: Context,
     credentialManager: CredentialManager,
@@ -164,12 +217,15 @@ fun onGoogleSignInClicked(
 fun signOut(
     credentialManager: CredentialManager,
     scope: CoroutineScope,
+    clearCredentialState: Boolean = true,
     onSignOutComplete: () -> Unit = {}
 ) {
     scope.launch {
         withContext(NonCancellable) {
             try {
-                credentialManager.clearCredentialState(ClearCredentialStateRequest())
+                if (clearCredentialState) {
+                    credentialManager.clearCredentialState(ClearCredentialStateRequest())
+                }
             } catch (e: Exception) {
                 Log.w(AUTH_TAG, "Failed to clear credential state: ${e.message}")
             } finally {

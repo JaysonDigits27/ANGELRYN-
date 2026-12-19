@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -182,6 +183,14 @@ fun DeveloperProfileScreen(
     modifier: Modifier = Modifier
 ) {
     var showEditor by remember { mutableStateOf(false) }
+
+    BackHandler {
+        if (showEditor) {
+            showEditor = false
+        } else {
+            onBack()
+        }
+    }
 
     val coverBitmap = MediaUtils.rememberBase64Bitmap(developerProfile.coverData)
     val avatarBitmap = MediaUtils.rememberBase64Bitmap(developerProfile.avatarData)

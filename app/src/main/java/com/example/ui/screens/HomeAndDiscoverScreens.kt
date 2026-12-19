@@ -131,6 +131,12 @@ fun HomeFeedScreen(
     followingIds: Set<String>,
     blockedUserIds: List<String>,
     activeLiveCount: Int = 0,
+    activeCelebration: com.example.data.ActiveCelebration? = null,
+    dismissedCelebrationKey: String? = null,
+    onDismissCelebrationBanner: (String) -> Unit = {},
+    todayBirthdayWriters: List<UserProfile> = emptyList(),
+    wishedBirthdayIds: Set<String> = emptySet(),
+    onSendBirthdayWish: (UserProfile) -> Unit = {},
     feedRefreshSeed: Int = 0,
     isRefreshing: Boolean = false,
     onRefreshFeed: () -> Unit = {},
@@ -156,10 +162,20 @@ fun HomeFeedScreen(
     onCommentClick: (Post) -> Unit,
     onBookmarkClick: (Post) -> Unit,
     onShareClick: (Post) -> Unit,
+    onRepostClick: (Post) -> Unit = {},
     onReportClick: (Post) -> Unit,
     onEditPost: (Post, String, String, String, List<String>) -> Unit = { _, _, _, _, _ -> },
     onChangeVisibility: (Post, String) -> Unit = { _, _ -> },
-    onDeletePost: (Post) -> Unit
+    onDeletePost: (Post) -> Unit,
+    stories: List<com.example.data.StoryItem> = emptyList(),
+    memoriesCount: Int = 0,
+    onAddStoryClick: () -> Unit = {},
+    onStoryClick: (com.example.data.StoryItem) -> Unit = {},
+    onOpenCloseFriends: () -> Unit = {},
+    onOpenMemories: () -> Unit = {},
+    onTranslatePost: (Post) -> Unit = {},
+    onSaveToCollection: (Post) -> Unit = {},
+    seasonalAnimationsEnabled: Boolean = true
 ) {
     var selectedFilter by remember { mutableStateOf("All") }
     var readingPost by remember { mutableStateOf<Post?>(null) }
@@ -198,6 +214,14 @@ fun HomeFeedScreen(
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            if (activeCelebration != null && seasonalAnimationsEnabled) {
+                item(key = "seasonal_header_strip_${activeCelebration.key}") {
+                    com.example.ui.components.SeasonalHeaderStrip(
+                        themeKey = activeCelebration.themeKey,
+                        enabled = true
+                    )
+                }
+            }
             // Search Bar Button + Compose Pencil Near Feeds + Refresh Button (Pencil NOT floating in the feed!)
             item {
                 Row(
@@ -287,12 +311,33 @@ fun HomeFeedScreen(
                 }
             }
 
-            // Compact Live Online Writers Strip
-            item {
+            if (activeCelebration != null && activeCelebration.showBanner && dismissedCelebrationKey != activeCelebration.key) {
+                item(key = "seasonal_banner_${activeCelebration.key}") {
+                    com.example.ui.components.SeasonalGreetingBanner(
+                        celebration = activeCelebration,
+                        onDismiss = { onDismissCelebrationBanner(activeCelebration.key) }
+                    )
+                }
+            }
+
+            if (todayBirthdayWriters.isNotEmpty()) {
+                items(todayBirthdayWriters.take(3), key = { "bday_${it.userId}" }) { celebrant ->
+                    com.example.ui.components.BirthdayGreetingCard(
+                        celebrant = celebrant,
+                        isSelf = false,
+                        alreadyWished = celebrant.userId in wishedBirthdayIds,
+                        onSendWish = onSendBirthdayWish,
+                        onOpenProfile = { onAuthorClick(it.userId) }
+                    )
+                }
+            }
+
+            // 1. Active / Online Writers Strip (ON TOP)
+            item(key = "active_online_writers") {
                 Card(
                     shape = RoundedCornerShape(18.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, EmeraldSuccess.copy(alpha = 0.3f))
+                    border = BorderStroke(1.dp, EmeraldSuccess.copy(alpha = 0.35f))
                 ) {
                     Column(modifier = Modifier.padding(12.dp)) {
                         Row(
@@ -309,8 +354,9 @@ fun HomeFeedScreen(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "Online (${onlineWriters.size})",
-                                    style = MaterialTheme.typography.titleSmall
+                                    text = "Active Now (${onlineWriters.size})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
                                 )
                             }
                             Surface(
@@ -339,7 +385,7 @@ fun HomeFeedScreen(
                         if (onlineWriters.isEmpty()) {
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "You're online — share a verse to welcome fellow writers.",
+                                text = "You're active — share a story or verse to welcome fellow writers.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -376,6 +422,44 @@ fun HomeFeedScreen(
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+            // 2. Facebook-style Stories Tray (BELOW Active Now)
+            item(key = "stories_tray") {
+                StoriesTray(
+                    stories = stories,
+                    currentUser = currentUser,
+                    currentUserId = currentUid,
+                    followingIds = followingIds,
+                    onAddStoryClick = onAddStoryClick,
+                    onStoryClick = onStoryClick,
+                    onOpenCloseFriends = onOpenCloseFriends
+                )
+            }
+
+            if (memoriesCount > 0) {
+                item(key = "memories_card") {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenMemories() }
+                            .testTag("home_memories_card"),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("On This Day • ANGELRYN Memories", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+                                Text("You have $memoriesCount past-year post(s) from today.", style = MaterialTheme.typography.bodySmall)
+                            }
+                            Text("View", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge)
                         }
                     }
                 }
@@ -540,6 +624,9 @@ fun HomeFeedScreen(
                                 onCommentClick = { onCommentClick(post) },
                                 onBookmarkClick = { onBookmarkClick(post) },
                                 onShareClick = { onShareClick(post) },
+                                onRepostClick = { onRepostClick(post) },
+                                onTranslateClick = { onTranslatePost(post) },
+                                onSaveToCollectionClick = { onSaveToCollection(post) },
                                 onReportClick = { onReportClick(post) },
                                 onEditClick = if (post.authorId == currentUid) ({ editingPost = post }) else null,
                                 onChangeVisibility = if (post.authorId == currentUid) ({ vis -> onChangeVisibility(post, vis) }) else null,
@@ -694,7 +781,13 @@ fun DiscoverScreen(
     onBookClick: (Book) -> Unit,
     onOpenChallenges: () -> Unit,
     onOpenQuoteStudio: () -> Unit,
-    onBadgeClick: (VerifiedBadgeTier, UserProfile) -> Unit = { _, _ -> }
+    onBadgeClick: (VerifiedBadgeTier, UserProfile) -> Unit = { _, _ -> },
+    weeklyAwards: List<com.example.data.WeeklyAward> = emptyList(),
+    upcomingEventsCount: Int = 0,
+    voicePostsCount: Int = 0,
+    onOpenEvents: () -> Unit = {},
+    onOpenVoice: () -> Unit = {},
+    onOpenCollab: () -> Unit = {}
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var selectedTag by remember { mutableStateOf<String?>(null) }
@@ -813,6 +906,58 @@ fun DiscoverScreen(
                         ) {
                             Text("Challenges", color = PureWhite, style = MaterialTheme.typography.labelMedium)
                         }
+                    }
+                }
+            }
+        }
+
+        // Writer of the Week Showcase
+        if (weeklyAwards.isNotEmpty()) {
+            item(key = "weekly_awards_showcase") {
+                WeeklyAwardsShowcaseRow(
+                    awards = weeklyAwards,
+                    onWinnerClick = onAuthorClick
+                )
+            }
+        }
+
+        // Quick literary hubs strip (Voice, Events, Collab)
+        item(key = "discover_social_plus_strip") {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    onClick = onOpenVoice,
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(Modifier.padding(12.dp)) {
+                        Text("Voice", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
+                        Text("$voicePostsCount audio", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+                Surface(
+                    onClick = onOpenEvents,
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(Modifier.padding(12.dp)) {
+                        Text("Events", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
+                        Text("$upcomingEventsCount listed", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+                Surface(
+                    onClick = onOpenCollab,
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(Modifier.padding(12.dp)) {
+                        Text("Collab", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
+                        Text("Co-write", style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }
@@ -1232,10 +1377,6 @@ fun DiscoverScreen(
                     }
                 }
             }
-        }
-
-        item {
-            WritersDirectorySection()
         }
 
         item {

@@ -65,6 +65,27 @@ class LiteratureRepository(
         )
     }
 
+    fun observeUserBooks(authorId: String): Flow<List<Book>> = flow {
+        val uid = requireUserId()
+        val query = if (authorId == uid) {
+            db.collection("books").whereEqualTo("authorId", authorId)
+        } else {
+            db.collection("books")
+                .whereEqualTo("authorId", authorId)
+                .whereEqualTo("visibility", "PUBLIC")
+        }
+        emitAll(
+            query
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(Book::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                }
+                .flowOn(Dispatchers.Default)
+                .logAndRethrow(OperationType.LIST, "books", uid)
+        )
+    }
+
     fun observeAllBooksForAdmin(): Flow<List<Book>> = flow {
         val uid = requireUserId()
         emitAll(
@@ -254,6 +275,60 @@ class LiteratureRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateBook(
+        bookId: String,
+        title: String,
+        synopsis: String,
+        category: String,
+        coverKey: String,
+        coverData: String?,
+        language: String,
+        genre: String,
+        readingCategory: String,
+        visibility: String
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "books/$bookId"
+        return try {
+            require(title.trim().isNotEmpty()) { "Book title is required." }
+            require(synopsis.trim().isNotEmpty()) { "Synopsis is required." }
+            val normalizedVis = if (visibility == "HIDDEN") "HIDDEN" else "PUBLIC"
+            val payload = mutableMapOf<String, Any>(
+                "title" to title.trim().take(160),
+                "synopsis" to synopsis.trim().take(2000),
+                "category" to category.ifBlank { "Filipino Poetry" }.take(60),
+                "coverKey" to coverKey.ifBlank { "moonlight" }.take(60),
+                "coverData" to (coverData?.trim()?.take(275000) ?: ""),
+                "language" to language.ifBlank { "English" }.take(60),
+                "genre" to genre.ifBlank { "Poetry" }.take(60),
+                "readingCategory" to readingCategory.ifBlank { category }.take(60),
+                "visibility" to normalizedVis,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("books").document(bookId).update(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteBook(bookId: String): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "books/$bookId"
+        return try {
+            db.collection("books").document(bookId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }
@@ -513,6 +588,53 @@ class LiteratureRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Deletes a single notification document under users/{uid}/notifications.
+     * Never modifies or deletes the original post, comment, or message.
+     */
+    suspend fun deleteNotification(notificationId: String): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (notificationId.isBlank()) return Result.success(Unit)
+        val path = "users/$uid/notifications/$notificationId"
+        return try {
+            db.collection("users").document(uid)
+                .collection("notifications").document(notificationId)
+                .delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Deletes all specified notification documents under users/{uid}/notifications in batches.
+     * Original posts, comments, books, and messages remain completely untouched.
+     */
+    suspend fun clearAllNotifications(notificationIds: List<String>): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (notificationIds.isEmpty()) return Result.success(Unit)
+        val path = "users/$uid/notifications"
+        return try {
+            val colRef = db.collection("users").document(uid).collection("notifications")
+            notificationIds.distinct().chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { id ->
+                    batch.delete(colRef.document(id))
+                }
+                batch.commit().await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }

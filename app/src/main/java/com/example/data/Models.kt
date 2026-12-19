@@ -125,6 +125,7 @@ enum class NotificationType(val label: String) {
     COMMENT("Comment"),
     REPLY("Reply"),
     BOOK_REVIEW("Book Review"),
+    REPOST("Repost"),
     MENTION("Mention"),
     CHALLENGE("Challenge"),
     FRIEND_REQUEST("Friend Request"),
@@ -136,7 +137,14 @@ enum class NotificationType(val label: String) {
     GROUP_EVENT("Group Event"),
     POEM_PERMISSION("Message-to-Poem"),
     ADMIN_NOTICE("Founder Notice"),
-    HELP_SUPPORT("Help Support");
+    HELP_SUPPORT("Help Support"),
+    BIRTHDAY("Birthday"),
+    STORY("Story"),
+    COMMUNITY("Community"),
+    EVENT("Event"),
+    COLLAB("Collaboration"),
+    VOICE("Voice"),
+    WEEKLY_AWARD("Weekly Award");
 
     companion object {
         fun fromRaw(raw: String): NotificationType =
@@ -228,18 +236,63 @@ data class UserProfile(
     val featured: Boolean = false,
     val nominatedTitle: String = "",
     val verifiedBadgeTier: String = "NONE",
+    val blueBadgeEligible: Boolean = false,
     val anonymousRevealUnlocked: Boolean = false,
     val nglPrompt: String = DEFAULT_NGL_PROMPT,
     val allowAnonymousMessages: Boolean = true,
     val nglBlockedWords: List<String> = emptyList(),
     val online: Boolean = false,
     val activityStatus: String = "",
+    val birthMonth: Long = 0L,
+    val birthDay: Long = 0L,
+    val birthdayVisible: Boolean = true,
+    val birthdayNotifyFriends: Boolean = true,
+    val birthdayShowInFeed: Boolean = true,
+    val showBirthYear: Boolean = false,
+    val publicBirthYear: Long = 0L,
+    val profileViewsCount: Long = 0L,
+    val profileTheme: String = "classic_navy",
+    val favoriteQuote: String = "",
+    val featuredPostIds: List<String> = emptyList(),
+    val featuredBookIds: List<String> = emptyList(),
+    val profileMusicVideoId: String = "",
+    val profileMusicTitle: String = "",
+    val profileMusicArtist: String = "",
+    val profileMusicStartSec: Long = 0L,
     @ServerTimestamp val lastActiveAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
 fun UserProfile.badgeTier(): VerifiedBadgeTier = VerifiedBadgeTier.fromRaw(verifiedBadgeTier)
+
+fun UserProfile.isRecognizedForBlueBadge(config: PaymentConfig = PaymentConfig()): Boolean {
+    if (badgeTier() != VerifiedBadgeTier.NONE) return true
+    if (!config.blueBadgeRequireFounderUnlock) return true
+    if (blueBadgeEligible) return true
+    if (config.autoUnlockRecognizedWriters) {
+        val meetsMilestones = followersCount >= config.minFollowersForBlueBadge &&
+            poemsCount >= config.minPoemsForBlueBadge
+        if (featured || nominatedTitle.isNotBlank() || meetsMilestones) {
+            return true
+        }
+    }
+    return false
+}
+
+fun UserProfile.blueBadgeRecognitionSummary(config: PaymentConfig = PaymentConfig()): String {
+    return when {
+        badgeTier() != VerifiedBadgeTier.NONE -> "Verified (${badgeTier().name})"
+        !config.blueBadgeRequireFounderUnlock -> "Open to all writers"
+        blueBadgeEligible -> "Unlocked by Founder (Recognized Writer)"
+        config.autoUnlockRecognizedWriters && (featured || nominatedTitle.isNotBlank() ||
+            (followersCount >= config.minFollowersForBlueBadge && poemsCount >= config.minPoemsForBlueBadge)) ->
+            "Auto-Unlocked (Recognized Writer)"
+        config.autoUnlockRecognizedWriters ->
+            "Locked • Needs Founder unlock or ${config.minFollowersForBlueBadge} followers & ${config.minPoemsForBlueBadge} poems"
+        else -> "Locked • Founder unlocks access once your account is recognized"
+    }
+}
 
 private const val ONLINE_FRESHNESS_WINDOW_MS = 5 * 60 * 1000L
 
@@ -286,6 +339,18 @@ data class PrivateAccount(
     val userId: String = "",
     val email: String = "",
     val blockedUserIds: List<String> = emptyList(),
+    val birthYear: Long = 0L,
+    val closeFriendIds: List<String> = emptyList(),
+    val securityConfigured: Boolean = false,
+    val securityMethod: String = "NONE",
+    val pinHash: String = "",
+    val pinSalt: String = "",
+    val passwordHash: String = "",
+    val passwordSalt: String = "",
+    val failedAttempts: Long = 0L,
+    val lockoutUntilMs: Long = 0L,
+    val registrationCompleted: Boolean = false,
+    @ServerTimestamp val securityUpdatedAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
@@ -311,12 +376,20 @@ data class Post(
     val challengeId: String? = null,
     val bookId: String? = null,
     val bookTitle: String? = null,
+    val repostedFromPostId: String? = null,
+    val repostedFromAuthorId: String = "",
+    val repostedFromAuthorName: String = "",
+    val repostedFromAuthorUsername: String = "",
+    val repostedFromTitle: String = "",
+    val repostedFromBody: String = "",
     val aiAssisted: Boolean = false,
     val visibility: String = "PUBLIC",
     val featured: Boolean = false,
     val likesCount: Long = 0L,
     val commentsCount: Long = 0L,
     val sharesCount: Long = 0L,
+    val viewsCount: Long = 0L,
+    val closeFriendAllowedIds: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -478,6 +551,7 @@ data class Conversation(
     val conversationType: String = "DIRECT",
     val participantIds: List<String> = emptyList(),
     val participantNames: Map<String, String> = emptyMap(),
+    val memberNicknames: Map<String, String> = emptyMap(),
     val lastMessageText: String = "",
     val lastSenderId: String = "",
     val blockedBy: List<String> = emptyList(),
@@ -500,15 +574,44 @@ data class Conversation(
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+fun String.shortChatDisplayName(): String {
+    val cleaned = this
+        .substringBefore(" • ")
+        .substringBefore(" — ")
+        .substringBefore(" - ")
+        .substringBefore(" (")
+        .trim()
+    val words = cleaned.split(Regex("\\s+")).filter { it.isNotBlank() }
+    return when {
+        words.isEmpty() -> "Writer"
+        words.size <= 2 -> words.joinToString(" ")
+        else -> "${words[0]} ${words[1]}"
+    }
+}
+
 fun Conversation.isGroup(): Boolean = conversationType == "GROUP"
 fun Conversation.isGroupAdmin(uid: String): Boolean =
     isGroup() && (uid == createdBy || uid in adminIds)
 fun Conversation.isGroupStaff(uid: String): Boolean =
     isGroup() && (uid == createdBy || uid in adminIds || uid in moderatorIds)
+
+fun Conversation.memberDisplayName(
+    uid: String,
+    writersById: Map<String, UserProfile> = emptyMap(),
+    fallback: String = ""
+): String {
+    val nick = memberNicknames[uid]?.trim().orEmpty()
+    if (nick.isNotEmpty()) return nick
+    val raw = writersById[uid]?.displayName?.takeIf { it.isNotBlank() }
+        ?: participantNames[uid]?.takeIf { it.isNotBlank() }
+        ?: fallback.ifBlank { "Writer" }
+    return raw.shortChatDisplayName()
+}
+
 fun Conversation.displayTitle(currentUserId: String, writersById: Map<String, UserProfile> = emptyMap()): String {
     if (isGroup()) return groupName.ifBlank { "Literary Circle" }
     val otherUid = participantIds.firstOrNull { it != currentUserId }.orEmpty()
-    return writersById[otherUid]?.displayName ?: participantNames[otherUid] ?: "Writer"
+    return memberDisplayName(otherUid, writersById)
 }
 
 val MESSAGE_REACTION_EMOJIS = listOf("❤️", "✨", "🔥", "😂", "👏", "🥹")
@@ -1001,5 +1104,10 @@ data class PaymentConfig(
     val stapayAccountName: String = "",
     val instructions: String = "Scan the official ANGELRYN QR code via GCash or StaPay, pay exactly ₱49.00, enter your reference number, and upload your receipt screenshot for manual verification.",
     val feeAmountPhp: Long = VERIFICATION_FEE_PHP.toLong(),
+    val blueBadgeRequireFounderUnlock: Boolean = true,
+    val autoUnlockRecognizedWriters: Boolean = false,
+    val minFollowersForBlueBadge: Long = 50L,
+    val minPoemsForBlueBadge: Long = 10L,
+    val blueBadgeLockReason: String = "Blue Check Badge is locked for now because your account is not yet recognized as a well-known ANGELRYN writer. Keep sharing quality poetry, grow your readers, or wait for the Founder to unlock your access.",
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

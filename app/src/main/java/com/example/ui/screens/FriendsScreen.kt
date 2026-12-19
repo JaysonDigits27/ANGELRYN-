@@ -222,7 +222,7 @@ fun FriendsScreen(
                     item {
                         EmptyLiteraryState(
                             title = "No Pending Friend Requests",
-                            subtitle = "Browse writers in \"Add Friends\" to connect and start chatting in Messenger.",
+                            subtitle = "Browse writers in \"Add Friends\" to connect and start chatting in Chat Sya Ohh.",
                             actionLabel = "Find Friends",
                             onAction = { activeTab = "Find" }
                         )

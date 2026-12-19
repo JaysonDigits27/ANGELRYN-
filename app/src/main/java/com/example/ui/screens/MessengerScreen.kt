@@ -131,7 +131,9 @@ import com.example.data.isCurrentlyOnline
 import com.example.data.isGroup
 import com.example.data.isGroupStaff
 import com.example.data.lastSeenLabel
+import com.example.data.memberDisplayName
 import com.example.data.relativeTimeLabel
+import com.example.data.shortChatDisplayName
 import com.example.data.VerifiedBadgeTier
 import com.example.data.badgeTier
 import com.example.ui.components.VerifiedBadgeIcon
@@ -208,6 +210,8 @@ fun MessagesScreen(
     onToggleArchiveConversation: (Conversation) -> Unit = {},
     onToggleMuteConversation: (Conversation) -> Unit = {},
     onUpdateGroupDetails: (Conversation, String, String, String, String?) -> Unit = { _, _, _, _, _ -> },
+    onUpdateGroupAvatar: (Conversation, String) -> Unit = { _, _ -> },
+    onUpdateMemberNickname: (Conversation, String, String) -> Unit = { _, _, _ -> },
     onAddMemberToGroup: (Conversation, UserProfile) -> Unit = { _, _ -> },
     onRemoveMemberFromGroup: (Conversation, String) -> Unit = { _, _ -> },
     onSetGroupMemberRole: (Conversation, String, String) -> Unit = { _, _, _ -> },
@@ -251,8 +255,8 @@ fun MessagesScreen(
         val otherWriter = if (otherUid.isNotBlank()) writersById[otherUid] ?: writers.firstOrNull { it.userId == otherUid } else null
         val threadTitle = liveConv.displayTitle(currentUserId, writersById)
 
-        val typists = liveConv.typingBy.filter { it != currentUserId }.mapNotNull { uid ->
-            writersById[uid]?.displayName ?: liveConv.participantNames[uid]
+        val typists = liveConv.typingBy.filter { it != currentUserId }.map { uid ->
+            liveConv.memberDisplayName(uid, writersById)
         }
         val isOtherOnline = !isGroup && (otherUid in onlineWriterIds || (otherWriter?.isCurrentlyOnline() == true))
         val isBlocked = !isGroup && liveConv.blockedBy.isNotEmpty()
@@ -266,6 +270,7 @@ fun MessagesScreen(
         var threadSearchQuery by remember { mutableStateOf("") }
         var showHeaderMenu by remember { mutableStateOf(false) }
         var showGroupInfo by remember { mutableStateOf(false) }
+        var showNicknamesDialog by remember { mutableStateOf(false) }
         var showMediaGallery by remember { mutableStateOf(false) }
         var showCreatePoll by remember { mutableStateOf(false) }
         var showCreativeHub by remember { mutableStateOf(false) }
@@ -424,9 +429,13 @@ fun MessagesScreen(
             }
         }
 
-        LaunchedEffect(liveConv.id, messages.size) {
+        val unseenIncomingCount = messages.count { it.senderId != currentUserId && currentUserId !in it.readBy }
+        val lastMessageId = messages.lastOrNull()?.id.orEmpty()
+        LaunchedEffect(liveConv.id, lastMessageId, unseenIncomingCount) {
             if (messages.isNotEmpty()) {
-                onMarkMessagesSeen(liveConv, messages)
+                if (unseenIncomingCount > 0) {
+                    onMarkMessagesSeen(liveConv, messages)
+                }
                 listState.animateScrollToItem(messages.lastIndex)
             }
         }
@@ -475,7 +484,7 @@ fun MessagesScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(onClick = { onSelectConversation(null) }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to Messenger")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to Chat Sya Ohh")
                     }
                     Row(
                         modifier = Modifier
@@ -587,6 +596,11 @@ fun MessagesScreen(
                                 )
                             }
                             DropdownMenuItem(
+                                text = { Text("Nicknames") },
+                                leadingIcon = { Icon(Icons.Default.Edit, null) },
+                                onClick = { showHeaderMenu = false; showNicknamesDialog = true }
+                            )
+                            DropdownMenuItem(
                                 text = { Text(if (isPinnedChat) "Unpin Chat" else "Pin Chat") },
                                 leadingIcon = { Icon(Icons.Default.PushPin, null) },
                                 onClick = { showHeaderMenu = false; onTogglePinConversation(liveConv) }
@@ -673,7 +687,7 @@ fun MessagesScreen(
                         Icon(Icons.Default.PushPin, contentDescription = null, tint = LiteraryGold, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = "Pinned (${pm.senderName}): ${pm.text}",
+                            text = "Pinned (${liveConv.memberDisplayName(pm.senderId, writersById, pm.senderName)}): ${pm.text}",
                             style = MaterialTheme.typography.labelSmall,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -709,6 +723,26 @@ fun MessagesScreen(
                 }
             }
 
+            val latestSeenMsgByUser = remember(messages, liveConv.unreadBy, liveConv.lastSenderId, currentUserId, isGroup, otherUid) {
+                val map = mutableMapOf<String, String>()
+                messages.forEach { m ->
+                    m.readBy.forEach { uid ->
+                        if (uid != currentUserId && uid != m.senderId) {
+                            map[uid] = m.id
+                        }
+                    }
+                }
+                // DM fallback: if the other user has cleared unread on the latest message sent by me
+                if (!isGroup && otherUid.isNotBlank()) {
+                    val lastMsg = messages.lastOrNull()
+                    if (lastMsg != null && lastMsg.senderId == currentUserId && otherUid !in liveConv.unreadBy && !map.containsKey(otherUid)) {
+                        map[otherUid] = lastMsg.id
+                    }
+                }
+                map.toMap()
+            }
+            val latestOwnMsgId = messages.lastOrNull { it.senderId == currentUserId }?.id
+
             LazyColumn(
                 state = listState,
                 modifier = Modifier
@@ -737,12 +771,14 @@ fun MessagesScreen(
 
                 items(displayedMessages, key = { it.id }) { msg ->
                     val isMine = msg.senderId == currentUserId
-                    val isLastItem = messages.lastOrNull()?.id == msg.id
                     val senderProfile = writersById[msg.senderId]
                     val senderUsername = msg.senderUsername.ifBlank { senderProfile?.username.orEmpty() }
-                    val senderDisplay = msg.senderName.ifBlank { senderProfile?.displayName ?: "Writer" }
+                    val senderDisplay = liveConv.memberDisplayName(msg.senderId, writersById, msg.senderName)
+                    val seenAvatarUids = remember(latestSeenMsgByUser, msg.id) {
+                        latestSeenMsgByUser.filterValues { it == msg.id }.keys.toList()
+                    }
+                    val isSeenSingle = !isGroup && (otherUid in msg.readBy || (isMine && msg.id == latestOwnMsgId && liveConv.lastSenderId == currentUserId && otherUid !in liveConv.unreadBy))
                     val seenOthersCount = msg.readBy.count { it != msg.senderId }
-                    val isSeenSingle = !isGroup && (otherUid in msg.readBy || (isMine && isLastItem && liveConv.lastSenderId == currentUserId && otherUid !in liveConv.unreadBy))
                     val msgTime = msg.createdAt.relativeTimeLabel()
                     val decodedPhoto = MediaUtils.rememberBase64Bitmap(msg.mediaData)
                     val isVoicePlaying = playingAudioId == msg.id
@@ -786,14 +822,18 @@ fun MessagesScreen(
                             Column(
                                 horizontalAlignment = if (isMine) Alignment.End else Alignment.Start
                             ) {
-                                Text(
-                                    text = if (senderUsername.isNotBlank()) "$senderDisplay • @$senderUsername" else senderDisplay,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = LavenderAccent,
-                                    modifier = Modifier
-                                        .padding(horizontal = 4.dp, vertical = 2.dp)
-                                        .clickable(enabled = msg.senderId.isNotBlank()) { openSenderPreview() }
-                                )
+                                if (!isMine) {
+                                    Text(
+                                        text = senderDisplay,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = LavenderAccent,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                                            .clickable(enabled = msg.senderId.isNotBlank()) { openSenderPreview() }
+                                    )
+                                }
 
                                 Surface(
                                     modifier = Modifier
@@ -899,7 +939,7 @@ fun MessagesScreen(
                                         } else if (decodedPhoto != null) {
                                             Image(
                                                 bitmap = decodedPhoto.asImageBitmap(),
-                                                contentDescription = "Messenger picture attachment",
+                                                contentDescription = "Chat Sya Ohh picture attachment",
                                                 contentScale = ContentScale.Crop,
                                                 modifier = Modifier
                                                     .fillMaxWidth()
@@ -1035,11 +1075,11 @@ fun MessagesScreen(
                                         val metaFooter = buildString {
                                             if (msgTime.isNotBlank()) append(msgTime)
                                             if (msg.edited) append(" • Edited")
-                                            if (isMine) {
-                                                when {
-                                                    isGroup && seenOthersCount > 0 -> append(" • Seen by $seenOthersCount")
-                                                    isSeenSingle -> append(" • Seen")
-                                                    else -> append(" • Delivered")
+                                            if (isMine && msg.id == latestOwnMsgId && seenAvatarUids.isEmpty()) {
+                                                if (isSeenSingle || (isGroup && seenOthersCount > 0)) {
+                                                    append(" • Seen")
+                                                } else {
+                                                    append(" • Sent")
                                                 }
                                             }
                                         }
@@ -1096,6 +1136,60 @@ fun MessagesScreen(
                                 }
                             }
                         }
+
+                        // Seen profile picture avatars ONLY (no names) right below the latest message each member has seen
+                        if (seenAvatarUids.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .padding(
+                                        top = 3.dp,
+                                        start = if (isMine) 0.dp else 40.dp,
+                                        end = if (isMine) 36.dp else 0.dp
+                                    ),
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                seenAvatarUids.take(6).forEach { viewerUid ->
+                                    val viewer = writersById[viewerUid]
+                                    val viewerName = liveConv.memberDisplayName(viewerUid, writersById)
+                                    Box(
+                                        modifier = Modifier
+                                            .border(1.dp, MaterialTheme.colorScheme.surface, CircleShape)
+                                            .clip(CircleShape)
+                                            .clickable {
+                                                profilePreviewUser = viewer ?: UserProfile(
+                                                    userId = viewerUid,
+                                                    displayName = viewerName,
+                                                    username = "writer"
+                                                )
+                                            }
+                                    ) {
+                                        WriterAvatar(
+                                            displayName = viewerName,
+                                            avatarKey = viewer?.avatarKey ?: "quill_navy",
+                                            avatarData = viewer?.avatarData,
+                                            sizeDp = 18,
+                                            isOnline = false
+                                        )
+                                    }
+                                }
+                                if (seenAvatarUids.size > 6) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = "+${seenAvatarUids.size - 6}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1135,7 +1229,7 @@ fun MessagesScreen(
                             Icon(Icons.AutoMirrored.Filled.Reply, null, tint = LavenderAccent, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("Replying to ${rMsg.senderName}", style = MaterialTheme.typography.labelMedium, color = LavenderAccent)
+                                Text("Replying to ${liveConv.memberDisplayName(rMsg.senderId, writersById, rMsg.senderName)}", style = MaterialTheme.typography.labelMedium, color = LavenderAccent)
                                 Text(rMsg.text, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             TextButton(onClick = { replyingTo = null }) { Text("Cancel") }
@@ -1484,9 +1578,10 @@ fun MessagesScreen(
                                 }.padding(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                WriterAvatar(displayName = w.displayName, avatarKey = w.avatarKey, avatarData = w.avatarData, sizeDp = 32)
+                                val shortName = liveConv.memberDisplayName(uid, writersById, w.displayName)
+                                WriterAvatar(displayName = shortName, avatarKey = w.avatarKey, avatarData = w.avatarData, sizeDp = 32)
                                 Spacer(Modifier.width(8.dp))
-                                Text("${w.displayName} (@${w.username})")
+                                Text(shortName, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -1503,6 +1598,8 @@ fun MessagesScreen(
                 writersById = writersById,
                 onDismiss = { showGroupInfo = false },
                 onUpdateGroupDetails = { name, desc, ann, avatar -> onUpdateGroupDetails(liveConv, name, desc, ann, avatar) },
+                onUpdateGroupAvatar = { avatar -> onUpdateGroupAvatar(liveConv, avatar) },
+                onUpdateMemberNickname = { targetUid, nickname -> onUpdateMemberNickname(liveConv, targetUid, nickname) },
                 onAddMember = { m -> onAddMemberToGroup(liveConv, m) },
                 onRemoveMember = { uid -> onRemoveMemberFromGroup(liveConv, uid) },
                 onSetMemberRole = { uid, role -> onSetGroupMemberRole(liveConv, uid, role) },
@@ -1510,6 +1607,16 @@ fun MessagesScreen(
                 onReportGroup = { showGroupInfo = false; onReportGroup(liveConv) },
                 onLeaveGroup = { showGroupInfo = false; onLeaveGroup(liveConv) },
                 onCopyFeedback = onCopyFeedback
+            )
+        }
+
+        if (showNicknamesDialog) {
+            ChatNicknamesDialog(
+                conversation = liveConv,
+                currentUserId = currentUserId,
+                writersById = writersById,
+                onSaveNickname = { targetUid, nickname -> onUpdateMemberNickname(liveConv, targetUid, nickname) },
+                onDismiss = { showNicknamesDialog = false }
             )
         }
 
@@ -1794,7 +1901,7 @@ fun MessagesScreen(
     ) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("ANGELRYN Messenger", style = MaterialTheme.typography.headlineMedium)
+                Text("Chat Sya Ohh", style = MaterialTheme.typography.headlineMedium)
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1916,7 +2023,7 @@ fun MessagesScreen(
                 if (filteredConvs.isEmpty()) {
                     item {
                         EmptyLiteraryState(
-                            title = if (inboxFilter == "All" && inboxSearch.isBlank()) "Messenger is Ready" else "No Matching Chats",
+                            title = if (inboxFilter == "All" && inboxSearch.isBlank()) "Chat Sya Ohh is Ready" else "No Matching Chats",
                             subtitle = "Start a private chat, create a writing group, or join a featured poetry circle.",
                             actionLabel = "Start Chat",
                             onAction = { showNewChatPicker = true }
@@ -2033,8 +2140,9 @@ fun MessagesScreen(
                             WriterAvatar(displayName = writer.displayName, avatarKey = writer.avatarKey, avatarData = writer.avatarData, sizeDp = 38, isOnline = isWriterOnline)
                             Spacer(Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(if (isFriend) "${writer.displayName} • Friend" else writer.displayName, style = MaterialTheme.typography.titleSmall)
-                                Text("@${writer.username} • ${writer.lastSeenLabel()}", style = MaterialTheme.typography.bodySmall, color = if (isWriterOnline) EmeraldSuccess else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                val shortName = writer.displayName.shortChatDisplayName()
+                                Text(if (isFriend) "$shortName • Friend" else shortName, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(writer.lastSeenLabel(), style = MaterialTheme.typography.bodySmall, color = if (isWriterOnline) EmeraldSuccess else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }

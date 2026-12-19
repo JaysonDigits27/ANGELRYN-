@@ -31,6 +31,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -39,6 +40,8 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Refresh
@@ -65,6 +68,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -84,6 +88,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -109,8 +114,10 @@ import com.example.data.VerificationRequest
 import com.example.data.VerificationStatus
 import com.example.data.VerifiedBadgeTier
 import com.example.data.badgeTier
+import com.example.data.blueBadgeRecognitionSummary
 import com.example.data.dateTimeLabel
 import com.example.data.isCurrentlyOnline
+import com.example.data.isRecognizedForBlueBadge
 import com.example.data.lastSeenLabel
 import com.example.data.relativeTimeLabel
 import com.example.ui.components.VerifiedBadgeIcon
@@ -147,10 +154,22 @@ fun FounderControlPanelScreen(
     founderBriefingState: FounderBriefingUiState = FounderBriefingUiState.Idle,
     onGenerateBriefing: () -> Unit = {},
     onResetBriefing: () -> Unit = {},
-    onSavePaymentConfig: (gcashQrData: String, gcashAccountName: String, stapayQrData: String, stapayAccountName: String, instructions: String) -> Unit,
+    onSavePaymentConfig: (
+        gcashQrData: String,
+        gcashAccountName: String,
+        stapayQrData: String,
+        stapayAccountName: String,
+        instructions: String,
+        blueBadgeRequireFounderUnlock: Boolean,
+        autoUnlockRecognizedWriters: Boolean,
+        minFollowersForBlueBadge: Long,
+        minPoemsForBlueBadge: Long,
+        blueBadgeLockReason: String
+    ) -> Unit,
     onReviewVerificationRequest: (VerificationRequest, Boolean, String) -> Unit,
     onGrantFreeBlueBadge: (UserProfile) -> Unit,
     onRevokeBadge: (UserProfile) -> Unit,
+    onToggleBlueBadgeAccess: (UserProfile) -> Unit = {},
     onNominateUser: (UserProfile, String) -> Unit,
     onAwardWriter: (UserProfile, pointsToAdd: Long, customBadge: String, reasonNote: String) -> Unit = { _, _, _, _ -> },
     onToggleFeatureUser: (UserProfile) -> Unit,
@@ -177,6 +196,12 @@ fun FounderControlPanelScreen(
     onPublishAnnouncement: (String, String) -> Unit,
     onToggleAnnouncementActive: (AnnouncementItem) -> Unit,
     onDeleteAnnouncement: (String) -> Unit = {},
+    seasonalEvents: List<com.example.data.SeasonalEvent> = emptyList(),
+    onSaveSeasonalEvent: (com.example.data.SeasonalEvent) -> Unit = {},
+    onDeleteSeasonalEvent: (String) -> Unit = {},
+    weeklyAwards: List<com.example.data.WeeklyAward> = emptyList(),
+    onSaveWeeklyAward: (com.example.data.WeeklyAward) -> Unit = {},
+    onDeleteWeeklyAward: (String) -> Unit = {},
     onBack: () -> Unit
 ) {
     BackHandler {
@@ -206,6 +231,9 @@ fun FounderControlPanelScreen(
     var awardTarget by remember { mutableStateOf<UserProfile?>(null) }
     var confirmDeletePost by remember { mutableStateOf<Post?>(null) }
     var confirmDeleteBook by remember { mutableStateOf<Book?>(null) }
+    var showCalendarEventDialog by remember { mutableStateOf(false) }
+    var editingCalendarEvent by remember { mutableStateOf<com.example.data.SeasonalEvent?>(null) }
+    var showWeeklyAwardDialog by remember { mutableStateOf(false) }
 
     var newCategory by remember { mutableStateOf("") }
     var annTitle by remember { mutableStateOf("") }
@@ -221,6 +249,21 @@ fun FounderControlPanelScreen(
     var stapayQrDraft by remember(effectiveConfig.stapayQrData) { mutableStateOf(effectiveConfig.stapayQrData) }
     var stapayAccountDraft by remember(effectiveConfig.stapayAccountName) { mutableStateOf(effectiveConfig.stapayAccountName) }
     var instructionsDraft by remember(effectiveConfig.instructions) { mutableStateOf(effectiveConfig.instructions) }
+    var blueBadgeGateDraft by remember(effectiveConfig.blueBadgeRequireFounderUnlock) {
+        mutableStateOf(effectiveConfig.blueBadgeRequireFounderUnlock)
+    }
+    var autoUnlockDraft by remember(effectiveConfig.autoUnlockRecognizedWriters) {
+        mutableStateOf(effectiveConfig.autoUnlockRecognizedWriters)
+    }
+    var minFollowersDraft by remember(effectiveConfig.minFollowersForBlueBadge) {
+        mutableStateOf(effectiveConfig.minFollowersForBlueBadge.toString())
+    }
+    var minPoemsDraft by remember(effectiveConfig.minPoemsForBlueBadge) {
+        mutableStateOf(effectiveConfig.minPoemsForBlueBadge.toString())
+    }
+    var blueBadgeReasonDraft by remember(effectiveConfig.blueBadgeLockReason) {
+        mutableStateOf(effectiveConfig.blueBadgeLockReason)
+    }
 
     val gcashQrPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -316,6 +359,8 @@ fun FounderControlPanelScreen(
                         "Anon Safety (${anonReportIds.size + anonHelpNeedsAttention})"
                     } else "Anon Safety",
                     "Challenges" to "Challenges & Broadcast",
+                    "Calendar" to "Calendar & Holidays",
+                    "WeeklyAwards" to "Weekly Awards",
                     "Payments" to if (pendingVerificationCount > 0) "Payments ($pendingVerificationCount)" else "Payments & QR",
                     "Reports" to if (openReportCount > 0) "Reports ($openReportCount)" else "Reports"
                 )
@@ -557,7 +602,7 @@ fun FounderControlPanelScreen(
                                     Text("Dedicated Help Inbox (Para sa Tutulungan)", style = MaterialTheme.typography.titleMedium, color = PureWhite, fontWeight = FontWeight.Bold)
                                 }
                                 Text(
-                                    text = "Separate from normal Messenger. Every concern here was screened & verified by AI Assistant (Angel) or escalated from Anonymous Safety.",
+                                    text = "Separate from normal Chat Sya Ohh. Every concern here was screened & verified by AI Assistant (Angel) or escalated from Anonymous Safety.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = Color(0xFFD9D5EA)
                                 )
@@ -571,7 +616,7 @@ fun FounderControlPanelScreen(
                         ) {
                             listOf(
                                 "All" to "All (${helpTickets.size})",
-                                "NeedsReply" to "Needs Reply (${helpTickets.count { it.unreadByFounder || it.status == "OPEN" }})",
+                                "NeedsReply" to "Needs Reply (${helpTickets.count { it.unreadByFounder || it.status == "VERIFIED_FOR_FOUNDER" }})",
                                 "IN_PROGRESS" to "In Progress (${helpTickets.count { it.status == "IN_PROGRESS" }})",
                                 "RESOLVED" to "Resolved (${helpTickets.count { it.status == "RESOLVED" }})"
                             ).forEach { (key, label) ->
@@ -585,7 +630,7 @@ fun FounderControlPanelScreen(
                     }
                     val filteredTickets = helpTickets.filter { t ->
                         when (helpStatusFilter) {
-                            "NeedsReply" -> t.unreadByFounder || t.status == "OPEN"
+                            "NeedsReply" -> t.unreadByFounder || t.status == "VERIFIED_FOR_FOUNDER"
                             "IN_PROGRESS" -> t.status == "IN_PROGRESS"
                             "RESOLVED" -> t.status == "RESOLVED"
                             else -> true
@@ -899,7 +944,7 @@ fun FounderControlPanelScreen(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            listOf("All", "Online", "Verified", "Featured", "Moderated").forEach { f ->
+                            listOf("All", "Online", "Verified", "Badge Unlocked", "Badge Locked", "Featured", "Moderated").forEach { f ->
                                 FilterChip(
                                     selected = userFilter == f,
                                     onClick = { userFilter = f },
@@ -917,6 +962,8 @@ fun FounderControlPanelScreen(
                     val matchesStatus = when (userFilter) {
                         "Online" -> u.isCurrentlyOnline()
                         "Verified" -> u.badgeTier() != VerifiedBadgeTier.NONE
+                        "Badge Unlocked" -> u.badgeTier() == VerifiedBadgeTier.NONE && u.isRecognizedForBlueBadge(effectiveConfig)
+                        "Badge Locked" -> u.badgeTier() == VerifiedBadgeTier.NONE && !u.isRecognizedForBlueBadge(effectiveConfig)
                         "Featured" -> u.featured
                         "Moderated" -> u.suspended || u.restricted
                         else -> true
@@ -980,13 +1027,22 @@ fun FounderControlPanelScreen(
                                                 fontWeight = FontWeight.Bold
                                             )
                                         }
-                                        if (u.badges.isNotEmpty()) {
+                                         if (u.badges.isNotEmpty()) {
                                             Text(
                                                 text = "Badges: ${u.badges.take(3).joinToString(" • ")}",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = LavenderAccent,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        if (badge == VerifiedBadgeTier.NONE) {
+                                            val recognized = u.isRecognizedForBlueBadge(effectiveConfig)
+                                            Text(
+                                                text = "Blue Badge Gate: ${u.blueBadgeRecognitionSummary(effectiveConfig)}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (recognized) EmeraldSuccess else MaterialTheme.colorScheme.tertiary
                                             )
                                         }
                                     }
@@ -1002,6 +1058,21 @@ fun FounderControlPanelScreen(
                                                 Text("Revoke Blue Badge")
                                             }
                                         } else {
+                                            FilterChip(
+                                                selected = u.blueBadgeEligible,
+                                                onClick = { onToggleBlueBadgeAccess(u) },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        imageVector = if (u.blueBadgeEligible) Icons.Default.LockOpen else Icons.Default.Lock,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(15.dp)
+                                                    )
+                                                },
+                                                label = {
+                                                    Text(if (u.blueBadgeEligible) "Badge Access: UNLOCKED" else "Unlock Badge Access")
+                                                },
+                                                modifier = Modifier.testTag("admin_toggle_badge_access_${u.userId}")
+                                            )
                                             Button(
                                                 onClick = { onGrantFreeBlueBadge(u) },
                                                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1D9BF0), contentColor = PureWhite)
@@ -1204,7 +1275,7 @@ fun FounderControlPanelScreen(
                             item {
                                 EmptyLiteraryState(
                                     title = "No Matching Group Chats",
-                                    subtitle = "Writers can create community groups in Messenger; feature standout circles here."
+                                    subtitle = "Writers can create community groups in Chat Sya Ohh; feature standout circles here."
                                 )
                             }
                         } else {
@@ -1586,6 +1657,132 @@ fun FounderControlPanelScreen(
                     Card(
                         shape = RoundedCornerShape(18.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.2.dp, Color(0xFF1D9BF0).copy(alpha = 0.65f))
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Verified, contentDescription = null, tint = Color(0xFF1D9BF0))
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Blue Check Badge Access Control",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Text(
+                                text = "Control who is allowed to access and purchase the ₱49 Blue Verified Badge. Unknown/unrecognized users stay locked until you unlock them or they become recognized.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Require Recognition / Founder Unlock",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = if (blueBadgeGateDraft) "Locked for unrecognized accounts" else "Open for all signed-in users",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (blueBadgeGateDraft) LiteraryGold else EmeraldSuccess
+                                    )
+                                }
+                                Switch(
+                                    checked = blueBadgeGateDraft,
+                                    onCheckedChange = { blueBadgeGateDraft = it },
+                                    modifier = Modifier.testTag("admin_blue_badge_gate_switch")
+                                )
+                            }
+
+                            AnimatedVisibility(visible = blueBadgeGateDraft) {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Auto-Unlock Recognized Writers",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            Text(
+                                                text = "Auto-unlock Featured, Nominated, or milestone writers (otherwise manual Founder unlock only)",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Switch(
+                                            checked = autoUnlockDraft,
+                                            onCheckedChange = { autoUnlockDraft = it },
+                                            modifier = Modifier.testTag("admin_blue_badge_auto_unlock_switch")
+                                        )
+                                    }
+
+                                    if (autoUnlockDraft) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            OutlinedTextField(
+                                                value = minFollowersDraft,
+                                                onValueChange = { s -> minFollowersDraft = s.filter { it.isDigit() }.take(6) },
+                                                label = { Text("Min Followers") },
+                                                singleLine = true,
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                                modifier = Modifier.weight(1f).testTag("admin_min_followers_input")
+                                            )
+                                            OutlinedTextField(
+                                                value = minPoemsDraft,
+                                                onValueChange = { s -> minPoemsDraft = s.filter { it.isDigit() }.take(5) },
+                                                label = { Text("Min Poems") },
+                                                singleLine = true,
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                                modifier = Modifier.weight(1f).testTag("admin_min_poems_input")
+                                            )
+                                        }
+                                    }
+
+                                    OutlinedTextField(
+                                        value = blueBadgeReasonDraft,
+                                        onValueChange = { if (it.length <= 400) blueBadgeReasonDraft = it },
+                                        label = { Text("Locked Message Shown to Users") },
+                                        maxLines = 4,
+                                        modifier = Modifier.fillMaxWidth().testTag("admin_blue_badge_reason_input")
+                                    )
+                                }
+                            }
+
+                            Button(
+                                onClick = {
+                                    onSavePaymentConfig(
+                                        gcashQrDraft,
+                                        gcashAccountDraft.trim(),
+                                        stapayQrDraft,
+                                        stapayAccountDraft.trim(),
+                                        instructionsDraft.trim(),
+                                        blueBadgeGateDraft,
+                                        autoUnlockDraft,
+                                        minFollowersDraft.toLongOrNull() ?: 50L,
+                                        minPoemsDraft.toLongOrNull() ?: 10L,
+                                        blueBadgeReasonDraft.trim()
+                                    )
+                                },
+                                modifier = Modifier.fillMaxWidth().testTag("admin_save_badge_gate"),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1D9BF0), contentColor = PureWhite)
+                            ) {
+                                Text("Save Blue Badge Access Rules")
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         border = BorderStroke(1.dp, LiteraryGold.copy(alpha = 0.55f))
                     ) {
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1692,7 +1889,12 @@ fun FounderControlPanelScreen(
                                         gcashAccountDraft.trim(),
                                         stapayQrDraft,
                                         stapayAccountDraft.trim(),
-                                        instructionsDraft.trim()
+                                        instructionsDraft.trim(),
+                                        blueBadgeGateDraft,
+                                        autoUnlockDraft,
+                                        minFollowersDraft.toLongOrNull() ?: 50L,
+                                        minPoemsDraft.toLongOrNull() ?: 10L,
+                                        blueBadgeReasonDraft.trim()
                                     )
                                 },
                                 modifier = Modifier.fillMaxWidth().testTag("admin_save_payment_config"),
@@ -1775,6 +1977,49 @@ fun FounderControlPanelScreen(
                         }
                     }
                 }
+            }
+
+            "Calendar" -> {
+                founderCalendarSection(
+                    seasonalEvents = seasonalEvents,
+                    onAddClick = {
+                        editingCalendarEvent = null
+                        showCalendarEventDialog = true
+                    },
+                    onEditEvent = { ev ->
+                        editingCalendarEvent = ev
+                        showCalendarEventDialog = true
+                    },
+                    onToggleEventActive = { ev ->
+                        onSaveSeasonalEvent(ev.copy(active = !ev.active))
+                    },
+                    onDeleteEvent = { ev ->
+                        onDeleteSeasonalEvent(ev.id)
+                    },
+                    onOverrideHoliday = { holiday ->
+                        editingCalendarEvent = com.example.data.SeasonalEvent(
+                            title = holiday.title,
+                            eventType = "OVERRIDE",
+                            animationKey = holiday.themeKey.name,
+                            dateMonth = holiday.month.toLong(),
+                            dateDay = holiday.day.toLong(),
+                            endDay = if (holiday.endDay > holiday.day) holiday.endDay.toLong() else 0L,
+                            dateYear = holiday.year.toLong(),
+                            greetingMessage = holiday.greetingMessage,
+                            active = true,
+                            showBanner = true
+                        )
+                        showCalendarEventDialog = true
+                    }
+                )
+            }
+
+            "WeeklyAwards" -> {
+                founderWeeklyAwardsSection(
+                    awards = weeklyAwards,
+                    onAddClick = { showWeeklyAwardDialog = true },
+                    onDeleteAward = { onDeleteWeeklyAward(it.id) }
+                )
             }
 
             else -> {
@@ -1889,6 +2134,32 @@ fun FounderControlPanelScreen(
                 }
             }
         }
+    }
+
+    if (showCalendarEventDialog) {
+        FounderSeasonalEventDialog(
+            initialEvent = editingCalendarEvent,
+            onDismiss = {
+                showCalendarEventDialog = false
+                editingCalendarEvent = null
+            },
+            onSave = { event ->
+                onSaveSeasonalEvent(event)
+                showCalendarEventDialog = false
+                editingCalendarEvent = null
+            }
+        )
+    }
+
+    if (showWeeklyAwardDialog) {
+        FounderWeeklyAwardDialog(
+            writers = users,
+            onDismiss = { showWeeklyAwardDialog = false },
+            onSave = { award ->
+                onSaveWeeklyAward(award)
+                showWeeklyAwardDialog = false
+            }
+        )
     }
 
     nominateTarget?.let { targetUser ->

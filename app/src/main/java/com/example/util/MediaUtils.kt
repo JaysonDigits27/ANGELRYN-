@@ -189,6 +189,45 @@ object MediaUtils {
             }.getOrNull()
         }
 
+    suspend fun cropBase64Image(
+        base64: String,
+        ratioKey: String,
+        focusKey: String = "CENTER"
+    ): String = withContext(Dispatchers.Default) {
+        if (ratioKey == "FULL") return@withContext base64
+        runCatching {
+            val bytes = Base64.decode(base64, Base64.DEFAULT)
+            val src = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@runCatching base64
+            val targetAspect = when (ratioKey) {
+                "SQUARE" -> 1f
+                "PORTRAIT" -> 4f / 5f
+                "LANDSCAPE" -> 16f / 9f
+                else -> src.width.toFloat() / src.height.toFloat().coerceAtLeast(1f)
+            }
+            val srcAspect = src.width.toFloat() / src.height.toFloat().coerceAtLeast(1f)
+            val cropW: Int
+            val cropH: Int
+            if (srcAspect > targetAspect) {
+                cropH = src.height
+                cropW = (src.height * targetAspect).toInt().coerceIn(1, src.width)
+            } else {
+                cropW = src.width
+                cropH = (src.width / targetAspect).toInt().coerceIn(1, src.height)
+            }
+            val left = ((src.width - cropW) / 2).coerceIn(0, (src.width - cropW).coerceAtLeast(0))
+            val top = when (focusKey) {
+                "TOP" -> 0
+                "BOTTOM" -> (src.height - cropH).coerceAtLeast(0)
+                else -> ((src.height - cropH) / 2).coerceAtLeast(0)
+            }
+            val cropped = Bitmap.createBitmap(src, left, top, cropW, cropH)
+            val encoded = compressBitmapToBase64(cropped, maxDim = 680, initialQuality = 68, maxBase64Chars = 190_000)
+            if (cropped !== src) cropped.recycle()
+            src.recycle()
+            encoded
+        }.getOrElse { base64 }
+    }
+
     suspend fun processPickedVideo(context: Context, uri: Uri): VideoMediaMetadata =
         withContext(Dispatchers.IO) {
             val retriever = MediaMetadataRetriever()

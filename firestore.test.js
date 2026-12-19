@@ -984,7 +984,61 @@ test("Paid ₱49 Verification Requests: duplicate guard, manual founder review, 
 
   await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validProfilePayload(ALICE_UID)));
 
-  // Non-deterministic ID (attempting duplicate request) fails
+  // Regular user cannot self-unlock blueBadgeEligible
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      blueBadgeEligible: true,
+      updatedAt: pastDate(1800),
+    })
+  );
+
+  // Unrecognized user (not yet kilala / not unlocked by Founder) CANNOT buy/submit BLUE_BADGE yet
+  await assertFails(
+    aliceDb.collection("verification_requests").doc(`${ALICE_UID}_BLUE_BADGE`).set({
+      userId: ALICE_UID,
+      username: "alice_ink",
+      displayName: "Alice Rivera",
+      featureType: "BLUE_BADGE",
+      amountPhp: 49,
+      paymentMethod: "GCASH",
+      transactionReference: "GC123456789",
+      proofImageData: "base64receiptimage_valid_payload_12345",
+      status: "PENDING",
+      adminNote: "",
+      reviewedBy: "",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Separate ₱49 Anonymous Identity Reveal remains accessible even when Blue Badge is locked
+  await assertSucceeds(
+    aliceDb.collection("verification_requests").doc(`${ALICE_UID}_ANON_IDENTITY_REVEAL`).set({
+      userId: ALICE_UID,
+      username: "alice_ink",
+      displayName: "Alice Rivera",
+      featureType: "ANON_IDENTITY_REVEAL",
+      amountPhp: 49,
+      paymentMethod: "GCASH",
+      transactionReference: "GC000111222",
+      proofImageData: "base64receiptimage_reveal_payload_12345",
+      status: "PENDING",
+      adminNote: "",
+      reviewedBy: "",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Founder recognizes Alice and unlocks Blue Badge access for her
+  await assertSucceeds(
+    founderDb.collection("users").doc(ALICE_UID).update({
+      blueBadgeEligible: true,
+      updatedAt: pastDate(1700),
+    })
+  );
+
+  // Non-deterministic ID (attempting duplicate request) still fails
   await assertFails(
     aliceDb.collection("verification_requests").doc("random_dup_id").set({
       userId: ALICE_UID,
@@ -1022,7 +1076,7 @@ test("Paid ₱49 Verification Requests: duplicate guard, manual founder review, 
     })
   );
 
-  // Valid Blue Badge request succeeds
+  // Valid Blue Badge request succeeds now that Founder unlocked Alice
   await assertSucceeds(
     aliceDb.collection("verification_requests").doc(`${ALICE_UID}_BLUE_BADGE`).set({
       userId: ALICE_UID,
@@ -1778,10 +1832,174 @@ test("Upgraded Digital Bookshelf: PDF/EPUB upload, coverData, metadata, copyrigh
   );
 });
 
+test("Blue Check Badge Recognition Gate: Founder payment_config rules, auto-unlock milestones, and open/locked toggle", async () => {
+  const founderDb = testEnv.authenticatedContext("founder_primary", {
+    email: "angelesjayso333@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = pastDate(2000);
 
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validProfilePayload(ALICE_UID)));
+  await assertSucceeds(bobDb.collection("users").doc(BOB_UID).set(validProfilePayload(BOB_UID, "bob_ink", "Bob Santos")));
 
+  // Founder configures strict lock with autoUnlockRecognizedWriters enabled (featured/nominated OR >= 50 followers & >= 10 poems)
+  await assertSucceeds(
+    founderDb.collection("payment_config").doc("official").set({
+      instructions: "Pay ₱49 via official GCash/StaPay QR.",
+      feeAmountPhp: 49,
+      blueBadgeRequireFounderUnlock: true,
+      autoUnlockRecognizedWriters: true,
+      minFollowersForBlueBadge: 25,
+      minPoemsForBlueBadge: 5,
+      blueBadgeLockReason: "Hindi pa kilala ang account mo. Kailangan munang makilala o ma-approve ng Founder.",
+      updatedAt: now,
+    })
+  );
 
+  // Regular user cannot update payment_config gate
+  await assertFails(
+    aliceDb.collection("payment_config").doc("official").update({
+      blueBadgeRequireFounderUnlock: false,
+      updatedAt: pastDate(1500),
+    })
+  );
 
+  // Bob is featured/nominated by Founder -> automatically recognized & eligible for Blue Badge purchase
+  await assertSucceeds(
+    founderDb.collection("users").doc(BOB_UID).update({
+      featured: true,
+      nominatedTitle: "Rising Makata",
+      updatedAt: pastDate(1400),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("verification_requests").doc(`${BOB_UID}_BLUE_BADGE`).set({
+      userId: BOB_UID,
+      username: "bob_ink",
+      displayName: "Bob Santos",
+      featureType: "BLUE_BADGE",
+      amountPhp: 49,
+      paymentMethod: "GCASH",
+      transactionReference: "GC777888999",
+      proofImageData: "base64receiptimage_bob_recognized_12345",
+      status: "PENDING",
+      adminNote: "",
+      reviewedBy: "",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
 
+  // Alice is NOT featured/nominated/unlocked and has 0 followers -> blocked
+  await assertFails(
+    aliceDb.collection("verification_requests").doc(`${ALICE_UID}_BLUE_BADGE`).set({
+      userId: ALICE_UID,
+      username: "alice_ink",
+      displayName: "Alice Rivera",
+      featureType: "BLUE_BADGE",
+      amountPhp: 49,
+      paymentMethod: "GCASH",
+      transactionReference: "GC111222333",
+      proofImageData: "base64receiptimage_alice_blocked_12345",
+      status: "PENDING",
+      adminNote: "",
+      reviewedBy: "",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
 
+  // When Founder disables the lock globally (blueBadgeRequireFounderUnlock: false), Alice can now submit
+  await assertSucceeds(
+    founderDb.collection("payment_config").doc("official").update({
+      blueBadgeRequireFounderUnlock: false,
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("verification_requests").doc(`${ALICE_UID}_BLUE_BADGE`).set({
+      userId: ALICE_UID,
+      username: "alice_ink",
+      displayName: "Alice Rivera",
+      featureType: "BLUE_BADGE",
+      amountPhp: 49,
+      paymentMethod: "GCASH",
+      transactionReference: "GC111222333",
+      proofImageData: "base64receiptimage_alice_open_12345",
+      status: "PENDING",
+      adminNote: "",
+      reviewedBy: "",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+});
+
+test("Private account security hashes are owner-only and /usernames enforces uniqueness", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = pastDate(5000);
+
+  // Alice writes PBKDF2-hashed security fields into her owner-only private doc
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("private").doc("account").set({
+      userId: ALICE_UID,
+      email: "alice@example.com",
+      blockedUserIds: [],
+      birthYear: 1998,
+      securityConfigured: true,
+      securityMethod: "PIN",
+      pinHash: "a".repeat(64),
+      pinSalt: "b".repeat(32),
+      failedAttempts: 0,
+      lockoutUntilMs: 0,
+      registrationCompleted: true,
+      securityUpdatedAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Bob cannot read or overwrite Alice's private security doc
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("private").doc("account").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("private").doc("account").update({
+      failedAttempts: 0,
+      updatedAt: now,
+    })
+  );
+
+  // Raw/invalid securityMethod rejected
+  await assertFails(
+    bobDb.collection("users").doc(BOB_UID).collection("private").doc("account").set({
+      userId: BOB_UID,
+      email: "bob@example.com",
+      blockedUserIds: [],
+      securityMethod: "PLAINTEXT",
+      updatedAt: now,
+    })
+  );
+
+  // Username reservation works for owner, blocks hijacking by another user
+  await assertSucceeds(
+    aliceDb.collection("usernames").doc("alice_ink").set({
+      username: "alice_ink",
+      userId: ALICE_UID,
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(bobDb.collection("usernames").doc("alice_ink").get());
+  await assertFails(
+    bobDb.collection("usernames").doc("alice_ink").set({
+      username: "alice_ink",
+      userId: BOB_UID,
+      createdAt: now,
+    })
+  );
+  await assertFails(bobDb.collection("usernames").doc("alice_ink").delete());
+  await assertSucceeds(aliceDb.collection("usernames").doc("alice_ink").delete());
+});
 

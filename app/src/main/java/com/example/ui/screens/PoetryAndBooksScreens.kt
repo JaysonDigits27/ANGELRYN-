@@ -90,6 +90,7 @@ import com.example.data.BookReview
 import com.example.data.Bookmark
 import com.example.data.Chapter
 import com.example.data.FREE_LITERATURE_RESOURCES
+import com.example.data.FreePublicBookEntry
 import com.example.data.Post
 import com.example.data.PostType
 import com.example.data.ReactionType
@@ -99,6 +100,7 @@ import com.example.data.UserProfile
 import com.example.data.VerifiedBadgeTier
 import com.example.data.badgeTier
 import com.example.ui.components.EditPostDialog
+import com.example.ui.components.InAppWebReaderDialog
 import com.example.ui.components.PoetryAroundWebSection
 import com.example.ui.components.PostCard
 import com.example.ui.theme.EmeraldSuccess
@@ -131,6 +133,7 @@ fun PoetryLibraryScreen(
     onCommentClick: (Post) -> Unit,
     onBookmarkClick: (Post) -> Unit,
     onShareClick: (Post) -> Unit,
+    onRepostClick: (Post) -> Unit = {},
     onReportClick: (Post) -> Unit,
     onEditPost: ((Post, String, String, String, List<String>) -> Unit)? = null,
     onChangeVisibility: ((Post, String) -> Unit)? = null,
@@ -301,6 +304,7 @@ fun PoetryLibraryScreen(
                             onCommentClick = { onCommentClick(poem) },
                             onBookmarkClick = { onBookmarkClick(poem) },
                             onShareClick = { onShareClick(poem) },
+                            onRepostClick = { onRepostClick(poem) },
                             onReportClick = { onReportClick(poem) },
                             onEditClick = if (poem.authorId == currentUserId && onEditPost != null) ({ editingPost = poem }) else null,
                             onChangeVisibility = if (poem.authorId == currentUserId && onChangeVisibility != null) ({ vis -> onChangeVisibility(poem, vis) }) else null,
@@ -313,7 +317,7 @@ fun PoetryLibraryScreen(
         }
         item {
             Spacer(Modifier.height(6.dp))
-            PoetryAroundWebSection(compact = true)
+            PoetryAroundWebSection(compact = false)
         }
     }
     }
@@ -371,8 +375,8 @@ fun BookshelfScreen(
     onAuthorClick: (String) -> Unit,
     onRetry: () -> Unit = {}
 ) {
-    val uriHandler = LocalUriHandler.current
     var showPublishDialog by remember { mutableStateOf(false) }
+    var activeWebBook by remember { mutableStateOf<FreePublicBookEntry?>(null) }
     var search by remember { mutableStateOf("") }
 
     if (selectedBook != null) {
@@ -590,15 +594,27 @@ fun BookshelfScreen(
                     Text("by ${freeBook.author}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
                     Text(freeBook.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        Button(onClick = { runCatching { uriHandler.openUri(freeBook.readUrl) } }) {
+                        Button(onClick = { activeWebBook = freeBook }) {
                             Icon(Icons.Default.Public, null, Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Read Original")
+                            Text("Read Here")
                         }
                     }
                 }
             }
         }
+    }
+
+    activeWebBook?.let { webBook ->
+        val host = remember(webBook.readUrl) {
+            runCatching { Uri.parse(webBook.readUrl).host.orEmpty() }.getOrDefault("")
+        }
+        InAppWebReaderDialog(
+            title = webBook.title,
+            initialUrl = webBook.readUrl,
+            allowedHosts = if (host.isNotBlank()) setOf(host) else emptySet(),
+            onDismiss = { activeWebBook = null }
+        )
     }
 
     if (showPublishDialog) {

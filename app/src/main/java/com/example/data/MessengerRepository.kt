@@ -624,6 +624,55 @@ class MessengerRepository(
         }
     }
 
+    suspend fun updateGroupAvatarOnly(
+        conversation: Conversation,
+        groupAvatarData: String
+    ): Result<Unit> {
+        val path = "conversations/${conversation.id}"
+        return try {
+            requireUserId()
+            db.collection("conversations").document(conversation.id).update(
+                mapOf(
+                    "groupAvatarData" to groupAvatarData.take(215000),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateMemberNickname(
+        conversation: Conversation,
+        targetUid: String,
+        nickname: String
+    ): Result<Unit> {
+        val path = "conversations/${conversation.id}"
+        return try {
+            requireUserId()
+            val cleaned = nickname.trim().take(32)
+            val updatedNicknames = conversation.memberNicknames.toMutableMap().apply {
+                if (cleaned.isEmpty()) remove(targetUid) else put(targetUid, cleaned)
+            }
+            db.collection("conversations").document(conversation.id).update(
+                mapOf(
+                    "memberNicknames" to updatedNicknames,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun addMemberToGroup(conversation: Conversation, member: UserProfile, actor: UserProfile): Result<Unit> {
         val path = "conversations/${conversation.id}"
         if (member.userId in conversation.participantIds) return Result.success(Unit)

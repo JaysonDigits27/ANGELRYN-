@@ -30,12 +30,20 @@
         "featured": { "type": "boolean", "description": "Founder-featured writer on Discover" },
         "nominatedTitle": { "type": "string", "description": "Founder nomination title for outstanding creators" },
         "verifiedBadgeTier": { "type": "string", "enum": ["NONE", "BLUE", "GOLD"], "description": "Verification badge tier (Founder GOLD or paid/granted BLUE)" },
+        "blueBadgeEligible": { "type": "boolean", "description": "Founder-granted permission allowing recognized writers to purchase/access the Blue Verified Badge" },
         "anonymousRevealUnlocked": { "type": "boolean", "description": "True if separate P49 sender-approved anonymous reveal feature is unlocked" },
         "nglPrompt": { "type": "string", "description": "Custom NGL anonymous question prompt" },
         "allowAnonymousMessages": { "type": "boolean", "description": "Whether user accepts incoming anonymous NGL messages" },
         "nglBlockedWords": { "type": "array", "description": "User-filtered inappropriate keywords for NGL inbox" },
         "online": { "type": "boolean", "description": "True when the writer is actively online" },
         "activityStatus": { "type": "string", "description": "Short live writing mood or status" },
+        "birthMonth": { "type": "integer", "description": "Optional birthday month (1..12, 0 if unset)" },
+        "birthDay": { "type": "integer", "description": "Optional birthday day (1..31, 0 if unset)" },
+        "birthdayVisible": { "type": "boolean", "description": "Allow friends and followers to see birthday greeting" },
+        "birthdayNotifyFriends": { "type": "boolean", "description": "Notify friends and followers on actual birthday" },
+        "birthdayShowInFeed": { "type": "boolean", "description": "Optionally show birthday celebration card in friends feed" },
+        "showBirthYear": { "type": "boolean", "description": "Defaults to false so birth year stays private" },
+        "publicBirthYear": { "type": "integer", "description": "0 unless showBirthYear is explicitly enabled by user" },
         "lastActiveAt": { "type": "string", "format": "date-time", "description": "Last heartbeat timestamp" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
@@ -55,6 +63,7 @@
         "userId": { "type": "string" },
         "email": { "type": "string" },
         "blockedUserIds": { "type": "array" },
+        "birthYear": { "type": "integer", "description": "Private full birth year (never exposed publicly by default)" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "email", "blockedUserIds", "updatedAt"]
@@ -85,6 +94,12 @@
         "challengeId": { "type": "string" },
         "bookId": { "type": "string" },
         "bookTitle": { "type": "string" },
+        "repostedFromPostId": { "type": "string" },
+        "repostedFromAuthorId": { "type": "string" },
+        "repostedFromAuthorName": { "type": "string" },
+        "repostedFromAuthorUsername": { "type": "string" },
+        "repostedFromTitle": { "type": "string" },
+        "repostedFromBody": { "type": "string" },
         "aiAssisted": { "type": "boolean" },
         "visibility": { "type": "string", "enum": ["PUBLIC", "PRIVATE", "FOLLOWERS", "HIDDEN"] },
         "featured": { "type": "boolean" },
@@ -296,6 +311,7 @@
         "groupDescription": { "type": "string" },
         "groupAnnouncement": { "type": "string" },
         "groupAvatarData": { "type": "string" },
+        "memberNicknames": { "type": "object" },
         "inviteCode": { "type": "string" },
         "createdBy": { "type": "string" },
         "adminIds": { "type": "array" },
@@ -587,6 +603,11 @@
         "stapayAccountName": { "type": "string" },
         "instructions": { "type": "string" },
         "feeAmountPhp": { "type": "integer" },
+        "blueBadgeRequireFounderUnlock": { "type": "boolean" },
+        "autoUnlockRecognizedWriters": { "type": "boolean" },
+        "minFollowersForBlueBadge": { "type": "integer" },
+        "minPoemsForBlueBadge": { "type": "integer" },
+        "blueBadgeLockReason": { "type": "string" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["instructions", "feeAmountPhp", "updatedAt"]
@@ -708,6 +729,30 @@
     "/payment_config/{docId}": {
       "schema": { "$ref": "#/entities/PaymentConfig" },
       "description": "Official admin payment QR codes and instructions"
+    },
+    "/seasonal_events/{eventId}": {
+      "schema": {
+        "title": "SeasonalEvent",
+        "description": "Founder-managed seasonal celebrations, Philippine holiday overrides, animations, and official greetings",
+        "type": "object",
+        "properties": {
+          "title": { "type": "string" },
+          "eventType": { "type": "string", "enum": ["HOLIDAY", "CELEBRATION", "OVERRIDE"] },
+          "animationKey": { "type": "string" },
+          "dateMonth": { "type": "integer" },
+          "dateDay": { "type": "integer" },
+          "dateYear": { "type": "integer" },
+          "endDay": { "type": "integer" },
+          "greetingMessage": { "type": "string" },
+          "active": { "type": "boolean" },
+          "showBanner": { "type": "boolean" },
+          "createdBy": { "type": "string" },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "updatedAt": { "type": "string", "format": "date-time" }
+        },
+        "required": ["title", "eventType", "animationKey", "dateMonth", "dateDay", "dateYear", "greetingMessage", "active", "showBanner", "createdBy", "createdAt", "updatedAt"]
+      },
+      "description": "Founder-managed calendar celebrations and Philippine holiday overrides"
     }
   }
 }

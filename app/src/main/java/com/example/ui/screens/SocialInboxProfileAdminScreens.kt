@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -42,24 +43,30 @@ import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MarkEmailUnread
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PrivacyTip
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Quiz
+import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SupportAgent
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.AlertDialog
@@ -116,6 +123,7 @@ import com.example.data.APP_SHARE_URL
 import com.example.data.APP_TAGLINE
 import com.example.data.AVATAR_PRESETS
 import com.example.data.AiTaskKind
+import com.example.data.BOOK_COVER_KEYS
 import com.example.data.Book
 import com.example.data.Bookmark
 import com.example.data.COMMUNITY_GUIDELINES
@@ -139,9 +147,11 @@ import com.example.data.VerificationStatus
 import com.example.data.VerifiedBadgeTier
 import com.example.data.badgeTier
 import com.example.data.dateTimeLabel
+import com.example.data.isBirthdayToday
 import com.example.data.isCurrentlyOnline
 import com.example.data.lastSeenLabel
 import com.example.data.relativeTimeLabel
+import com.example.ui.components.BirthdayGreetingCard
 import com.example.ui.components.EditPostDialog
 import com.example.ui.components.PostCard
 import com.example.ui.components.VerifiedBadgeIcon
@@ -163,11 +173,18 @@ fun NotificationsScreen(
     isAdmin: Boolean = false,
     onMarkRead: (String) -> Unit,
     onMarkAllRead: () -> Unit = {},
+    onDeleteNotification: (String) -> Unit = {},
+    onClearAllNotifications: () -> Unit = {},
     onNotificationClick: (NotificationItem) -> Unit = {},
     onBadgeClick: (VerifiedBadgeTier, UserProfile?) -> Unit = { _, _ -> },
-    onRetry: () -> Unit = {}
+    onRetry: () -> Unit = {},
+    disabledCategories: Set<String> = emptySet(),
+    onToggleCategoryPref: (com.example.data.NotificationCategory) -> Unit = {}
 ) {
     var founderNotifChannel by remember { mutableStateOf("NORMAL") }
+    var selectedCategory by remember { mutableStateOf(com.example.data.NotificationCategory.ALL) }
+    var showPrefsDialog by remember { mutableStateOf(false) }
+    var showClearAllConfirm by remember { mutableStateOf(false) }
     val allNotifs = (notificationsState as? UiState.Success)?.data.orEmpty()
     val normalNotifs = remember(allNotifs) {
         allNotifs.filter { it.type != NotificationType.HELP_SUPPORT.name }
@@ -177,37 +194,120 @@ fun NotificationsScreen(
     }
     val hasUnread = allNotifs.any { !it.readStatus }
 
+    if (showClearAllConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearAllConfirm = false },
+            title = { Text("Clear all notifications?") },
+            text = {
+                Text("This removes all ${allNotifs.size} notification alerts from your inbox. Your original posts, comments, books, and messages will NOT be deleted.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showClearAllConfirm = false
+                        onClearAllNotifications()
+                    },
+                    modifier = Modifier.testTag("confirm_clear_all_notifications")
+                ) { Text("Clear All") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearAllConfirm = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showPrefsDialog) {
+        AlertDialog(
+            onDismissRequest = { showPrefsDialog = false },
+            title = { Text("Notification Preferences") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Choose which categories appear in your inbox alerts.", style = MaterialTheme.typography.bodySmall)
+                    com.example.data.NotificationCategory.entries
+                        .filter { it != com.example.data.NotificationCategory.ALL }
+                        .forEach { cat ->
+                            val enabled = cat.name !in disabledCategories
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(cat.label, style = MaterialTheme.typography.bodyMedium)
+                                Switch(
+                                    checked = enabled,
+                                    onCheckedChange = { onToggleCategoryPref(cat) }
+                                )
+                            }
+                        }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showPrefsDialog = false }) { Text("Done") }
+            }
+        )
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Notifications", style = MaterialTheme.typography.headlineMedium)
-                    Text(
-                        text = if (isAdmin) {
-                            "Switch between Normal community alerts and Para sa Tutulungan (Help Inbox)"
-                        } else {
-                            "Tap any alert to open the post, comment, profile, chat, or NGL whisper"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                if (hasUnread) {
-                    TextButton(
-                        onClick = onMarkAllRead,
-                        modifier = Modifier.testTag("mark_all_notifications_read")
+            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Notifications", style = MaterialTheme.typography.headlineMedium)
+                Text(
+                    text = if (isAdmin) {
+                        "Switch between Normal community alerts and Para sa Tutulungan (Help Inbox)"
+                    } else {
+                        "Tap any alert to open it. Deleting alerts never deletes original posts or messages."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (hasUnread || allNotifs.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Default.DoneAll, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Mark all read")
+                        if (hasUnread) {
+                            TextButton(
+                                onClick = onMarkAllRead,
+                                modifier = Modifier.testTag("mark_all_notifications_read")
+                            ) {
+                                Icon(Icons.Default.DoneAll, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Mark all read")
+                            }
+                        }
+                        if (allNotifs.isNotEmpty()) {
+                            TextButton(
+                                onClick = { showClearAllConfirm = true },
+                                modifier = Modifier.testTag("clear_all_notifications_button")
+                            ) {
+                                Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = RosePoetry, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Clear all", color = RosePoetry)
+                            }
+                        }
+                        TextButton(
+                            onClick = { showPrefsDialog = true },
+                            modifier = Modifier.testTag("notification_prefs_button")
+                        ) {
+                            Text("Filters")
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    com.example.data.NotificationCategory.entries.forEach { cat ->
+                        FilterChip(
+                            selected = selectedCategory == cat,
+                            onClick = { selectedCategory = cat },
+                            label = { Text(cat.label) }
+                        )
                     }
                 }
             }
@@ -260,10 +360,24 @@ fun NotificationsScreen(
                 )
             }
             is UiState.Success -> {
-                val itemsList = if (isAdmin) {
+                val baseList = if (isAdmin) {
                     if (founderNotifChannel == "HELP") helpNotifs else normalNotifs
                 } else {
                     allNotifs
+                }
+                val itemsList = baseList.filter { n ->
+                    val cat = com.example.data.NotificationType.fromRaw(n.type).let { t ->
+                        when (t) {
+                            NotificationType.MESSAGE, NotificationType.ANONYMOUS_MESSAGE -> com.example.data.NotificationCategory.MESSAGES
+                            NotificationType.BIRTHDAY -> com.example.data.NotificationCategory.BIRTHDAYS
+                            NotificationType.GROUP_INVITE, NotificationType.GROUP_EVENT, NotificationType.POEM_PERMISSION, NotificationType.COMMUNITY -> com.example.data.NotificationCategory.COMMUNITIES
+                            NotificationType.CHALLENGE, NotificationType.WEEKLY_AWARD -> com.example.data.NotificationCategory.CHALLENGES
+                            NotificationType.EVENT -> com.example.data.NotificationCategory.EVENTS
+                            NotificationType.VERIFICATION, NotificationType.ADMIN_NOTICE, NotificationType.HELP_SUPPORT -> com.example.data.NotificationCategory.OFFICIAL
+                            else -> com.example.data.NotificationCategory.SOCIAL
+                        }
+                    }
+                    cat.name !in disabledCategories && (selectedCategory == com.example.data.NotificationCategory.ALL || cat == selectedCategory)
                 }
                 if (itemsList.isEmpty()) {
                     item {
@@ -424,7 +538,8 @@ fun NotificationsScreen(
                                         Text(
                                             text = "$dateTimeText ($relTimeText)",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.weight(1f)
                                         )
                                         if (!notif.readStatus) {
                                             Box(
@@ -432,6 +547,18 @@ fun NotificationsScreen(
                                                     .size(8.dp)
                                                     .clip(CircleShape)
                                                     .background(LavenderAccent)
+                                            )
+                                            Spacer(Modifier.width(4.dp))
+                                        }
+                                        IconButton(
+                                            onClick = { onDeleteNotification(notif.id) },
+                                            modifier = Modifier.testTag("delete_notification_${notif.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.DeleteOutline,
+                                                contentDescription = "Delete notification",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp)
                                             )
                                         }
                                     }
@@ -459,37 +586,65 @@ fun ProfileScreen(
     appearOnline: Boolean = true,
     onToggleAppearOnline: (Boolean) -> Unit = {},
     onUpdateActivityMood: (String) -> Unit = {},
-    onUpdateProfile: (
-        username: String,
-        displayName: String,
-        nickname: String,
-        gender: String,
-        location: String,
-        bio: String,
-        favCategory: String,
+    onUpdateAvatar: (
         avatarKey: String,
         avatarData: String?,
+        sharePublicPost: Boolean,
+        caption: String
+    ) -> Unit = { _, _, _, _ -> },
+    onUpdateCover: (
         coverTheme: String,
         coverData: String?,
-        publicAccount: Boolean
-    ) -> Unit,
+        sharePublicPost: Boolean,
+        caption: String
+    ) -> Unit = { _, _, _, _ -> },
     onCopyFeedback: () -> Unit = {},
     onReact: (Post, ReactionType) -> Unit = { _, _ -> },
     onCommentClick: (Post) -> Unit = {},
     onBookmarkClick: (Post) -> Unit = {},
     onShareClick: (Post) -> Unit = {},
+    onRepostClick: (Post) -> Unit = {},
     onEditPost: (Post, String, String, String, List<String>) -> Unit = { _, _, _, _, _ -> },
     onChangeVisibility: (Post, String) -> Unit = { _, _ -> },
     onDeletePost: (Post) -> Unit = {},
     onWatchReelClick: () -> Unit = {},
     onOpenBook: (Book) -> Unit = {},
+    onEditBook: (
+        book: Book,
+        title: String,
+        synopsis: String,
+        category: String,
+        coverKey: String,
+        coverData: String?,
+        language: String,
+        genre: String,
+        readingCategory: String,
+        visibility: String
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
+    onDeleteBook: (Book) -> Unit = {},
     onBadgeClick: (VerifiedBadgeTier) -> Unit = {},
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    highlights: List<com.example.data.StoryItem> = emptyList(),
+    onHighlightClick: (com.example.data.StoryItem) -> Unit = {},
+    onOpenCustomize: () -> Unit = {},
+    onOpenAnalytics: () -> Unit = {},
+    onOpenMemories: () -> Unit = {},
+    onOpenCollections: () -> Unit = {},
+    onUpdateProfileMusic: (videoId: String, title: String, artist: String, startSec: Long) -> Unit = { _, _, _, _ -> }
 ) {
-    var showEditSheet by remember { mutableStateOf(false) }
+    var showAvatarDialog by remember { mutableStateOf(false) }
+    var showCoverDialog by remember { mutableStateOf(false) }
+    var showProfileMusicPicker by remember { mutableStateOf(false) }
     var activeTab by remember { mutableStateOf("Works") }
+    var managePostFilter by remember { mutableStateOf("All") }
+    var manageBookFilter by remember { mutableStateOf("All") }
     var readingPost by remember { mutableStateOf<Post?>(null) }
     var editingPost by remember { mutableStateOf<Post?>(null) }
+    var deletingPost by remember { mutableStateOf<Post?>(null) }
+    var editingBook by remember { mutableStateOf<Book?>(null) }
+    var deletingBook by remember { mutableStateOf<Book?>(null) }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
 
     val profile = currentUser ?: UserProfile(displayName = "ANGELRYN Poet", username = "poet")
     val isShownOnline = appearOnline && profile.isCurrentlyOnline()
@@ -501,12 +656,32 @@ fun ProfileScreen(
         else -> Brush.linearGradient(listOf(DeepNavy, Color(0xFF3E2D7D)))
     }
 
+    val filteredWorks = remember(userPosts, managePostFilter) {
+        when (managePostFilter) {
+            "Public" -> userPosts.filter { it.visibility == "PUBLIC" }
+            "Private" -> userPosts.filter { it.visibility == "PRIVATE" }
+            "Photos" -> userPosts.filter { it.mediaType == "IMAGE" }
+            "Videos" -> userPosts.filter { it.postType == PostType.VIDEO.name || it.mediaType == "VIDEO" }
+            "Reposts" -> userPosts.filter { !it.repostedFromPostId.isNullOrBlank() }
+            else -> userPosts
+        }
+    }
+
+    val filteredBooks = remember(userBooks, manageBookFilter) {
+        when (manageBookFilter) {
+            "Public" -> userBooks.filter { it.visibility == "PUBLIC" }
+            "Hidden" -> userBooks.filter { it.visibility != "PUBLIC" }
+            else -> userBooks
+        }
+    }
+
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Facebook-style Cover, Avatar, Intro & Stats Card
+        // Cover, Avatar (tap to change ONLY photo), Manage Posts & Settings Card
         item {
             Card(
                 shape = RoundedCornerShape(24.dp),
@@ -520,7 +695,8 @@ fun ProfileScreen(
                                 .fillMaxWidth()
                                 .height(150.dp)
                                 .background(coverBrush)
-                                .clickable { showEditSheet = true }
+                                .clickable { showCoverDialog = true }
+                                .testTag("profile_cover_area")
                         ) {
                             if (coverBitmap != null) {
                                 Image(
@@ -555,13 +731,15 @@ fun ProfileScreen(
                                 modifier = Modifier
                                     .align(Alignment.BottomEnd)
                                     .padding(12.dp)
-                                    .clickable { showEditSheet = true }
+                                    .minimumInteractiveComponentSize()
+                                    .clickable { showCoverDialog = true }
+                                    .testTag("profile_edit_cover_button")
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.Default.CameraAlt, contentDescription = null, tint = PureWhite, modifier = Modifier.size(14.dp))
+                                    Icon(Icons.Default.CameraAlt, contentDescription = "Change cover photo", tint = PureWhite, modifier = Modifier.size(14.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text("Edit Cover", color = PureWhite, style = MaterialTheme.typography.labelSmall)
                                 }
@@ -571,17 +749,42 @@ fun ProfileScreen(
                         Box(
                             modifier = Modifier
                                 .padding(start = 16.dp, top = 104.dp)
-                                .border(4.dp, MaterialTheme.colorScheme.surface, CircleShape)
-                                .clip(CircleShape)
-                                .clickable { showEditSheet = true }
+                                .size(86.dp)
                         ) {
-                            WriterAvatar(
-                                displayName = profile.displayName,
-                                avatarKey = profile.avatarKey,
-                                avatarData = profile.avatarData,
-                                sizeDp = 86,
-                                isOnline = isShownOnline
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .border(4.dp, MaterialTheme.colorScheme.surface, CircleShape)
+                                    .clip(CircleShape)
+                                    .clickable { showAvatarDialog = true }
+                                    .testTag("profile_change_avatar_button")
+                            ) {
+                                WriterAvatar(
+                                    displayName = profile.displayName,
+                                    avatarKey = profile.avatarKey,
+                                    avatarData = profile.avatarData,
+                                    sizeDp = 86,
+                                    isOnline = isShownOnline
+                                )
+                            }
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primary,
+                                border = BorderStroke(2.dp, MaterialTheme.colorScheme.surface),
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .size(28.dp)
+                                    .clickable { showAvatarDialog = true }
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.CameraAlt,
+                                        contentDescription = "Change profile picture",
+                                        tint = PureWhite,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -635,16 +838,20 @@ fun ProfileScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             OutlinedButton(
-                                onClick = { showEditSheet = true },
+                                onClick = {
+                                    activeTab = "Works"
+                                    managePostFilter = "All"
+                                    scope.launch { listState.animateScrollToItem(5) }
+                                },
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 48.dp)
-                                    .testTag("edit_profile_button")
+                                    .testTag("profile_manage_posts_button")
                             ) {
-                                Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Edit Profile", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                Text("Manage Posts", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                             }
                             Button(
                                 onClick = onOpenSettings,
@@ -665,6 +872,69 @@ fun ProfileScreen(
                             }
                         }
 
+                        if (profile.favoriteQuote.isNotBlank()) {
+                            Spacer(Modifier.height(10.dp))
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = profileThemeColor(profile.profileTheme).copy(alpha = 0.1f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "“${profile.favoriteQuote}”",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+                                    color = profileThemeColor(profile.profileTheme),
+                                    modifier = Modifier.padding(12.dp)
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(10.dp))
+                        com.example.ui.components.ProfileMusicBar(
+                            videoId = profile.profileMusicVideoId,
+                            title = profile.profileMusicTitle,
+                            artist = profile.profileMusicArtist,
+                            startSec = profile.profileMusicStartSec,
+                            isOwner = true,
+                            onEditClick = { showProfileMusicPicker = true },
+                            onRemoveClick = { onUpdateProfileMusic("", "", "", 0L) }
+                        )
+
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(onClick = onOpenCustomize) { Text("Theme & Bio") }
+                            OutlinedButton(onClick = onOpenAnalytics) { Text("Analytics") }
+                            OutlinedButton(onClick = onOpenMemories) { Text("Memories") }
+                            OutlinedButton(onClick = onOpenCollections) { Text("Collections") }
+                        }
+
+                        if (highlights.isNotEmpty()) {
+                            Spacer(Modifier.height(10.dp))
+                            Text("Story Highlights", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                highlights.forEach { h ->
+                                    Surface(
+                                        onClick = { onHighlightClick(h) },
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.secondaryContainer
+                                    ) {
+                                        Text(
+                                            text = h.highlightTitle.ifBlank { "Highlight" },
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                            style = MaterialTheme.typography.labelMedium
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
                         Spacer(Modifier.height(14.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -681,7 +951,17 @@ fun ProfileScreen(
             }
         }
 
-        // Facebook-style Intro Card (Bio, Nickname, Location, Gender)
+        // Birthday celebration banner shown ONLY on the user's actual birthday (Asia/Manila)
+        if (profile.isBirthdayToday()) {
+            item {
+                BirthdayGreetingCard(
+                    celebrant = profile,
+                    isSelf = true
+                )
+            }
+        }
+
+        // Read-only Intro Card (details edited inside Settings)
         item {
             Card(
                 shape = RoundedCornerShape(18.dp),
@@ -695,12 +975,15 @@ fun ProfileScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("Intro", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        TextButton(onClick = { showEditSheet = true }) {
-                            Text("Edit Details")
+                        TextButton(
+                            onClick = onOpenSettings,
+                            modifier = Modifier.testTag("profile_edit_in_settings_button")
+                        ) {
+                            Text("Edit in Settings")
                         }
                     }
                     Text(
-                        text = profile.bio.ifBlank { "Add a short bio to introduce yourself to fellow poets." },
+                        text = profile.bio.ifBlank { "Add your bio inside Settings → Edit Profile & Bio Details." },
                         style = MaterialTheme.typography.bodyMedium,
                         color = if (profile.bio.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
                     )
@@ -712,11 +995,11 @@ fun ProfileScreen(
                     }
                     ProfileIntroRow(
                         icon = Icons.Default.LocationOn,
-                        label = if (profile.location.isNotBlank()) "Lives in ${profile.location}" else "Location not set (tap Edit Details)"
+                        label = if (profile.location.isNotBlank()) "Lives in ${profile.location}" else "Location not set (edit in Settings)"
                     )
                     ProfileIntroRow(
                         icon = Icons.Default.Person,
-                        label = if (profile.gender.isNotBlank()) "Gender: ${profile.gender}" else "Gender not set (tap Edit Details)"
+                        label = if (profile.gender.isNotBlank()) "Gender: ${profile.gender}" else "Gender not set (edit in Settings)"
                     )
                     ProfileIntroRow(
                         icon = Icons.Default.AutoAwesome,
@@ -821,75 +1104,296 @@ fun ProfileScreen(
             }
         }
 
-        // Portfolio Tabs
+        // Portfolio Tabs: Manage Works (Posts/Photos/Videos/Reposts), My Library (Books), Bookmarks
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Works (${userPosts.size})", "Books (${userBooks.size})", "Bookmarks (${bookmarks.size})").forEach { label ->
-                    val key = label.substringBefore(" ")
-                    FilterChip(
-                        selected = activeTab == key,
-                        onClick = { activeTab = key },
-                        label = { Text(label) }
-                    )
-                }
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = activeTab == "Works",
+                    onClick = { activeTab = "Works" },
+                    label = { Text("Manage Works (${userPosts.size})") },
+                    modifier = Modifier.testTag("profile_tab_works")
+                )
+                FilterChip(
+                    selected = activeTab == "Books",
+                    onClick = { activeTab = "Books" },
+                    label = { Text("My Library (${userBooks.size})") },
+                    modifier = Modifier.testTag("profile_tab_library")
+                )
+                FilterChip(
+                    selected = activeTab == "Bookmarks",
+                    onClick = { activeTab = "Bookmarks" },
+                    label = { Text("Bookmarks (${bookmarks.size})") },
+                    modifier = Modifier.testTag("profile_tab_bookmarks")
+                )
             }
         }
 
         when (activeTab) {
             "Works" -> {
-                if (userPosts.isEmpty()) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Filter & Manage Posts, Photos, Videos & Reposts",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            val workFilters = listOf(
+                                "All" to userPosts.size,
+                                "Public" to userPosts.count { it.visibility == "PUBLIC" },
+                                "Private" to userPosts.count { it.visibility == "PRIVATE" },
+                                "Photos" to userPosts.count { it.mediaType == "IMAGE" },
+                                "Videos" to userPosts.count { it.postType == PostType.VIDEO.name || it.mediaType == "VIDEO" },
+                                "Reposts" to userPosts.count { !it.repostedFromPostId.isNullOrBlank() }
+                            )
+                            workFilters.forEach { (key, count) ->
+                                FilterChip(
+                                    selected = managePostFilter == key,
+                                    onClick = { managePostFilter = key },
+                                    label = { Text("$key ($count)") }
+                                )
+                            }
+                        }
+                    }
+                }
+                if (filteredWorks.isEmpty()) {
                     item {
                         EmptyLiteraryState(
-                            title = "No published works yet",
-                            subtitle = "Your public and private poems, quote cards, photos, and reels will appear here with Edit, Privacy & Delete controls."
+                            title = if (userPosts.isEmpty()) "No published works yet" else "No items match $managePostFilter",
+                            subtitle = "Your public and private poems, quote cards, photos, videos, and reposts can all be managed here."
                         )
                     }
                 } else {
-                    items(userPosts, key = { "my_${it.id}" }) { p ->
-                        PostCard(
-                            post = p,
-                            currentUserId = profile.userId,
-                            userReaction = likedPosts[p.id],
-                            isBookmarked = bookmarks.any { it.postId == p.id },
-                            isFollowingAuthor = false,
-                            isAuthorOnline = isShownOnline,
-                            authorAvatarData = profile.avatarData,
-                            authorBadgeTier = profile.badgeTier(),
-                            onBadgeClick = { tier -> onBadgeClick(tier) },
-                            onAuthorClick = {},
-                            onCopyText = onCopyFeedback,
-                            onReact = { r -> onReact(p, r) },
-                            onCommentClick = { onCommentClick(p) },
-                            onBookmarkClick = { onBookmarkClick(p) },
-                            onShareClick = { onShareClick(p) },
-                            onReportClick = {},
-                            onEditClick = { editingPost = p },
-                            onDeleteClick = { onDeletePost(p) },
-                            onChangeVisibility = { vis -> onChangeVisibility(p, vis) },
-                            onReadFullClick = { readingPost = p },
-                            onWatchReelClick = if (p.postType == PostType.VIDEO.name || p.mediaType == "VIDEO") ({ onWatchReelClick() }) else null
-                        )
+                    items(filteredWorks, key = { "my_${it.id}" }) { p ->
+                        val isPriv = p.visibility == "PRIVATE"
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            PostCard(
+                                post = p,
+                                currentUserId = profile.userId,
+                                userReaction = likedPosts[p.id],
+                                isBookmarked = bookmarks.any { it.postId == p.id },
+                                isFollowingAuthor = false,
+                                isAuthorOnline = isShownOnline,
+                                authorAvatarData = profile.avatarData,
+                                authorBadgeTier = profile.badgeTier(),
+                                onBadgeClick = { tier -> onBadgeClick(tier) },
+                                onAuthorClick = {},
+                                onCopyText = onCopyFeedback,
+                                onReact = { r -> onReact(p, r) },
+                                onCommentClick = { onCommentClick(p) },
+                                onBookmarkClick = { onBookmarkClick(p) },
+                                onShareClick = { onShareClick(p) },
+                                onRepostClick = { onRepostClick(p) },
+                                onReportClick = {},
+                                onEditClick = { editingPost = p },
+                                onDeleteClick = { onDeletePost(p) },
+                                onChangeVisibility = { vis -> onChangeVisibility(p, vis) },
+                                onReadFullClick = { readingPost = p },
+                                onWatchReelClick = if (p.postType == PostType.VIDEO.name || p.mediaType == "VIDEO") ({ onWatchReelClick() }) else null
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    AssistChip(
+                                        onClick = { onChangeVisibility(p, if (isPriv) "PUBLIC" else "PRIVATE") },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = if (isPriv) Icons.Default.Public else Icons.Default.Lock,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        },
+                                        label = { Text(if (isPriv) "Make Public" else "Make Private") },
+                                        modifier = Modifier.testTag("manage_vis_${p.id}")
+                                    )
+                                    AssistChip(
+                                        onClick = { editingPost = p },
+                                        leadingIcon = {
+                                            Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        },
+                                        label = { Text("Edit") },
+                                        modifier = Modifier.testTag("manage_edit_${p.id}")
+                                    )
+                                    AssistChip(
+                                        onClick = { onRepostClick(p) },
+                                        leadingIcon = {
+                                            Icon(Icons.Default.Repeat, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        },
+                                        label = { Text("Repost") },
+                                        modifier = Modifier.testTag("manage_repost_${p.id}")
+                                    )
+                                    AssistChip(
+                                        onClick = { deletingPost = p },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Default.DeleteOutline,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        },
+                                        label = { Text("Delete", color = MaterialTheme.colorScheme.error) },
+                                        modifier = Modifier.testTag("manage_delete_${p.id}")
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
             "Books" -> {
-                if (userBooks.isEmpty()) {
-                    item { Text("No published books yet.", style = MaterialTheme.typography.bodySmall) }
-                } else {
-                    items(userBooks, key = { "myb_${it.id}" }) { b ->
-                        Card(
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onOpenBook(b) }
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Manage & Edit Your Personal Library",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Column(modifier = Modifier.padding(14.dp)) {
-                                Text(b.title, style = MaterialTheme.typography.titleMedium)
-                                Text(
-                                    text = "${b.category} • ${b.chapterCount} Chapters • ★ ${"%.1f".format(b.averageRating)}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = LavenderAccent
+                            listOf(
+                                "All" to userBooks.size,
+                                "Public" to userBooks.count { it.visibility == "PUBLIC" },
+                                "Hidden" to userBooks.count { it.visibility != "PUBLIC" }
+                            ).forEach { (key, count) ->
+                                FilterChip(
+                                    selected = manageBookFilter == key,
+                                    onClick = { manageBookFilter = key },
+                                    label = { Text("$key ($count)") }
                                 )
+                            }
+                        }
+                    }
+                }
+                if (filteredBooks.isEmpty()) {
+                    item {
+                        EmptyLiteraryState(
+                            title = if (userBooks.isEmpty()) "No books in your library yet" else "No $manageBookFilter books",
+                            subtitle = "Books you publish appear here with full Edit, Cover, Visibility & Delete controls."
+                        )
+                    }
+                } else {
+                    items(filteredBooks, key = { "myb_${it.id}" }) { b ->
+                        val bookCoverBmp = MediaUtils.rememberBase64Bitmap(b.coverData)
+                        val isHidden = b.visibility != "PUBLIC"
+                        Card(
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onOpenBook(b) },
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(width = 56.dp, height = 76.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(DeepNavy),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (bookCoverBmp != null) {
+                                            Image(
+                                                bitmap = bookCoverBmp.asImageBitmap(),
+                                                contentDescription = b.title,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        } else {
+                                            Icon(Icons.Default.MenuBook, contentDescription = null, tint = LavenderAccent)
+                                        }
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = b.title,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = if (isHidden) MaterialTheme.colorScheme.surfaceVariant else EmeraldSuccess.copy(alpha = 0.16f)
+                                            ) {
+                                                Text(
+                                                    text = if (isHidden) "Hidden" else "Public",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (isHidden) MaterialTheme.colorScheme.onSurfaceVariant else EmeraldSuccess,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = "${b.category} • ${b.language} • ${b.chapterCount} Chapters • ★ ${"%.1f".format(b.averageRating)}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = LavenderAccent
+                                        )
+                                        Text(
+                                            text = b.synopsis,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    AssistChip(
+                                        onClick = { onOpenBook(b) },
+                                        leadingIcon = { Icon(Icons.Default.MenuBook, null, Modifier.size(15.dp)) },
+                                        label = { Text("Open & Add Chapter") }
+                                    )
+                                    AssistChip(
+                                        onClick = { editingBook = b },
+                                        leadingIcon = { Icon(Icons.Default.Edit, null, Modifier.size(15.dp)) },
+                                        label = { Text("Edit Library") },
+                                        modifier = Modifier.testTag("edit_book_button_${b.id}")
+                                    )
+                                    AssistChip(
+                                        onClick = { deletingBook = b },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Default.DeleteOutline,
+                                                null,
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        },
+                                        label = { Text("Delete", color = MaterialTheme.colorScheme.error) },
+                                        modifier = Modifier.testTag("delete_book_button_${b.id}")
+                                    )
+                                }
                             }
                         }
                     }
@@ -928,14 +1432,89 @@ fun ProfileScreen(
         )
     }
 
-    if (showEditSheet) {
-        EditProfileDialog(
-            profile = profile,
+    deletingPost?.let { post ->
+        AlertDialog(
+            onDismissRequest = { deletingPost = null },
+            title = { Text("Delete Post?") },
+            text = { Text("Delete \"${post.title.ifBlank { "this post" }}\" permanently?") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeletePost(post)
+                        deletingPost = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingPost = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    editingBook?.let { book ->
+        EditBookDialog(
+            book = book,
             categories = categories,
-            onDismiss = { showEditSheet = false },
-            onSave = { username, display, nick, gender, loc, bio, cat, avatarKey, avatarData, coverTheme, coverData, isPublic ->
-                onUpdateProfile(username, display, nick, gender, loc, bio, cat, avatarKey, avatarData, coverTheme, coverData, isPublic)
-                showEditSheet = false
+            onDismiss = { editingBook = null },
+            onSave = { title, synopsis, category, coverKey, coverData, language, genre, readingCategory, visibility ->
+                onEditBook(book, title, synopsis, category, coverKey, coverData, language, genre, readingCategory, visibility)
+                editingBook = null
+            }
+        )
+    }
+
+    deletingBook?.let { book ->
+        AlertDialog(
+            onDismissRequest = { deletingBook = null },
+            title = { Text("Delete Book from Library?") },
+            text = { Text("Permanently remove \"${book.title}\" from your Digital Bookshelf?") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteBook(book)
+                        deletingBook = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingBook = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showAvatarDialog) {
+        ChangeProfilePictureDialog(
+            profile = profile,
+            onDismiss = { showAvatarDialog = false },
+            onSave = { avatarKey, avatarData, sharePublicPost, caption ->
+                onUpdateAvatar(avatarKey, avatarData, sharePublicPost, caption)
+                showAvatarDialog = false
+            }
+        )
+    }
+
+    if (showCoverDialog) {
+        ChangeCoverPhotoDialog(
+            profile = profile,
+            onDismiss = { showCoverDialog = false },
+            onSave = { coverTheme, coverData, sharePublicPost, caption ->
+                onUpdateCover(coverTheme, coverData, sharePublicPost, caption)
+                showCoverDialog = false
+            }
+        )
+    }
+
+    if (showProfileMusicPicker) {
+        com.example.ui.components.YouTubeMusicPickerDialog(
+            title = "Profile Music (YouTube)",
+            showStartTimeTrim = true,
+            initialSelectedVideoId = profile.profileMusicVideoId,
+            onDismiss = { showProfileMusicPicker = false },
+            onSelectTrack = { track, startSec ->
+                onUpdateProfileMusic(track.videoId, track.title, track.artist, startSec)
+                showProfileMusicPicker = false
             }
         )
     }
@@ -966,84 +1545,347 @@ private fun StatPill(label: String, value: String) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun EditProfileDialog(
+private fun ChangeProfilePictureDialog(
     profile: UserProfile,
-    categories: List<String>,
     onDismiss: () -> Unit,
     onSave: (
-        username: String,
-        displayName: String,
-        nickname: String,
-        gender: String,
-        location: String,
-        bio: String,
-        favCategory: String,
         avatarKey: String,
         avatarData: String?,
-        coverTheme: String,
-        coverData: String?,
-        publicAccount: Boolean
+        sharePublicPost: Boolean,
+        caption: String
     ) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var username by remember { mutableStateOf(profile.username) }
-    var displayName by remember { mutableStateOf(profile.displayName) }
-    var nickname by remember { mutableStateOf(profile.nickname) }
-    var gender by remember { mutableStateOf(profile.gender) }
-    var location by remember { mutableStateOf(profile.location) }
-    var bio by remember { mutableStateOf(profile.bio) }
-    var favCat by remember { mutableStateOf(profile.favoriteCategory) }
-    var avatarKey by remember { mutableStateOf(profile.avatarKey) }
-    var avatarData by remember { mutableStateOf(profile.avatarData) }
-    var coverTheme by remember { mutableStateOf(profile.coverTheme) }
-    var coverData by remember { mutableStateOf(profile.coverData) }
-    var publicAccount by remember { mutableStateOf(profile.publicAccount) }
+    var avatarKey by remember(profile.userId) { mutableStateOf(profile.avatarKey) }
+    var avatarData by remember(profile.userId) { mutableStateOf(profile.avatarData) }
+    var sharePublicPost by remember { mutableStateOf(true) }
+    var caption by remember { mutableStateOf("") }
 
     val avatarPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         if (uri != null) {
             scope.launch {
-                avatarData = MediaUtils.uriToCompressedBase64(context, uri, maxDim = 320, quality = 70)
-            }
-        }
-    }
-
-    val coverPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri: Uri? ->
-        if (uri != null) {
-            scope.launch {
-                coverData = MediaUtils.uriToCompressedBase64(context, uri, maxDim = 720, quality = 72)
+                avatarData = MediaUtils.uriToCompressedBase64(context, uri, maxDim = 360, quality = 72)
             }
         }
     }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Edit Profile & Intro Details") },
+        title = { Text("Change Profile Picture") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                WriterAvatar(
+                    displayName = profile.displayName,
+                    avatarKey = avatarKey,
+                    avatarData = avatarData,
+                    sizeDp = 90,
+                    isOnline = profile.isCurrentlyOnline()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = {
+                            avatarPicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("pick_avatar_photo_button")
+                    ) {
+                        Text(if (!avatarData.isNullOrBlank()) "Choose New Photo" else "Choose Photo")
+                    }
+                    if (!avatarData.isNullOrBlank()) {
+                        OutlinedButton(onClick = { avatarData = "" }) {
+                            Text("Remove")
+                        }
+                    }
+                }
+
+                Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Avatar Style Preset", style = MaterialTheme.typography.labelMedium)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        AVATAR_PRESETS.forEach { (k, label) ->
+                            FilterChip(selected = avatarKey == k, onClick = { avatarKey = k }, label = { Text(label) })
+                        }
+                    }
+                }
+
+                if (!avatarData.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Share as Public Post", style = MaterialTheme.typography.labelLarge)
+                                    Text(
+                                        "Post this new profile picture to the Home Feed & Profile",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = sharePublicPost,
+                                    onCheckedChange = { sharePublicPost = it },
+                                    modifier = Modifier.testTag("share_avatar_post_switch")
+                                )
+                            }
+                            if (sharePublicPost) {
+                                OutlinedTextField(
+                                    value = caption,
+                                    onValueChange = { if (it.length <= 240) caption = it },
+                                    label = { Text("Caption (optional)") },
+                                    placeholder = { Text("Say something about your new profile photo...") },
+                                    maxLines = 3,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(avatarKey, avatarData, sharePublicPost, caption) },
+                modifier = Modifier.testTag("save_avatar_only_button")
+            ) {
+                Text("Save Picture")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+@Composable
+private fun ChangeCoverPhotoDialog(
+    profile: UserProfile,
+    onDismiss: () -> Unit,
+    onSave: (
+        coverTheme: String,
+        coverData: String?,
+        sharePublicPost: Boolean,
+        caption: String
+    ) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var coverTheme by remember(profile.userId) { mutableStateOf(profile.coverTheme) }
+    var coverData by remember(profile.userId) { mutableStateOf(profile.coverData) }
+    var sharePublicPost by remember { mutableStateOf(true) }
+    var caption by remember { mutableStateOf("") }
+
+    val coverPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                coverData = MediaUtils.uriToCompressedBase64(context, uri, maxDim = 760, quality = 72)
+            }
+        }
+    }
+
+    val previewBrush = when (coverTheme) {
+        "royal_navy" -> Brush.linearGradient(listOf(DeepNavy, Color(0xFF1F4280)))
+        "sampaguita_dawn" -> Brush.linearGradient(listOf(Color(0xFF282056), Color(0xFF8C6BB1)))
+        "botanical_ink" -> Brush.linearGradient(listOf(Color(0xFF102A3A), DeepNavy))
+        else -> Brush.linearGradient(listOf(DeepNavy, Color(0xFF3E2D7D)))
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Change Cover Photo") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                val coverBmp = MediaUtils.rememberBase64Bitmap(coverData)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(110.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(previewBrush),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (coverBmp != null) {
+                        Image(
+                            bitmap = coverBmp.asImageBitmap(),
+                            contentDescription = "Cover preview",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Text(
+                            text = COVER_THEMES.firstOrNull { it.first == coverTheme }?.second ?: "Cover Theme",
+                            color = PureWhite,
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = {
+                            coverPicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("pick_cover_photo_button")
+                    ) {
+                        Text(if (!coverData.isNullOrBlank()) "Choose New Cover" else "Choose Cover Photo")
+                    }
+                    if (!coverData.isNullOrBlank()) {
+                        OutlinedButton(onClick = { coverData = "" }) { Text("Remove") }
+                    }
+                }
+
+                Text("Cover Theme Backdrop", style = MaterialTheme.typography.labelMedium)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    COVER_THEMES.forEach { (k, label) ->
+                        FilterChip(selected = coverTheme == k, onClick = { coverTheme = k }, label = { Text(label) })
+                    }
+                }
+
+                if (!coverData.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Share as Public Post", style = MaterialTheme.typography.labelLarge)
+                                    Text(
+                                        "Post this new cover photo to the Home Feed & Profile",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = sharePublicPost,
+                                    onCheckedChange = { sharePublicPost = it },
+                                    modifier = Modifier.testTag("share_cover_post_switch")
+                                )
+                            }
+                            if (sharePublicPost) {
+                                OutlinedTextField(
+                                    value = caption,
+                                    onValueChange = { if (it.length <= 240) caption = it },
+                                    label = { Text("Caption (optional)") },
+                                    placeholder = { Text("Say something about your new cover photo...") },
+                                    maxLines = 3,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(coverTheme, coverData, sharePublicPost, caption) },
+                modifier = Modifier.testTag("save_cover_only_button")
+            ) {
+                Text("Save Cover")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+@Composable
+private fun EditBookDialog(
+    book: Book,
+    categories: List<String>,
+    onDismiss: () -> Unit,
+    onSave: (
+        title: String,
+        synopsis: String,
+        category: String,
+        coverKey: String,
+        coverData: String?,
+        language: String,
+        genre: String,
+        readingCategory: String,
+        visibility: String
+    ) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var title by remember(book.id) { mutableStateOf(book.title) }
+    var synopsis by remember(book.id) { mutableStateOf(book.synopsis) }
+    var category by remember(book.id) { mutableStateOf(book.category) }
+    var coverKey by remember(book.id) { mutableStateOf(book.coverKey) }
+    var coverData by remember(book.id) { mutableStateOf(book.coverData) }
+    var language by remember(book.id) { mutableStateOf(book.language) }
+    var genre by remember(book.id) { mutableStateOf(book.genre) }
+    var readingCategory by remember(book.id) { mutableStateOf(book.readingCategory) }
+    var visibility by remember(book.id) { mutableStateOf(book.visibility) }
+
+    val coverPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                coverData = MediaUtils.uriToCompressedBase64(context, uri, maxDim = 680, quality = 70)
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Edit Library Book") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                val coverBmp = MediaUtils.rememberBase64Bitmap(coverData)
-                if (coverBmp != null) {
+                val bmp = MediaUtils.rememberBase64Bitmap(coverData)
+                if (bmp != null) {
                     Image(
-                        bitmap = coverBmp.asImageBitmap(),
-                        contentDescription = "Cover preview",
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = "Book cover preview",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(82.dp)
+                            .height(100.dp)
                             .clip(RoundedCornerShape(10.dp))
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     OutlinedButton(
                         onClick = {
                             coverPicker.launch(
@@ -1052,136 +1894,88 @@ private fun EditProfileDialog(
                         },
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text(if (coverData != null) "Change Cover" else "Upload Cover Photo")
+                        Text(if (!coverData.isNullOrBlank()) "Change Cover" else "Upload Book Cover")
                     }
-                    if (coverData != null) {
-                        TextButton(onClick = { coverData = null }) { Text("Clear") }
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                    OutlinedButton(
-                        onClick = {
-                            avatarPicker.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(if (avatarData != null) "Change Photo" else "Upload Profile Pic")
-                    }
-                    if (avatarData != null) {
-                        TextButton(onClick = { avatarData = null }) { Text("Clear") }
-                    }
-                }
-
-                OutlinedTextField(
-                    value = displayName,
-                    onValueChange = { displayName = it },
-                    label = { Text("Display Name") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = nickname,
-                    onValueChange = { if (it.length <= 50) nickname = it },
-                    label = { Text("Nickname (e.g. Jay / Makata)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("edit_nickname_input")
-                )
-                OutlinedTextField(
-                    value = username,
-                    onValueChange = { username = it },
-                    label = { Text("Username") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = location,
-                    onValueChange = { if (it.length <= 80) location = it },
-                    label = { Text("Location (City, Country)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("edit_location_input")
-                )
-                Text("Gender", style = MaterialTheme.typography.labelMedium)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    listOf("Male", "Female", "Non-binary", "Prefer not to say").forEach { g ->
-                        FilterChip(
-                            selected = gender == g,
-                            onClick = { gender = g },
-                            label = { Text(g) }
-                        )
+                    if (!coverData.isNullOrBlank()) {
+                        TextButton(onClick = { coverData = "" }) { Text("Clear") }
                     }
                 }
                 OutlinedTextField(
-                    value = gender,
-                    onValueChange = { if (it.length <= 40) gender = it },
-                    label = { Text("Custom Gender (optional)") },
+                    value = title,
+                    onValueChange = { if (it.length <= 160) title = it },
+                    label = { Text("Book Title") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("edit_gender_input")
+                    modifier = Modifier.fillMaxWidth().testTag("edit_book_title_input")
                 )
                 OutlinedTextField(
-                    value = bio,
-                    onValueChange = { bio = it },
-                    label = { Text("Biography") },
+                    value = synopsis,
+                    onValueChange = { if (it.length <= 2000) synopsis = it },
+                    label = { Text("Synopsis / Description") },
                     maxLines = 4,
-                    modifier = Modifier.fillMaxWidth().testTag("edit_bio_input")
+                    modifier = Modifier.fillMaxWidth().testTag("edit_book_synopsis_input")
                 )
-
-                Text("Favorite Poetry Category", style = MaterialTheme.typography.labelMedium)
-                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    categories.forEach { cat ->
-                        FilterChip(selected = favCat == cat, onClick = { favCat = cat }, label = { Text(cat) })
-                    }
-                }
-
-                Text("Avatar Style", style = MaterialTheme.typography.labelMedium)
-                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    AVATAR_PRESETS.forEach { (k, label) ->
-                        FilterChip(selected = avatarKey == k, onClick = { avatarKey = k }, label = { Text(label) })
-                    }
-                }
-
-                Text("Cover Theme", style = MaterialTheme.typography.labelMedium)
-                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    COVER_THEMES.forEach { (k, label) ->
-                        FilterChip(selected = coverTheme == k, onClick = { coverTheme = k }, label = { Text(label) })
-                    }
-                }
-
+                OutlinedTextField(
+                    value = language,
+                    onValueChange = { if (it.length <= 60) language = it },
+                    label = { Text("Language") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = genre,
+                    onValueChange = { if (it.length <= 60) genre = it },
+                    label = { Text("Genre") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text("Category", style = MaterialTheme.typography.labelMedium)
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text("Public Discoverable Profile", style = MaterialTheme.typography.bodySmall)
-                    Switch(checked = publicAccount, onCheckedChange = { publicAccount = it })
+                    categories.forEach { cat ->
+                        FilterChip(selected = category == cat, onClick = {
+                            category = cat
+                            readingCategory = cat
+                        }, label = { Text(cat) })
+                    }
+                }
+                Text("Cover Theme Style", style = MaterialTheme.typography.labelMedium)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    BOOK_COVER_KEYS.forEach { (k, label) ->
+                        FilterChip(selected = coverKey == k, onClick = { coverKey = k }, label = { Text(label) })
+                    }
+                }
+                Text("Visibility", style = MaterialTheme.typography.labelMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = visibility == "PUBLIC",
+                        onClick = { visibility = "PUBLIC" },
+                        leadingIcon = { Icon(Icons.Default.Public, null, Modifier.size(15.dp)) },
+                        label = { Text("Public Bookshelf") }
+                    )
+                    FilterChip(
+                        selected = visibility != "PUBLIC",
+                        onClick = { visibility = "HIDDEN" },
+                        leadingIcon = { Icon(Icons.Default.Lock, null, Modifier.size(15.dp)) },
+                        label = { Text("Hidden (Only Me)") }
+                    )
                 }
             }
         },
         confirmButton = {
             Button(
                 onClick = {
-                    onSave(
-                        username,
-                        displayName,
-                        nickname.trim(),
-                        gender.trim(),
-                        location.trim(),
-                        bio,
-                        favCat,
-                        avatarKey,
-                        avatarData,
-                        coverTheme,
-                        coverData,
-                        publicAccount
-                    )
+                    onSave(title, synopsis, category, coverKey, coverData, language, genre, readingCategory, visibility)
                 },
-                enabled = displayName.isNotBlank() && username.trim().length >= 2,
-                modifier = Modifier.testTag("save_profile_button")
-            ) { Text("Save") }
+                enabled = title.trim().isNotEmpty() && synopsis.trim().isNotEmpty(),
+                modifier = Modifier.testTag("save_edited_book_button")
+            ) {
+                Text("Save Library Changes")
+            }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
@@ -1211,6 +2005,7 @@ fun WriterPortfolioDialog(
     onCommentClick: (Post) -> Unit = {},
     onBookmarkClick: (Post) -> Unit = {},
     onSharePost: (Post) -> Unit = {},
+    onRepostPost: (Post) -> Unit = {},
     onReportPost: (Post) -> Unit = {},
     onCopyFeedback: () -> Unit = {},
     onWatchReel: () -> Unit = {},
@@ -1428,6 +2223,16 @@ fun WriterPortfolioDialog(
                                         }
                                     }
 
+                                    if (writer.profileMusicVideoId.isNotBlank()) {
+                                        com.example.ui.components.ProfileMusicBar(
+                                            videoId = writer.profileMusicVideoId,
+                                            title = writer.profileMusicTitle,
+                                            artist = writer.profileMusicArtist,
+                                            startSec = writer.profileMusicStartSec,
+                                            isOwner = false
+                                        )
+                                    }
+
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Button(
                                             onClick = onToggleFollow,
@@ -1579,6 +2384,7 @@ fun WriterPortfolioDialog(
                                         onCommentClick = { onCommentClick(p) },
                                         onBookmarkClick = { onBookmarkClick(p) },
                                         onShareClick = { onSharePost(p) },
+                                        onRepostClick = { onRepostPost(p) },
                                         onReportClick = { onReportPost(p) },
                                         onReadFullClick = { expandedPost = p },
                                         onWatchReelClick = if (p.postType == PostType.VIDEO.name || p.mediaType == "VIDEO") ({ onWatchReel() }) else null

@@ -28,18 +28,25 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.Event
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FormatQuote
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.GroupWork
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.MarkEmailUnread
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.WorkspacePremium
@@ -85,6 +92,7 @@ import com.example.data.VerifiedBadgeTier
 import com.example.data.badgeTier
 import com.example.ui.components.VerifiedBadgeIcon
 import com.example.ui.components.WriterAvatar
+import com.example.ui.theme.DeepNavy
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.LavenderAccent
 import com.example.ui.theme.LiteraryGold
@@ -131,7 +139,11 @@ fun GlobalSearchDialog(
     onOpenBook: (Book) -> Unit,
     onOpenGroup: (Conversation) -> Unit,
     onOpenReel: () -> Unit,
-    onBadgeClick: (VerifiedBadgeTier, UserProfile) -> Unit
+    onBadgeClick: (VerifiedBadgeTier, UserProfile) -> Unit,
+    voicePosts: List<com.example.data.VoicePost> = emptyList(),
+    events: List<com.example.data.LiteraryEvent> = emptyList(),
+    onOpenVoice: () -> Unit = {},
+    onOpenEvents: () -> Unit = {}
 ) {
     var query by remember { mutableStateOf("") }
     var activeScope by remember { mutableStateOf("All") }
@@ -198,6 +210,40 @@ fun GlobalSearchDialog(
             .take(if (q.isEmpty()) 4 else 15)
     }
 
+    val matchingVideos = remember(matchingPosts) {
+        matchingPosts.filter { it.postType == PostType.VIDEO.name || it.mediaType == "VIDEO" }
+    }
+
+    val trendingTags = remember(posts) {
+        posts.flatMap { it.hashtags }
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .groupingBy { it }
+            .eachCount()
+            .entries
+            .sortedByDescending { it.value }
+            .take(10)
+            .map { it.key to it.value }
+    }
+
+    val matchingVoice = remember(voicePosts, q) {
+        voicePosts.filter { v ->
+            q.isEmpty() ||
+                v.title.lowercase().contains(q) ||
+                v.authorName.lowercase().contains(q) ||
+                v.category.lowercase().contains(q)
+        }.take(if (q.isEmpty()) 4 else 15)
+    }
+
+    val matchingEvents = remember(events, q) {
+        events.filter { e ->
+            q.isEmpty() ||
+                e.title.lowercase().contains(q) ||
+                e.eventType.lowercase().contains(q) ||
+                e.organizerName.lowercase().contains(q)
+        }.take(if (q.isEmpty()) 4 else 15)
+    }
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
@@ -252,7 +298,7 @@ fun GlobalSearchDialog(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            listOf("All", "People", "Posts", "Books", "Circles").forEach { scope ->
+                            listOf("All", "People", "Posts", "Books", "Circles", "Videos", "Hashtags", "Voice", "Events").forEach { scope ->
                                 FilterChip(
                                     selected = activeScope == scope,
                                     onClick = { activeScope = scope },
@@ -268,6 +314,81 @@ fun GlobalSearchDialog(
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    if ((activeScope == "All" || activeScope == "Hashtags") && trendingTags.isNotEmpty()) {
+                        item(key = "gs_trending_tags") {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = "Trending Hashtags & Suggestions",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                                Row(
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    trendingTags.forEach { (tag, count) ->
+                                        FilterChip(
+                                            selected = q == tag.lowercase(),
+                                            onClick = { query = tag; activeScope = "Posts" },
+                                            label = { Text("$tag ($count)") }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (activeScope == "Videos") {
+                        item {
+                            Text("Videos & Reels (${matchingVideos.size})", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.secondary)
+                        }
+                        if (matchingVideos.isEmpty()) {
+                            item { Text("No video posts matched.", style = MaterialTheme.typography.bodySmall) }
+                        } else {
+                            items(matchingVideos, key = { "gs_vid_${it.id}" }) { vid ->
+                                Card(
+                                    modifier = Modifier.fillMaxWidth().clickable { onDismiss(); onOpenReel() },
+                                    shape = RoundedCornerShape(14.dp)
+                                ) {
+                                    Column(Modifier.padding(12.dp)) {
+                                        Text(vid.title.ifBlank { "Literary Reel" }, style = MaterialTheme.typography.titleSmall)
+                                        Text("by ${vid.authorName}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (activeScope == "Voice") {
+                        item {
+                            Text("ANGELRYN Voice (${matchingVoice.size})", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.secondary)
+                        }
+                        items(matchingVoice, key = { "gs_voice_${it.id}" }) { v ->
+                            Card(
+                                modifier = Modifier.fillMaxWidth().clickable { onDismiss(); onOpenVoice() },
+                                shape = RoundedCornerShape(14.dp)
+                            ) {
+                                Column(Modifier.padding(12.dp)) {
+                                    Text(v.title, style = MaterialTheme.typography.titleSmall)
+                                    Text("${v.category} • by ${v.authorName}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                    if (activeScope == "Events") {
+                        item {
+                            Text("Literary Events (${matchingEvents.size})", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.secondary)
+                        }
+                        items(matchingEvents, key = { "gs_ev_${it.id}" }) { ev ->
+                            Card(
+                                modifier = Modifier.fillMaxWidth().clickable { onDismiss(); onOpenEvents() },
+                                shape = RoundedCornerShape(14.dp)
+                            ) {
+                                Column(Modifier.padding(12.dp)) {
+                                    Text(ev.title, style = MaterialTheme.typography.titleSmall)
+                                    Text("${ev.eventType} • ${ev.dateLabel}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
                     if (activeScope == "All" || activeScope == "People") {
                         item {
                             Text(
@@ -556,11 +677,25 @@ fun AngelrynHubBottomSheet(
     onOpenChallenges: () -> Unit,
     onOpenVerification: () -> Unit,
     onOpenFounderStory: () -> Unit,
-    onOpenAdminPanel: () -> Unit
+    onOpenAdminPanel: () -> Unit,
+    onOpenVoice: () -> Unit = {},
+    onOpenCollab: () -> Unit = {},
+    onOpenEvents: () -> Unit = {},
+    onOpenCollections: () -> Unit = {},
+    onOpenAnalytics: () -> Unit = {},
+    onOpenMemories: () -> Unit = {},
+    onOpenCloseFriends: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val items = remember(isAdmin, pendingFriendRequestCount, activeLiveCount) {
         buildList {
+            add(HubTileItem("Voice", Icons.Default.GraphicEq, tint = LavenderAccent, testTagName = "hub_voice") { onDismiss(); onOpenVoice() })
+            add(HubTileItem("Collab", Icons.Default.GroupWork, tint = DeepNavy, testTagName = "hub_collab") { onDismiss(); onOpenCollab() })
+            add(HubTileItem("Events", Icons.Default.Event, tint = LiteraryGold, testTagName = "hub_events") { onDismiss(); onOpenEvents() })
+            add(HubTileItem("Collections", Icons.Default.Folder, tint = LavenderAccent, testTagName = "hub_collections") { onDismiss(); onOpenCollections() })
+            add(HubTileItem("Analytics", Icons.Default.BarChart, tint = EmeraldSuccess, testTagName = "hub_analytics") { onDismiss(); onOpenAnalytics() })
+            add(HubTileItem("Memories", Icons.Default.History, tint = RosePoetry, testTagName = "hub_memories") { onDismiss(); onOpenMemories() })
+            add(HubTileItem("Close Friends", Icons.Default.Star, tint = EmeraldSuccess, testTagName = "hub_close_friends") { onDismiss(); onOpenCloseFriends() })
             add(HubTileItem("Friends", Icons.Default.Group, badgeCount = pendingFriendRequestCount, testTagName = "hub_friends") { onDismiss(); onOpenFriends() })
             add(HubTileItem("Live PK", Icons.Default.LiveTv, tint = RosePoetry, badgeCount = activeLiveCount, testTagName = "hub_live") { onDismiss(); onOpenLiveBattle() })
             add(HubTileItem("Reels", Icons.Default.VideoLibrary, testTagName = "hub_reels") { onDismiss(); onOpenVideos() })

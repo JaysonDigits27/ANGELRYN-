@@ -59,8 +59,27 @@ import com.example.data.UserProfile
 import com.example.data.VerifiedBadgeTier
 import com.example.data.VerificationFeatureType
 import com.example.data.VerificationRequest
+import com.example.data.ActiveCelebration
+import com.example.data.CollabProject
+import com.example.data.CreatorAnalyticsSummary
+import com.example.data.LiteraryEvent
+import com.example.data.NotificationCategory
+import com.example.data.PersonalCollection
+import com.example.data.SeasonalEvent
+import com.example.data.SocialPlusRepository
+import com.example.data.StoryItem
+import com.example.data.StoryReply
+import com.example.data.VoiceComment
+import com.example.data.VoicePost
+import com.example.data.WeeklyAward
+import com.example.data.computeCreatorAnalytics
+import com.example.data.isBirthdayToday
 import com.example.data.isCurrentlyOnline
 import com.example.data.isFounderAdminEmail
+import com.example.data.isMemoryFromPastYear
+import com.example.data.nowInManila
+import com.example.data.resolveActiveSeasonalCelebration
+import com.example.util.CelebrationNotifier
 import com.example.util.MediaUtils
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -127,6 +146,8 @@ class AngelrynViewModel(
     private val messengerRepo: MessengerRepository,
     private val aiRepo: AiPoetryAssistantRepository,
     private val helpRepo: HelpSupportRepository,
+    private val plusRepo: SocialPlusRepository,
+    private val notifPrefs: android.content.SharedPreferences? = null,
     val currentUserId: String,
     val currentUserEmail: String,
     val isEmailVerified: Boolean
@@ -173,9 +194,28 @@ class AngelrynViewModel(
 
     private val _streamRetryTrigger = MutableStateFlow(0)
 
+    private val _selectedStoryId = MutableStateFlow<String?>(null)
+    private val _selectedVoiceId = MutableStateFlow<String?>(null)
+    private val _translationState = MutableStateFlow<AiUiState>(AiUiState.Idle)
+    val translationState: StateFlow<AiUiState> = _translationState.asStateFlow()
+    private var translationJob: Job? = null
+    private val viewedProfilesThisSession = mutableSetOf<String>()
+    private val viewedPostsThisSession = mutableSetOf<String>()
+
+    private val _disabledNotifCategories = MutableStateFlow<Set<String>>(emptySet())
+    val disabledNotifCategories: StateFlow<Set<String>> = _disabledNotifCategories.asStateFlow()
+
     init {
         viewModelScope.launch {
             yield()
+            val savedDisabled = withContext(Dispatchers.IO) {
+                runCatching {
+                    notifPrefs?.getStringSet("disabled_notif_categories", emptySet())?.toSet()
+                }.getOrNull() ?: emptySet()
+            }
+            if (savedDisabled.isNotEmpty()) {
+                _disabledNotifCategories.value = savedDisabled
+            }
             val profileErr = withContext(Dispatchers.IO) {
                 var errMsg: String? = null
                 Firebase.auth.currentUser?.let { fbUser ->
@@ -261,6 +301,9 @@ class AngelrynViewModel(
 
     val booksState: StateFlow<UiState<List<Book>>> =
         retryableUiState("books") { litRepo.observePublicBooks() }
+
+    val myBooks: StateFlow<List<Book>> =
+        litRepo.observeUserBooks(currentUserId).toSafeState(emptyList(), "myBooks")
 
     val challengesState: StateFlow<UiState<List<Challenge>>> =
         retryableUiState("challenges") { litRepo.observeChallenges() }
@@ -537,6 +580,189 @@ class AngelrynViewModel(
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
+    private val _seasonalAnimationsEnabled = MutableStateFlow(true)
+    val seasonalAnimationsEnabled: StateFlow<Boolean> = _seasonalAnimationsEnabled.asStateFlow()
+
+    private val _celebrationAlertsEnabled = MutableStateFlow(true)
+    val celebrationAlertsEnabled: StateFlow<Boolean> = _celebrationAlertsEnabled.asStateFlow()
+
+    private val _dismissedCelebrationKey = MutableStateFlow<String?>(null)
+    val dismissedCelebrationKey: StateFlow<String?> = _dismissedCelebrationKey.asStateFlow()
+
+    private val _wishedBirthdayIds = MutableStateFlow<Set<String>>(emptySet())
+    val wishedBirthdayIds: StateFlow<Set<String>> = _wishedBirthdayIds.asStateFlow()
+
+    val seasonalEvents: StateFlow<List<SeasonalEvent>> =
+        socialRepo.observeSeasonalEvents().toSafeState(emptyList(), "seasonalEvents")
+
+    val activeCelebration: StateFlow<ActiveCelebration?> =
+        combine(seasonalEvents, currentUserProfile) { events, meUi ->
+            val me = (meUi as? UiState.Success)?.data
+            resolveActiveSeasonalCelebration(
+                nowMillis = System.currentTimeMillis(),
+                founderEvents = events,
+                currentUser = me
+            )
+        }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+    val todayBirthdayWriters: StateFlow<List<UserProfile>> =
+        combine(writersState, friendIds, followingIds) { writersUi, friends, following ->
+            val writers = (writersUi as? UiState.Success)?.data.orEmpty()
+            val now = System.currentTimeMillis()
+            writers.filter { w ->
+                w.userId != currentUserId &&
+                    w.birthdayVisible &&
+                    w.birthdayShowInFeed &&
+                    w.isBirthdayToday(now) &&
+                    (w.userId in friends || w.userId in following)
+            }
+        }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    fun dismissCelebrationBanner(key: String) {
+        _dismissedCelebrationKey.value = key
+    }
+
+    fun syncCelebrationPrefs(context: Context) {
+        val appCtx = context.applicationContext
+        _seasonalAnimationsEnabled.value = CelebrationNotifier.areAnimationsEnabled(appCtx)
+        _celebrationAlertsEnabled.value = CelebrationNotifier.areAlertsEnabled(appCtx)
+    }
+
+    fun setSeasonalAnimationsEnabled(context: Context, enabled: Boolean) {
+        CelebrationNotifier.setAnimationsEnabled(context.applicationContext, enabled)
+        _seasonalAnimationsEnabled.value = enabled
+        _actionBanner.value = if (enabled) "Seasonal animations enabled." else "Seasonal animations paused."
+    }
+
+    fun setCelebrationAlertsEnabled(context: Context, enabled: Boolean) {
+        CelebrationNotifier.setAlertsEnabled(context.applicationContext, enabled)
+        _celebrationAlertsEnabled.value = enabled
+        _actionBanner.value = if (enabled) "Birthday & holiday alerts enabled." else "Birthday & holiday alerts muted."
+    }
+
+    fun runCelebrationCheckOnce(context: Context) {
+        val appCtx = context.applicationContext
+        syncCelebrationPrefs(appCtx)
+        val me = (currentUserProfile.value as? UiState.Success)?.data ?: return
+        val today = nowInManila()
+        val prefs = appCtx.getSharedPreferences("angelryn_birthday_dedup", Context.MODE_PRIVATE)
+
+        // 1. User's actual birthday notification (Firestore + local Android notification, strictly deduped)
+        if (me.isBirthdayToday()) {
+            viewModelScope.launch {
+                val followerIds = if (me.birthdayNotifyFriends && me.birthdayVisible) {
+                    socialRepo.getMyFollowerIds()
+                } else emptySet()
+                val recipients = friendIds.value + followerIds
+                socialRepo.ensureBirthdayNotifications(
+                    me = me,
+                    recipientIds = recipients,
+                    year = today.year,
+                    isAlreadyAlerted = { key -> prefs.getBoolean(key, false) },
+                    markAlerted = { key -> prefs.edit().putBoolean(key, true).apply() }
+                )
+            }
+            CelebrationNotifier.notifyOnce(
+                context = appCtx,
+                dedupKey = "local_bday_${me.userId}_${today.dateKey}",
+                title = "Happy Birthday, ${me.displayName.ifBlank { "Poet" }}! 🎂",
+                message = "ANGELRYN wishes you love, light, and unforgettable verses today.",
+                notificationId = 9101
+            )
+        } else {
+            // 2. Active Philippine holiday or Founder celebration local alert (max once per day)
+            val celeb = activeCelebration.value
+            if (celeb != null && !celeb.isBirthday && celeb.showBanner) {
+                CelebrationNotifier.notifyOnce(
+                    context = appCtx,
+                    dedupKey = "local_hol_${celeb.key}",
+                    title = "${celeb.themeKey.emoji} ${celeb.title}",
+                    message = celeb.message,
+                    notificationId = 9102
+                )
+            }
+        }
+    }
+
+    fun updateBirthdaySettings(
+        birthMonth: Int,
+        birthDay: Int,
+        birthYear: Int,
+        birthdayVisible: Boolean,
+        birthdayNotifyFriends: Boolean,
+        birthdayShowInFeed: Boolean,
+        showBirthYear: Boolean
+    ) {
+        viewModelScope.launch {
+            socialRepo.updateBirthdaySettings(
+                birthMonth = birthMonth,
+                birthDay = birthDay,
+                birthYear = birthYear,
+                birthdayVisible = birthdayVisible,
+                birthdayNotifyFriends = birthdayNotifyFriends,
+                birthdayShowInFeed = birthdayShowInFeed,
+                showBirthYear = showBirthYear
+            ).onSuccess {
+                _actionBanner.value = if (birthMonth == 0) {
+                    "Birthday removed from your profile."
+                } else if (showBirthYear) {
+                    "Birthday & privacy preferences saved."
+                } else {
+                    "Birthday saved! Your birth year stays private."
+                }
+            }.onFailure {
+                _actionBanner.value = it.localizedMessage ?: "Could not save birthday settings."
+            }
+        }
+    }
+
+    fun sendBirthdayWish(recipient: UserProfile, customMessage: String = "") {
+        val me = activeUserOrFallback()
+        val year = nowInManila().year
+        viewModelScope.launch {
+            socialRepo.sendBirthdayWish(me, recipient, customMessage, year)
+                .onSuccess {
+                    _wishedBirthdayIds.value = _wishedBirthdayIds.value + recipient.userId
+                    _actionBanner.value = "Birthday greeting sent to ${recipient.displayName}! 🎂"
+                }
+                .onFailure {
+                    _actionBanner.value = it.localizedMessage ?: "Could not send birthday greeting."
+                }
+        }
+    }
+
+    fun saveSeasonalEvent(event: SeasonalEvent) {
+        viewModelScope.launch {
+            socialRepo.saveSeasonalEvent(event)
+                .onSuccess {
+                    _actionBanner.value = if (event.id.isBlank()) {
+                        "Celebration \"${event.title}\" scheduled!"
+                    } else {
+                        "Updated \"${event.title}\"."
+                    }
+                }
+                .onFailure {
+                    _actionBanner.value = it.localizedMessage ?: "Could not save celebration."
+                }
+        }
+    }
+
+    fun deleteSeasonalEvent(eventId: String) {
+        viewModelScope.launch {
+            socialRepo.deleteSeasonalEvent(eventId)
+                .onSuccess {
+                    _actionBanner.value = "Calendar event deleted."
+                }
+                .onFailure {
+                    _actionBanner.value = it.localizedMessage ?: "Could not delete calendar event."
+                }
+        }
+    }
+
     fun setPresence(online: Boolean, activityStatus: String? = null) {
         val effectiveOnline = online && _appearOnlinePreference.value
         viewModelScope.launch {
@@ -659,6 +885,86 @@ class AngelrynViewModel(
         }
     }
 
+    fun updateProfileDetails(
+        username: String,
+        displayName: String,
+        nickname: String,
+        gender: String,
+        location: String,
+        bio: String,
+        favoriteCategory: String,
+        publicAccount: Boolean
+    ) {
+        viewModelScope.launch {
+            socialRepo.updateProfileDetails(
+                username = username,
+                displayName = displayName,
+                nickname = nickname,
+                gender = gender,
+                location = location,
+                bio = bio,
+                favoriteCategory = favoriteCategory,
+                publicAccount = publicAccount
+            ).onSuccess {
+                _actionBanner.value = "Profile details updated in Settings."
+            }.onFailure {
+                _actionBanner.value = it.localizedMessage ?: "Failed to update details."
+            }
+        }
+    }
+
+    fun updateAvatarOnly(
+        avatarKey: String,
+        avatarData: String?,
+        sharePublicPost: Boolean,
+        caption: String = ""
+    ) {
+        val me = activeUserOrFallback()
+        viewModelScope.launch {
+            socialRepo.updateAvatarOnly(
+                author = me,
+                avatarKey = avatarKey,
+                avatarData = avatarData,
+                sharePublicPost = sharePublicPost,
+                caption = caption
+            ).onSuccess {
+                _actionBanner.value = if (sharePublicPost && !avatarData.isNullOrBlank()) {
+                    "Profile picture updated & shared publicly!"
+                } else {
+                    "Profile picture updated."
+                }
+            }.onFailure {
+                _actionBanner.value = it.localizedMessage ?: "Failed to update profile picture."
+            }
+        }
+    }
+
+    fun updateCoverOnly(
+        coverTheme: String,
+        coverData: String?,
+        sharePublicPost: Boolean,
+        caption: String = ""
+    ) {
+        val me = activeUserOrFallback()
+        viewModelScope.launch {
+            socialRepo.updateCoverOnly(
+                author = me,
+                coverTheme = coverTheme,
+                coverData = coverData,
+                sharePublicPost = sharePublicPost,
+                caption = caption
+            ).onSuccess {
+                _actionBanner.value = if (sharePublicPost && !coverData.isNullOrBlank()) {
+                    "Cover photo updated & shared publicly!"
+                } else {
+                    "Cover photo updated."
+                }
+            }.onFailure {
+                _actionBanner.value = it.localizedMessage ?: "Failed to update cover photo."
+            }
+        }
+    }
+
     fun createPost(
         postType: PostType,
         category: String,
@@ -752,6 +1058,25 @@ class AngelrynViewModel(
     fun sharePost(postId: String) {
         viewModelScope.launch {
             socialRepo.incrementShareCount(postId)
+        }
+    }
+
+    fun repostPost(originalPost: Post, commentary: String = "", visibility: String = "PUBLIC") {
+        val me = activeUserOrFallback()
+        if (me.suspended || me.restricted) {
+            _actionBanner.value = "Your account is currently restricted from reposting."
+            return
+        }
+        viewModelScope.launch {
+            socialRepo.repostPost(me, originalPost, commentary, visibility).onSuccess {
+                _actionBanner.value = if (visibility == "PRIVATE") {
+                    "Repost saved privately to your profile."
+                } else {
+                    "Reposted to public feed!"
+                }
+            }.onFailure {
+                _actionBanner.value = it.localizedMessage ?: "Repost failed."
+            }
         }
     }
 
@@ -928,6 +1253,48 @@ class AngelrynViewModel(
         }
     }
 
+    fun updateBook(
+        bookId: String,
+        title: String,
+        synopsis: String,
+        category: String,
+        coverKey: String,
+        coverData: String?,
+        language: String,
+        genre: String,
+        readingCategory: String,
+        visibility: String
+    ) {
+        viewModelScope.launch {
+            litRepo.updateBook(
+                bookId = bookId,
+                title = title,
+                synopsis = synopsis,
+                category = category,
+                coverKey = coverKey,
+                coverData = coverData,
+                language = language,
+                genre = genre,
+                readingCategory = readingCategory,
+                visibility = visibility
+            ).onSuccess {
+                _actionBanner.value = "Library book \"$title\" updated."
+            }.onFailure {
+                _actionBanner.value = it.localizedMessage ?: "Could not update book."
+            }
+        }
+    }
+
+    fun deleteBook(bookId: String) {
+        viewModelScope.launch {
+            litRepo.deleteBook(bookId).onSuccess {
+                _actionBanner.value = "Book deleted from your library."
+            }.onFailure {
+                _actionBanner.value = it.localizedMessage ?: "Could not delete book."
+            }
+        }
+    }
+
     fun submitReview(book: Book, rating: Long, comment: String) {
         val reviewer = activeUserOrFallback()
         viewModelScope.launch {
@@ -975,6 +1342,30 @@ class AngelrynViewModel(
         viewModelScope.launch {
             litRepo.markAllNotificationsRead(unreadIds).onSuccess {
                 _actionBanner.value = "All notifications marked as read."
+            }
+        }
+    }
+
+    fun deleteNotification(id: String) {
+        viewModelScope.launch {
+            litRepo.deleteNotification(id).onSuccess {
+                _actionBanner.value = "Notification removed. Original post/message is safe."
+            }.onFailure {
+                _actionBanner.value = it.localizedMessage ?: "Could not delete notification."
+            }
+        }
+    }
+
+    fun clearAllNotifications() {
+        val allIds = (notificationsState.value as? UiState.Success)?.data
+            ?.map { it.id }
+            ?: emptyList()
+        if (allIds.isEmpty()) return
+        viewModelScope.launch {
+            litRepo.clearAllNotifications(allIds).onSuccess {
+                _actionBanner.value = "All notifications cleared. Original posts and messages were kept."
+            }.onFailure {
+                _actionBanner.value = it.localizedMessage ?: "Could not clear notifications."
             }
         }
     }
@@ -1164,6 +1555,24 @@ class AngelrynViewModel(
             messengerRepo.updateGroupDetails(conversation, name, description, announcement, avatarData)
                 .onSuccess { _actionBanner.value = "Group details updated!" }
                 .onFailure { _actionBanner.value = it.localizedMessage ?: "Failed to update group." }
+        }
+    }
+
+    fun updateGroupAvatarOnly(conversation: Conversation, avatarData: String) {
+        viewModelScope.launch {
+            messengerRepo.updateGroupAvatarOnly(conversation, avatarData)
+                .onSuccess { _actionBanner.value = "Group photo updated!" }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not update group photo." }
+        }
+    }
+
+    fun updateMemberNickname(conversation: Conversation, targetUid: String, nickname: String) {
+        viewModelScope.launch {
+            messengerRepo.updateMemberNickname(conversation, targetUid, nickname)
+                .onSuccess {
+                    _actionBanner.value = if (nickname.trim().isEmpty()) "Nickname reset." else "Nickname updated!"
+                }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not update nickname." }
         }
     }
 
@@ -1467,6 +1876,18 @@ class AngelrynViewModel(
             .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not revoke badge." }
     }
 
+    fun adminToggleBlueBadgeAccess(user: UserProfile) = viewModelScope.launch {
+        socialRepo.adminToggleBlueBadgeAccess(user)
+            .onSuccess {
+                _actionBanner.value = if (!user.blueBadgeEligible) {
+                    "Unlocked Blue Badge access for ${user.displayName}!"
+                } else {
+                    "Locked Blue Badge access for ${user.displayName}."
+                }
+            }
+            .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not update Blue Badge access." }
+    }
+
     fun adminToggleUserFeatured(user: UserProfile) = viewModelScope.launch {
         socialRepo.adminToggleUserFeatured(user)
             .onSuccess { _actionBanner.value = if (user.featured) "Removed ${user.displayName} from Featured Creators." else "Featured ${user.displayName} on Discover!" }
@@ -1487,7 +1908,7 @@ class AngelrynViewModel(
 
     fun adminToggleFeaturedGroup(group: Conversation) = viewModelScope.launch {
         messengerRepo.adminToggleFeaturedGroup(group)
-            .onSuccess { _actionBanner.value = if (group.featuredGroup) "Group unfeatured." else "\"${group.groupName}\" featured in Discover & Messenger!" }
+            .onSuccess { _actionBanner.value = if (group.featuredGroup) "Group unfeatured." else "\"${group.groupName}\" featured in Discover & Chat Sya Ohh!" }
             .onFailure { _actionBanner.value = it.localizedMessage ?: "Failed to update featured group." }
     }
 
@@ -1966,11 +2387,27 @@ class AngelrynViewModel(
         gcashAccountName: String,
         stapayQrData: String,
         stapayAccountName: String,
-        instructions: String
+        instructions: String,
+        blueBadgeRequireFounderUnlock: Boolean = true,
+        autoUnlockRecognizedWriters: Boolean = false,
+        minFollowersForBlueBadge: Long = 50L,
+        minPoemsForBlueBadge: Long = 10L,
+        blueBadgeLockReason: String = PaymentConfig().blueBadgeLockReason
     ) {
         viewModelScope.launch {
-            nglRepo.savePaymentConfig(gcashQrData, gcashAccountName, stapayQrData, stapayAccountName, instructions)
-                .onSuccess { _actionBanner.value = "Official payment QR codes & instructions updated." }
+            nglRepo.savePaymentConfig(
+                gcashQrData = gcashQrData,
+                gcashAccountName = gcashAccountName,
+                stapayQrData = stapayQrData,
+                stapayAccountName = stapayAccountName,
+                instructions = instructions,
+                blueBadgeRequireFounderUnlock = blueBadgeRequireFounderUnlock,
+                autoUnlockRecognizedWriters = autoUnlockRecognizedWriters,
+                minFollowersForBlueBadge = minFollowersForBlueBadge,
+                minPoemsForBlueBadge = minPoemsForBlueBadge,
+                blueBadgeLockReason = blueBadgeLockReason
+            )
+                .onSuccess { _actionBanner.value = "Payment QR & Blue Badge access settings updated." }
                 .onFailure { _actionBanner.value = it.localizedMessage ?: "Failed to save payment settings." }
         }
     }
@@ -2004,6 +2441,420 @@ class AngelrynViewModel(
             val fetched = socialRepo.fetchPostById(postId)
             onLoaded(fetched)
         }
+    }
+
+    // ==================== SOCIAL PLUS: STORIES, VOICE, COLLAB, EVENTS, ANALYTICS ====================
+
+    val stories: StateFlow<List<StoryItem>> =
+        plusRepo.observeStories().toSafeState(emptyList(), "stories")
+
+    val selectedStoryReplies: StateFlow<List<StoryReply>> =
+        _selectedStoryId.flatMapLatest { sid ->
+            if (sid.isNullOrBlank()) flowOf(emptyList())
+            else plusRepo.observeStoryReplies(sid)
+        }.toSafeState(emptyList(), "storyReplies")
+
+    val collections: StateFlow<List<PersonalCollection>> =
+        plusRepo.observeCollections().toSafeState(emptyList(), "collections")
+
+    val voicePosts: StateFlow<List<VoicePost>> =
+        plusRepo.observeVoicePosts().toSafeState(emptyList(), "voicePosts")
+
+    val selectedVoiceComments: StateFlow<List<VoiceComment>> =
+        _selectedVoiceId.flatMapLatest { vid ->
+            if (vid.isNullOrBlank()) flowOf(emptyList())
+            else plusRepo.observeVoiceComments(vid)
+        }.toSafeState(emptyList(), "voiceComments")
+
+    val collabProjects: StateFlow<List<CollabProject>> =
+        plusRepo.observeCollabProjects().toSafeState(emptyList(), "collabProjects")
+
+    val weeklyAwards: StateFlow<List<WeeklyAward>> =
+        plusRepo.observeWeeklyAwards().toSafeState(emptyList(), "weeklyAwards")
+
+    val literaryEvents: StateFlow<List<LiteraryEvent>> =
+        plusRepo.observeLiteraryEvents().toSafeState(emptyList(), "literaryEvents")
+
+    val memoriesPosts: StateFlow<List<Post>> = myPosts
+        .map { posts -> posts.filter { it.isMemoryFromPastYear() } }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = emptyList()
+        )
+
+    val creatorAnalytics: StateFlow<CreatorAnalyticsSummary> = combine(
+        currentUserProfile,
+        myPosts,
+        myBooks
+    ) { profileState, posts, books ->
+        val profile = (profileState as? UiState.Success)?.data
+        computeCreatorAnalytics(profile, posts, books)
+    }.flowOn(Dispatchers.Default).stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = computeCreatorAnalytics(null, emptyList(), emptyList())
+    )
+
+    fun toggleNotifCategoryPref(category: NotificationCategory) {
+        if (category == NotificationCategory.ALL) return
+        val curr = _disabledNotifCategories.value.toMutableSet()
+        if (category.name in curr) curr.remove(category.name) else curr.add(category.name)
+        _disabledNotifCategories.value = curr
+        viewModelScope.launch(Dispatchers.IO) {
+            notifPrefs?.edit()?.putStringSet("disabled_notif_categories", curr)?.apply()
+        }
+    }
+
+    fun selectStoryForReplies(storyId: String?) {
+        _selectedStoryId.value = storyId
+    }
+
+    fun createStory(draft: com.example.ui.screens.StoryDraftPayload) {
+        val author = activeUserOrFallback()
+        val allowed = if (draft.visibility == "CLOSE_FRIENDS") {
+            privateAccount.value?.closeFriendIds.orEmpty()
+        } else emptyList()
+        viewModelScope.launch {
+            plusRepo.createStory(
+                author = author,
+                mediaType = draft.mediaType,
+                text = draft.text,
+                mediaData = draft.mediaData,
+                mediaUri = draft.mediaUri,
+                extraMediaData = draft.extraMediaData,
+                videoDurationSec = draft.videoDurationSec,
+                trimStartSec = draft.trimStartSec,
+                trimEndSec = draft.trimEndSec,
+                musicVideoId = draft.musicVideoId,
+                musicTitle = draft.musicTitle,
+                musicArtist = draft.musicArtist,
+                musicStartSec = draft.musicStartSec,
+                stickers = draft.stickers,
+                subtitleText = draft.subtitleText,
+                bgTheme = draft.bgTheme,
+                visibility = draft.visibility,
+                allowedViewerIds = allowed,
+                isHighlight = draft.isHighlight,
+                highlightTitle = draft.highlightTitle
+            ).onSuccess {
+                _actionBanner.value = "Story shared for 24 hours!"
+            }.onFailure {
+                _actionBanner.value = it.localizedMessage ?: "Could not share story."
+            }
+        }
+    }
+
+    fun markStoryViewed(story: StoryItem) {
+        viewModelScope.launch { plusRepo.markStoryViewed(story) }
+    }
+
+    fun reactToStory(story: StoryItem, emoji: String) {
+        viewModelScope.launch {
+            plusRepo.reactToStory(story, emoji)
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not react." }
+        }
+    }
+
+    fun reactToStoryBatch(story: StoryItem, addedCounts: Map<String, Long>) {
+        val actor = activeUserOrFallback()
+        viewModelScope.launch {
+            plusRepo.reactToStoryBatch(story, actor, addedCounts)
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not send reaction." }
+        }
+    }
+
+    fun updateProfileMusic(
+        videoId: String,
+        title: String,
+        artist: String,
+        startSec: Long
+    ) {
+        viewModelScope.launch {
+            plusRepo.updateProfileMusic(videoId, title, artist, startSec)
+                .onSuccess {
+                    _actionBanner.value = if (videoId.isBlank()) {
+                        "Profile music removed."
+                    } else {
+                        "Profile music updated to \"$title\"!"
+                    }
+                }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not save profile music." }
+        }
+    }
+
+    fun toggleStoryHighlight(story: StoryItem, title: String) {
+        viewModelScope.launch {
+            plusRepo.toggleStoryHighlight(story, title)
+                .onSuccess {
+                    _actionBanner.value = if (story.isHighlight) "Removed from highlights." else "Added to profile highlights!"
+                }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not update highlight." }
+        }
+    }
+
+    fun deleteStory(storyId: String) {
+        viewModelScope.launch {
+            plusRepo.deleteStory(storyId)
+                .onSuccess { _actionBanner.value = "Story deleted." }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not delete story." }
+        }
+    }
+
+    fun sendStoryReply(story: StoryItem, text: String) {
+        val me = activeUserOrFallback()
+        viewModelScope.launch {
+            plusRepo.sendStoryReply(story, me, text)
+                .onSuccess { _actionBanner.value = "Reply sent!" }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not send reply." }
+        }
+    }
+
+    fun toggleCloseFriend(targetUserId: String, targetName: String) {
+        val currentList = privateAccount.value?.closeFriendIds.orEmpty()
+        val wasMember = targetUserId in currentList
+        viewModelScope.launch {
+            plusRepo.toggleCloseFriend(targetUserId, currentList)
+                .onSuccess {
+                    _actionBanner.value = if (wasMember) {
+                        "Removed $targetName from Close Friends."
+                    } else {
+                        "Added $targetName to Close Friends!"
+                    }
+                }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not update Close Friends." }
+        }
+    }
+
+    fun updateProfileCustomization(
+        profileTheme: String,
+        favoriteQuote: String,
+        featuredPostIds: List<String>,
+        featuredBookIds: List<String>
+    ) {
+        viewModelScope.launch {
+            plusRepo.updateProfileCustomization(profileTheme, favoriteQuote, featuredPostIds, featuredBookIds)
+                .onSuccess { _actionBanner.value = "Profile customization saved!" }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not save customization." }
+        }
+    }
+
+    fun recordProfileView(targetUserId: String) {
+        if (targetUserId.isBlank() || targetUserId == currentUserId || !viewedProfilesThisSession.add(targetUserId)) return
+        viewModelScope.launch { plusRepo.incrementProfileView(targetUserId) }
+    }
+
+    fun recordPostView(post: Post) {
+        if (post.id.isBlank() || post.authorId == currentUserId || !viewedPostsThisSession.add(post.id)) return
+        viewModelScope.launch { plusRepo.incrementPostView(post.id, post.authorId) }
+    }
+
+    fun saveCollection(col: PersonalCollection) {
+        viewModelScope.launch {
+            plusRepo.saveCollection(col)
+                .onSuccess { _actionBanner.value = "Saved collection \"${col.name}\"!" }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not save collection." }
+        }
+    }
+
+    fun togglePostInCollection(col: PersonalCollection, postId: String) {
+        viewModelScope.launch {
+            plusRepo.togglePostInCollection(col, postId)
+                .onSuccess { added ->
+                    _actionBanner.value = if (added) "Saved to \"${col.name}\"!" else "Removed from \"${col.name}\"."
+                }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not update collection." }
+        }
+    }
+
+    fun deleteCollection(colId: String) {
+        viewModelScope.launch {
+            plusRepo.deleteCollection(colId)
+                .onSuccess { _actionBanner.value = "Collection deleted." }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not delete collection." }
+        }
+    }
+
+    fun selectVoiceForComments(voiceId: String?) {
+        _selectedVoiceId.value = voiceId
+    }
+
+    fun publishVoicePost(title: String, description: String, category: String, audioData: String, durationSec: Long) {
+        val me = activeUserOrFallback()
+        viewModelScope.launch {
+            plusRepo.publishVoicePost(me, title, description, category, audioData, durationSec)
+                .onSuccess { _actionBanner.value = "Published to ANGELRYN Voice!" }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not publish audio post." }
+        }
+    }
+
+    fun toggleLikeVoicePost(post: VoicePost) {
+        val me = activeUserOrFallback()
+        viewModelScope.launch {
+            plusRepo.toggleLikeVoicePost(post, me)
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Action failed." }
+        }
+    }
+
+    fun deleteVoicePost(voiceId: String) {
+        viewModelScope.launch {
+            plusRepo.deleteVoicePost(voiceId)
+                .onSuccess { _actionBanner.value = "Voice post deleted." }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not delete voice post." }
+        }
+    }
+
+    fun addVoiceComment(post: VoicePost, body: String) {
+        val me = activeUserOrFallback()
+        viewModelScope.launch {
+            plusRepo.addVoiceComment(post, me, body)
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not post comment." }
+        }
+    }
+
+    fun createCollabProject(
+        title: String,
+        description: String,
+        openingLines: String,
+        invitedWriters: List<UserProfile>
+    ) {
+        val me = activeUserOrFallback()
+        viewModelScope.launch {
+            plusRepo.createCollabProject(me, title, description, openingLines, invitedWriters)
+                .onSuccess { _actionBanner.value = "Collaboration project created!" }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not create project." }
+        }
+    }
+
+    fun addCollabContribution(project: CollabProject, stanza: String) {
+        val me = activeUserOrFallback()
+        viewModelScope.launch {
+            plusRepo.addCollabContribution(project, me, stanza)
+                .onSuccess { _actionBanner.value = "Stanza added & collaborators notified!" }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not add stanza." }
+        }
+    }
+
+    fun publishCollabProject(project: CollabProject) {
+        val me = activeUserOrFallback()
+        val credits = project.collaboratorNames.values.distinct().joinToString(", ")
+        val finalBody = buildString {
+            append(project.draftBody.trim())
+            if (credits.isNotBlank()) {
+                append("\n\n— Collaborative work by: $credits")
+            }
+        }
+        viewModelScope.launch {
+            socialRepo.createPost(
+                author = me,
+                postType = PostType.POEM,
+                category = "Collaboration",
+                title = project.title,
+                body = finalBody,
+                hashtags = listOf("#ANGELRYN", "#CollabStudio"),
+                visibility = "PUBLIC"
+            ).onSuccess { postId ->
+                plusRepo.markCollabPublished(project, postId, me)
+                _actionBanner.value = "Collaborative poem published to the feed!"
+            }.onFailure {
+                _actionBanner.value = it.localizedMessage ?: "Could not publish collaborative poem."
+            }
+        }
+    }
+
+    fun deleteCollabProject(projectId: String) {
+        viewModelScope.launch {
+            plusRepo.deleteCollabProject(projectId)
+                .onSuccess { _actionBanner.value = "Project deleted." }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not delete project." }
+        }
+    }
+
+    fun adminSaveWeeklyAward(award: WeeklyAward) {
+        val me = activeUserOrFallback()
+        viewModelScope.launch {
+            plusRepo.saveWeeklyAward(award, me)
+                .onSuccess { _actionBanner.value = "Published ${award.category}: ${award.winnerName}!" }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not save award." }
+        }
+    }
+
+    fun adminDeleteWeeklyAward(awardId: String) {
+        viewModelScope.launch {
+            plusRepo.deleteWeeklyAward(awardId)
+                .onSuccess { _actionBanner.value = "Award removed." }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not remove award." }
+        }
+    }
+
+    fun createLiteraryEvent(
+        title: String,
+        description: String,
+        eventType: String,
+        dateLabel: String,
+        dateMillis: Long,
+        locationOrLink: String,
+        announcement: String
+    ) {
+        val me = activeUserOrFallback()
+        viewModelScope.launch {
+            plusRepo.createLiteraryEvent(me, title, description, eventType, dateLabel, dateMillis, locationOrLink, announcement)
+                .onSuccess { _actionBanner.value = "Literary event created!" }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not create event." }
+        }
+    }
+
+    fun toggleEventRsvp(event: LiteraryEvent) {
+        val me = activeUserOrFallback()
+        viewModelScope.launch {
+            plusRepo.toggleEventRsvp(event, me)
+                .onSuccess { joined ->
+                    _actionBanner.value = if (joined) "Registered for \"${event.title}\"! Reminder saved." else "Registration cancelled."
+                }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not update RSVP." }
+        }
+    }
+
+    fun deleteLiteraryEvent(eventId: String) {
+        viewModelScope.launch {
+            plusRepo.deleteLiteraryEvent(eventId)
+                .onSuccess { _actionBanner.value = "Event deleted." }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not delete event." }
+        }
+    }
+
+    fun translatePoem(poemText: String, targetLanguage: String) {
+        if (poemText.isBlank()) {
+            _translationState.value = AiUiState.Error("No poem text available to translate.")
+            return
+        }
+        translationJob?.cancel()
+        translationJob = viewModelScope.launch {
+            _translationState.value = AiUiState.Loading
+            try {
+                var finalOutput = ""
+                aiRepo.streamAssistance(AiTaskKind.TRANSLATE_POETRY, poemText, targetLanguage).collect { partial ->
+                    finalOutput = partial
+                    _translationState.value = AiUiState.Streaming(partial, AiTaskKind.TRANSLATE_POETRY)
+                }
+                if (finalOutput.isNotBlank()) {
+                    _translationState.value = AiUiState.Success(finalOutput, AiTaskKind.TRANSLATE_POETRY)
+                } else {
+                    _translationState.value = AiUiState.Error("Translation returned empty. Please try again.")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _translationState.value = AiUiState.Error(e.localizedMessage ?: "Translation failed.")
+            }
+        }
+    }
+
+    fun resetTranslationState() {
+        translationJob?.cancel()
+        translationJob = null
+        _translationState.value = AiUiState.Idle
     }
 
     private companion object {

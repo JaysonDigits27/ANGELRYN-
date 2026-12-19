@@ -88,6 +88,7 @@ class SocialFeedRepository(
                     "featured" to false,
                     "nominatedTitle" to "",
                     "verifiedBadgeTier" to if (isFounder) VerifiedBadgeTier.GOLD.name else VerifiedBadgeTier.NONE.name,
+                    "blueBadgeEligible" to isFounder,
                     "anonymousRevealUnlocked" to false,
                     "nglPrompt" to DEFAULT_NGL_PROMPT,
                     "allowAnonymousMessages" to true,
@@ -268,6 +269,132 @@ class SocialFeedRepository(
                 payload["coverData"] = if (coverData.isBlank()) "" else coverData.take(290000)
             }
             db.collection("users").document(uid).update(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateProfileDetails(
+        username: String,
+        displayName: String,
+        nickname: String,
+        gender: String,
+        location: String,
+        bio: String,
+        favoriteCategory: String,
+        publicAccount: Boolean
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "users/$uid"
+        return try {
+            val cleanUsername = username.trim().lowercase().replace(Regex("[^a-z0-9_]"), "_").take(40)
+            require(cleanUsername.length >= 2) { "Username must be at least 2 characters." }
+            require(displayName.trim().isNotEmpty()) { "Display name is required." }
+            db.collection("users").document(uid).update(
+                mapOf(
+                    "username" to cleanUsername,
+                    "displayName" to displayName.trim().take(80),
+                    "nickname" to nickname.trim().take(50),
+                    "gender" to gender.trim().take(40),
+                    "location" to location.trim().take(80),
+                    "bio" to bio.trim().take(400),
+                    "favoriteCategory" to favoriteCategory.ifBlank { "Filipino Poetry" }.take(60),
+                    "publicAccount" to publicAccount,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateAvatarOnly(
+        author: UserProfile,
+        avatarKey: String,
+        avatarData: String?,
+        sharePublicPost: Boolean,
+        caption: String = ""
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "users/$uid"
+        return try {
+            val cleanData = avatarData?.trim()?.take(195000).orEmpty()
+            db.collection("users").document(uid).update(
+                mapOf(
+                    "avatarKey" to avatarKey.ifBlank { "quill_navy" }.take(60),
+                    "avatarData" to cleanData,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            if (sharePublicPost && cleanData.isNotBlank()) {
+                createPost(
+                    author = author.copy(
+                        avatarKey = avatarKey.ifBlank { author.avatarKey },
+                        avatarData = cleanData
+                    ),
+                    postType = PostType.THOUGHT,
+                    category = author.favoriteCategory.ifBlank { "Life Lessons" },
+                    title = "Updated profile picture",
+                    body = caption.trim().ifBlank { "${author.displayName} updated their profile picture." },
+                    mediaType = "IMAGE",
+                    mediaData = cleanData,
+                    hashtags = listOf("#ANGELRYN", "#ProfilePhoto"),
+                    visibility = "PUBLIC"
+                )
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateCoverOnly(
+        author: UserProfile,
+        coverTheme: String,
+        coverData: String?,
+        sharePublicPost: Boolean,
+        caption: String = ""
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "users/$uid"
+        return try {
+            val cleanData = coverData?.trim()?.take(290000).orEmpty()
+            db.collection("users").document(uid).update(
+                mapOf(
+                    "coverTheme" to coverTheme.ifBlank { "midnight_lavender" }.take(60),
+                    "coverData" to cleanData,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            if (sharePublicPost && cleanData.isNotBlank()) {
+                createPost(
+                    author = author.copy(
+                        coverTheme = coverTheme.ifBlank { author.coverTheme },
+                        coverData = cleanData
+                    ),
+                    postType = PostType.THOUGHT,
+                    category = author.favoriteCategory.ifBlank { "Life Lessons" },
+                    title = "Updated cover photo",
+                    body = caption.trim().ifBlank { "${author.displayName} updated their cover photo." },
+                    mediaType = "IMAGE",
+                    mediaData = cleanData,
+                    hashtags = listOf("#ANGELRYN", "#CoverPhoto"),
+                    visibility = "PUBLIC"
+                )
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -703,6 +830,104 @@ class SocialFeedRepository(
         }
     }
 
+    suspend fun repostPost(
+        reposter: UserProfile,
+        originalPost: Post,
+        commentary: String = "",
+        visibility: String = "PUBLIC"
+    ): Result<String> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val repostId = "post_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+        val path = "posts/$repostId"
+        return try {
+            val isChain = !originalPost.repostedFromPostId.isNullOrBlank()
+            val rootPostId = (if (isChain) originalPost.repostedFromPostId.orEmpty() else originalPost.id).take(128)
+            val rootAuthorId = (if (isChain) originalPost.repostedFromAuthorId.ifBlank { originalPost.authorId } else originalPost.authorId).take(128)
+            val rootAuthorName = (if (isChain) originalPost.repostedFromAuthorName.ifBlank { originalPost.authorName } else originalPost.authorName).ifBlank { "Writer" }.take(80)
+            val rootAuthorUsername = (if (isChain) originalPost.repostedFromAuthorUsername.ifBlank { originalPost.authorUsername } else originalPost.authorUsername).ifBlank { "writer" }.take(40)
+            val rootTitle = (if (isChain) originalPost.repostedFromTitle else originalPost.title).trim().take(160)
+            val rootBody = (if (isChain) originalPost.repostedFromBody.ifBlank { originalPost.body } else originalPost.body).trim().take(6000)
+
+            val normalizedVisibility = if (visibility == "PRIVATE") "PRIVATE" else "PUBLIC"
+            val effectiveBody = commentary.trim().ifBlank { "Reposted from @$rootAuthorUsername" }.take(10000)
+            val cleanTags = (originalPost.hashtags + "#Repost")
+                .map { tag ->
+                    val trimmed = tag.trim()
+                    if (trimmed.startsWith("#")) trimmed else "#$trimmed"
+                }
+                .filter { it.length > 1 }
+                .distinct()
+                .take(10)
+
+            val payload = mutableMapOf<String, Any?>(
+                "authorId" to uid,
+                "authorName" to reposter.displayName.ifBlank { "Poet" }.take(80),
+                "authorUsername" to reposter.username.ifBlank { "poet" }.take(40),
+                "authorAvatarKey" to reposter.avatarKey.ifBlank { "quill_navy" }.take(60),
+                "postType" to PostType.fromRaw(originalPost.postType).name,
+                "category" to originalPost.category.ifBlank { "Life Lessons" }.take(60),
+                "title" to "",
+                "body" to effectiveBody,
+                "quoteBackground" to originalPost.quoteBackground.take(60),
+                "quoteFontStyle" to originalPost.quoteFontStyle.take(60),
+                "mediaType" to originalPost.mediaType.takeIf { it in listOf("NONE", "IMAGE", "VIDEO") }.orEmpty().ifBlank { "NONE" },
+                "mediaData" to originalPost.mediaData?.take(290000),
+                "mediaUri" to originalPost.mediaUri?.take(990),
+                "videoDurationSec" to originalPost.videoDurationSec.coerceIn(0L, 3600L),
+                "hashtags" to cleanTags,
+                "challengeId" to originalPost.challengeId?.take(128),
+                "bookId" to originalPost.bookId?.take(128),
+                "bookTitle" to originalPost.bookTitle?.take(160),
+                "repostedFromPostId" to rootPostId,
+                "repostedFromAuthorId" to rootAuthorId,
+                "repostedFromAuthorName" to rootAuthorName,
+                "repostedFromAuthorUsername" to rootAuthorUsername,
+                "repostedFromTitle" to rootTitle,
+                "repostedFromBody" to rootBody,
+                "aiAssisted" to false,
+                "visibility" to normalizedVisibility,
+                "featured" to false,
+                "likesCount" to 0L,
+                "commentsCount" to 0L,
+                "sharesCount" to 0L,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null } as Map<String, Any>
+
+            db.collection("posts").document(repostId).set(payload).await()
+
+            runCatching {
+                db.collection("posts").document(originalPost.id).update(
+                    mapOf(
+                        "sharesCount" to FieldValue.increment(1L),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+
+            if (originalPost.authorId != uid) {
+                createNotificationInternal(
+                    recipientId = originalPost.authorId,
+                    actorId = uid,
+                    actorName = reposter.displayName.ifBlank { "A writer" },
+                    actorUsername = reposter.username,
+                    actorAvatarKey = reposter.avatarKey,
+                    actorAvatarData = reposter.avatarData,
+                    type = NotificationType.REPOST,
+                    message = "${reposter.displayName} reposted \"${rootTitle.ifBlank { "your piece" }}\".",
+                    targetId = repostId
+                )
+            }
+
+            Result.success(repostId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun updatePost(
         postId: String,
         title: String,
@@ -970,6 +1195,43 @@ class SocialFeedRepository(
         }
     }
 
+    suspend fun adminToggleBlueBadgeAccess(targetUser: UserProfile): Result<Unit> {
+        val adminUid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "users/${targetUser.userId}"
+        return try {
+            val nextEligible = !targetUser.blueBadgeEligible
+            db.collection("users").document(targetUser.userId).update(
+                mapOf(
+                    "blueBadgeEligible" to nextEligible,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            if (targetUser.userId != adminUid) {
+                val msg = if (nextEligible) {
+                    "Congratulations! Founder recognized your writer profile and unlocked Blue Verified Badge access for you!"
+                } else {
+                    "Your Blue Verified Badge purchase access was locked by the Founder until further community recognition."
+                }
+                createNotificationInternal(
+                    recipientId = targetUser.userId,
+                    actorId = adminUid,
+                    actorName = FOUNDER_NAME,
+                    actorUsername = FOUNDER_USERNAME,
+                    actorAvatarKey = "sampaguita_gold",
+                    type = NotificationType.VERIFICATION,
+                    message = msg,
+                    targetId = "BLUE_BADGE"
+                )
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun adminToggleUserFeatured(targetUser: UserProfile): Result<Unit> {
         val adminUid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val path = "users/${targetUser.userId}"
@@ -1178,6 +1440,274 @@ class SocialFeedRepository(
             db.collection("users").document(recipientId)
                 .collection("notifications").document(notifId)
                 .set(payload).await()
+        }
+    }
+
+    /**
+     * Saves user's birthday settings with privacy-by-default:
+     * Full birthYear is stored privately under users/{uid}/private/account.
+     * publicBirthYear is written ONLY if showBirthYear is explicitly enabled.
+     */
+    suspend fun updateBirthdaySettings(
+        birthMonth: Int,
+        birthDay: Int,
+        birthYear: Int,
+        birthdayVisible: Boolean,
+        birthdayNotifyFriends: Boolean,
+        birthdayShowInFeed: Boolean,
+        showBirthYear: Boolean
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "users/$uid"
+        return try {
+            val safeMonth = birthMonth.coerceIn(0, 12).toLong()
+            val safeDay = if (safeMonth > 0) birthDay.coerceIn(1, maxDaysInMonth(safeMonth.toInt(), if (birthYear in 1900..2100) birthYear else 2024)).toLong() else 0L
+            val safeYear = if (safeMonth > 0 && birthYear in 1900..2100) birthYear.toLong() else 0L
+            val publicYear = if (showBirthYear && safeYear > 0L) safeYear else 0L
+
+            db.collection("users").document(uid).update(
+                mapOf(
+                    "birthMonth" to safeMonth,
+                    "birthDay" to safeDay,
+                    "birthdayVisible" to birthdayVisible,
+                    "birthdayNotifyFriends" to birthdayNotifyFriends,
+                    "birthdayShowInFeed" to birthdayShowInFeed,
+                    "showBirthYear" to showBirthYear,
+                    "publicBirthYear" to publicYear,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            val privateRef = db.collection("users").document(uid).collection("private").document("account")
+            val privateSnap = privateRef.get().await()
+            if (privateSnap.exists()) {
+                privateRef.update(
+                    mapOf(
+                        "birthYear" to safeYear,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                privateRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "email" to auth.currentUser?.email.orEmpty().take(160),
+                        "blockedUserIds" to emptyList<String>(),
+                        "birthYear" to safeYear,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Fetches IDs of users who follow the signed-in user (used for birthday alerts when enabled).
+     */
+    suspend fun getMyFollowerIds(): Set<String> {
+        val uid = auth.currentUser?.uid ?: return emptySet()
+        return runCatching {
+            db.collection("follows")
+                .whereEqualTo("targetUserId", uid)
+                .get().await()
+                .documents
+                .mapNotNull { it.getString("followerId") }
+                .filter { it.isNotBlank() && it != uid }
+                .toSet()
+        }.getOrDefault(emptySet())
+    }
+
+    /**
+     * Idempotently creates the user's birthday notification and (if enabled) notifies friends/followers.
+     * Uses deterministic Firestore document IDs so duplicates are impossible.
+     */
+    suspend fun ensureBirthdayNotifications(
+        me: UserProfile,
+        recipientIds: Set<String>,
+        year: Int,
+        isAlreadyAlerted: (String) -> Boolean = { false },
+        markAlerted: (String) -> Unit = {}
+    ) {
+        val uid = auth.currentUser?.uid ?: return
+        if (me.userId != uid) return
+        val selfNotifId = "bday_self_${year}_${uid}"
+        if (!isAlreadyAlerted(selfNotifId)) {
+            val selfRef = db.collection("users").document(uid).collection("notifications").document(selfNotifId)
+            val selfExists = runCatching { selfRef.get().await().exists() }.getOrDefault(false)
+            if (!selfExists) {
+                createNotificationInternal(
+                    recipientId = uid,
+                    actorId = uid,
+                    actorName = "ANGELRYN Celebration",
+                    actorUsername = me.username,
+                    actorAvatarKey = me.avatarKey,
+                    actorAvatarData = me.avatarData,
+                    type = NotificationType.BIRTHDAY,
+                    message = "Happy Birthday, ${me.displayName.ifBlank { "Poet" }}! 🎂 Wishing you love, light, and unforgettable verses today.",
+                    targetId = uid,
+                    customId = selfNotifId
+                )
+            }
+            markAlerted(selfNotifId)
+        }
+
+        if (!me.birthdayVisible || !me.birthdayNotifyFriends) return
+        val displayName = me.displayName.ifBlank { "A writer you follow" }
+        // Limit fan-out safely to keep writes lightweight and battery-friendly.
+        recipientIds.filter { it.isNotBlank() && it != uid }.take(40).forEach { targetUid ->
+            val alertId = "bday_alert_${year}_${uid}_${targetUid}"
+            if (!isAlreadyAlerted(alertId)) {
+                createNotificationInternal(
+                    recipientId = targetUid,
+                    actorId = uid,
+                    actorName = displayName,
+                    actorUsername = me.username,
+                    actorAvatarKey = me.avatarKey,
+                    actorAvatarData = me.avatarData,
+                    type = NotificationType.BIRTHDAY,
+                    message = "Today is $displayName's birthday! 🎂 Tap to visit their profile and send a warm greeting.",
+                    targetId = uid,
+                    customId = alertId
+                )
+                markAlerted(alertId)
+            }
+        }
+    }
+
+    /**
+     * Sends a birthday wish notification to another user (deduped once per sender/recipient/year).
+     */
+    suspend fun sendBirthdayWish(
+        sender: UserProfile,
+        recipient: UserProfile,
+        message: String,
+        year: Int
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (recipient.userId.isBlank() || recipient.userId == uid) {
+            return Result.failure(IllegalArgumentException("Invalid birthday recipient."))
+        }
+        val path = "users/${recipient.userId}/notifications"
+        return try {
+            val wishId = "bday_wish_${year}_${recipient.userId}_${uid}"
+            val ref = db.collection("users").document(recipient.userId)
+                .collection("notifications").document(wishId)
+            val body = message.trim().ifBlank {
+                "Happy Birthday, ${recipient.displayName.ifBlank { "Poet" }}! Wishing you a wonderful year full of inspiration! 🎂"
+            }.take(300)
+            val payload = mutableMapOf<String, Any>(
+                "recipientId" to recipient.userId,
+                "actorId" to uid,
+                "actorName" to sender.displayName.ifBlank { "ANGELRYN Poet" }.take(80),
+                "actorUsername" to sender.username.take(40),
+                "actorAvatarKey" to sender.avatarKey.ifBlank { "quill_navy" }.take(60),
+                "type" to NotificationType.BIRTHDAY.name,
+                "message" to body,
+                "targetId" to uid,
+                "secondaryTargetId" to "wish",
+                "readStatus" to false,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            sender.avatarData?.takeIf { it.isNotBlank() }?.let {
+                payload["actorAvatarData"] = it.take(195000)
+            }
+            ref.set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeSeasonalEvents(): Flow<List<SeasonalEvent>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("seasonal_events")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(SeasonalEvent::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedWith(compareBy({ it.dateMonth }, { it.dateDay }, { it.title.lowercase() }))
+                }
+                .flowOn(Dispatchers.Default)
+                .logAndRethrow(OperationType.LIST, "seasonal_events", uid)
+        )
+    }
+
+    suspend fun saveSeasonalEvent(event: SeasonalEvent): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val eventId = event.id.ifBlank { "ev_${UUID.randomUUID().toString().replace("-", "").take(12)}" }
+        val path = "seasonal_events/$eventId"
+        return try {
+            require(event.title.trim().length >= 2) { "Event title must be at least 2 characters." }
+            val safeMonth = event.dateMonth.coerceIn(1L, 12L)
+            val safeDay = event.dateDay.coerceIn(1L, maxDaysInMonth(safeMonth.toInt(), if (event.dateYear > 0L) event.dateYear.toInt() else 2024).toLong())
+            val safeEnd = if (event.endDay > safeDay) event.endDay.coerceIn(safeDay, 31L) else 0L
+            val safeYear = if (event.dateYear in 2020L..2100L) event.dateYear else 0L
+            val ref = db.collection("seasonal_events").document(eventId)
+            if (event.id.isBlank()) {
+                ref.set(
+                    mapOf(
+                        "title" to event.title.trim().take(100),
+                        "eventType" to event.eventType.takeIf { it in listOf("HOLIDAY", "CELEBRATION", "OVERRIDE") }.orEmpty().ifBlank { "CELEBRATION" },
+                        "animationKey" to SeasonalThemeKey.fromRaw(event.animationKey).name,
+                        "dateMonth" to safeMonth,
+                        "dateDay" to safeDay,
+                        "dateYear" to safeYear,
+                        "endDay" to safeEnd,
+                        "greetingMessage" to event.greetingMessage.trim().take(320),
+                        "active" to event.active,
+                        "showBanner" to event.showBanner,
+                        "createdBy" to uid,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                ref.update(
+                    mapOf(
+                        "title" to event.title.trim().take(100),
+                        "eventType" to event.eventType.takeIf { it in listOf("HOLIDAY", "CELEBRATION", "OVERRIDE") }.orEmpty().ifBlank { "CELEBRATION" },
+                        "animationKey" to SeasonalThemeKey.fromRaw(event.animationKey).name,
+                        "dateMonth" to safeMonth,
+                        "dateDay" to safeDay,
+                        "dateYear" to safeYear,
+                        "endDay" to safeEnd,
+                        "greetingMessage" to event.greetingMessage.trim().take(320),
+                        "active" to event.active,
+                        "showBanner" to event.showBanner,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, if (event.id.isBlank()) OperationType.CREATE else OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteSeasonalEvent(eventId: String): Result<Unit> {
+        val path = "seasonal_events/$eventId"
+        return try {
+            requireUserId()
+            db.collection("seasonal_events").document(eventId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
         }
     }
 }

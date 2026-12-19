@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -109,7 +110,9 @@ import com.example.data.VerificationRequest
 import com.example.data.VerificationStatus
 import com.example.data.VerifiedBadgeTier
 import com.example.data.badgeTier
+import com.example.data.blueBadgeRecognitionSummary
 import com.example.data.dateTimeLabel
+import com.example.data.isRecognizedForBlueBadge
 import com.example.data.relativeTimeLabel
 import com.example.ui.components.BlueBadgeBg
 import com.example.ui.components.BlueVerifiedColor
@@ -169,6 +172,14 @@ fun NglInboxScreen(
     var replyingTarget by remember { mutableStateOf<AnonymousMessage?>(null) }
     var replyDraft by remember { mutableStateOf("") }
     var sendDialogRecipient by remember { mutableStateOf<UserProfile?>(null) }
+
+    BackHandler {
+        if (sendDialogRecipient != null) {
+            sendDialogRecipient = null
+        } else {
+            onBack()
+        }
+    }
 
     val allMessages = (messagesState as? UiState.Success)?.data ?: emptyList()
     val inboxMessages = remember(allMessages) { allMessages.filter { !it.blocked } }
@@ -1009,6 +1020,18 @@ fun VerificationCenterScreen(
 
     var activePaymentFeature by remember { mutableStateOf<VerificationFeatureType?>(null) }
 
+    BackHandler {
+        if (activePaymentFeature != null) {
+            activePaymentFeature = null
+        } else {
+            onBack()
+        }
+    }
+
+    val isBlueBadgeRecognized = remember(profile, paymentConfig) {
+        profile.isRecognizedForBlueBadge(paymentConfig)
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -1063,18 +1086,36 @@ fun VerificationCenterScreen(
             }
         }
 
-        // Feature 1: Blue Verified Badge (₱49)
+        // Feature 1: Blue Verified Badge (₱49) — Founder-controlled recognition gate
         item {
             val userBadge = profile.badgeTier()
+            val lockExplanation = paymentConfig.blueBadgeLockReason.ifBlank {
+                PaymentConfig().blueBadgeLockReason
+            }
+            val recognitionStatusNote = when {
+                userBadge != VerifiedBadgeTier.NONE -> ""
+                isBlueBadgeRecognized -> profile.blueBadgeRecognitionSummary(paymentConfig)
+                paymentConfig.autoUnlockRecognizedWriters ->
+                    "Progress: ${profile.followersCount}/${paymentConfig.minFollowersForBlueBadge} followers • ${profile.poemsCount}/${paymentConfig.minPoemsForBlueBadge} poems • Featured/Founder Unlock"
+                else -> "Locked by Founder • Available once your writer profile is recognized"
+            }
             VerificationFeatureCard(
                 title = "Blue Verified Badge",
-                priceLabel = "₱${paymentConfig.feeAmountPhp.coerceAtLeast(VERIFICATION_FEE_PHP.toLong())}.00",
+                priceLabel = if (isBlueBadgeRecognized || userBadge != VerifiedBadgeTier.NONE) {
+                    "₱${paymentConfig.feeAmountPhp.coerceAtLeast(VERIFICATION_FEE_PHP.toLong())}.00"
+                } else {
+                    "₱${paymentConfig.feeAmountPhp.coerceAtLeast(VERIFICATION_FEE_PHP.toLong())}.00 • Recognized Writers Only"
+                },
                 description = "Receive an official Blue Verified checkmark beside your name across the feed, Discover, Reels, and your profile after manual Founder review.",
                 isUnlocked = userBadge == VerifiedBadgeTier.BLUE || userBadge == VerifiedBadgeTier.GOLD,
                 unlockedLabel = if (userBadge == VerifiedBadgeTier.GOLD) "Gold Founder Seal Active" else "Blue Verified Badge Active",
+                isAccessLocked = userBadge == VerifiedBadgeTier.NONE && !isBlueBadgeRecognized,
+                lockReason = lockExplanation,
+                recognitionNote = recognitionStatusNote,
                 request = badgeRequest,
                 badgePreview = { VerifiedBadgeIcon(tier = VerifiedBadgeTier.BLUE, showLabel = true) },
                 ctaTestTag = "get_blue_verified_button",
+                lockedTestTag = "blue_badge_locked_button",
                 ctaLabel = if (badgeRequest?.status == VerificationStatus.REJECTED.name) {
                     "Resubmit Payment Proof (₱49)"
                 } else {
@@ -1136,9 +1177,13 @@ private fun VerificationFeatureCard(
     description: String,
     isUnlocked: Boolean,
     unlockedLabel: String,
+    isAccessLocked: Boolean = false,
+    lockReason: String = "",
+    recognitionNote: String = "",
     request: VerificationRequest?,
     badgePreview: @Composable () -> Unit,
     ctaTestTag: String,
+    lockedTestTag: String = "locked_feature_button",
     ctaLabel: String,
     onOpenPayment: () -> Unit
 ) {
@@ -1148,7 +1193,10 @@ private fun VerificationFeatureCard(
     Card(
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isAccessLocked) LiteraryGold.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+        )
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
@@ -1211,7 +1259,73 @@ private fun VerificationFeatureCard(
                         }
                     }
                 }
+                isAccessLocked -> {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = GoldBadgeBg.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, LiteraryGold.copy(alpha = 0.7f))
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Icon(Icons.Default.Lock, contentDescription = null, tint = DeepNavy, modifier = Modifier.size(18.dp))
+                                Text(
+                                    text = "Not Yet Eligible • Recognized Writers Only",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = DeepNavy
+                                )
+                            }
+                            if (lockReason.isNotBlank()) {
+                                Text(
+                                    text = lockReason,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = DeepNavy
+                                )
+                            }
+                            if (recognitionNote.isNotBlank()) {
+                                Text(
+                                    text = recognitionNote,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFF78350F)
+                                )
+                            }
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = {},
+                        enabled = false,
+                        modifier = Modifier.fillMaxWidth().testTag(lockedTestTag)
+                    ) {
+                        Icon(Icons.Default.Lock, null, Modifier.size(17.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Locked Until Recognized")
+                    }
+                }
                 else -> {
+                    if (recognitionNote.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = EmeraldSuccess.copy(alpha = 0.12f)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(Icons.Default.CheckCircle, contentDescription = null, tint = EmeraldSuccess, modifier = Modifier.size(15.dp))
+                                Text(
+                                    text = recognitionNote,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = EmeraldSuccess,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
                     if (status == VerificationStatus.REJECTED && request != null) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),

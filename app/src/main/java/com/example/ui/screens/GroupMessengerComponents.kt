@@ -32,9 +32,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Group
@@ -95,6 +97,8 @@ import com.example.data.isClosedNow
 import com.example.data.isCurrentlyOnline
 import com.example.data.isGroupAdmin
 import com.example.data.isGroupStaff
+import com.example.data.memberDisplayName
+import com.example.data.shortChatDisplayName
 import com.example.ui.components.WriterAvatar
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.LavenderAccent
@@ -311,6 +315,8 @@ fun GroupInfoDialog(
     writersById: Map<String, UserProfile>,
     onDismiss: () -> Unit,
     onUpdateGroupDetails: (name: String, description: String, announcement: String, avatarData: String?) -> Unit,
+    onUpdateGroupAvatar: (avatarData: String) -> Unit = {},
+    onUpdateMemberNickname: (targetUid: String, nickname: String) -> Unit = { _, _ -> },
     onAddMember: (UserProfile) -> Unit,
     onRemoveMember: (String) -> Unit,
     onSetMemberRole: (String, String) -> Unit,
@@ -332,13 +338,18 @@ fun GroupInfoDialog(
     var editAnn by remember(conversation.groupAnnouncement) { mutableStateOf(conversation.groupAnnouncement) }
     var editAvatar by remember(conversation.groupAvatarData) { mutableStateOf(conversation.groupAvatarData) }
     var showAddMemberPicker by remember { mutableStateOf(false) }
+    var showNicknamesDialog by remember { mutableStateOf(false) }
 
     val avatarPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         if (uri != null) {
             scope.launch {
-                editAvatar = MediaUtils.uriToCompressedBase64(context, uri, maxDim = 480, quality = 72)
+                val encoded = MediaUtils.uriToCompressedBase64(context, uri, maxDim = 480, quality = 72)
+                if (!encoded.isNullOrBlank()) {
+                    editAvatar = encoded
+                    onUpdateGroupAvatar(encoded)
+                }
             }
         }
     }
@@ -363,6 +374,71 @@ fun GroupInfoDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                // Group Photo Header — any group member can tap to change the group picture
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val gBmp = MediaUtils.rememberBase64Bitmap(editAvatar)
+                    Box(
+                        modifier = Modifier
+                            .size(84.dp)
+                            .clickable {
+                                avatarPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            }
+                            .testTag("group_info_change_photo_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(80.dp)
+                                .clip(CircleShape)
+                                .background(LavenderAccent.copy(alpha = 0.2f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (gBmp != null) {
+                                Image(
+                                    bitmap = gBmp.asImageBitmap(),
+                                    contentDescription = "Group chat photo",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.matchParentSize()
+                                )
+                            } else {
+                                Icon(Icons.Default.Group, contentDescription = "Group chat photo", tint = LavenderAccent, modifier = Modifier.size(38.dp))
+                            }
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primary,
+                            shadowElevation = 2.dp,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .size(28.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Default.CameraAlt, contentDescription = "Change group photo", tint = PureWhite, modifier = Modifier.size(15.dp))
+                            }
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = { avatarPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                        modifier = Modifier.testTag("group_info_upload_photo_button")
+                    ) {
+                        Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Change Group Photo")
+                    }
+                    TextButton(
+                        onClick = { showNicknamesDialog = true },
+                        modifier = Modifier.testTag("group_info_nicknames_button")
+                    ) {
+                        Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Edit Chat Nicknames")
+                    }
+                }
+
                 Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)) {
                     Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Shareable Invite Link & Code", style = MaterialTheme.typography.labelLarge)
@@ -387,7 +463,7 @@ fun GroupInfoDialog(
                                 onClick = {
                                     val share = Intent(Intent.ACTION_SEND).apply {
                                         type = "text/plain"
-                                        putExtra(Intent.EXTRA_TEXT, "Join \"${conversation.groupName}\" on ANGELRYN Messenger! Invite Code: ${conversation.inviteCode} ($inviteLink)")
+                                        putExtra(Intent.EXTRA_TEXT, "Join \"${conversation.groupName}\" on ANGELRYN Chat Sya Ohh! Invite Code: ${conversation.inviteCode} ($inviteLink)")
                                     }
                                     context.startActivity(Intent.createChooser(share, "Share Group Invite"))
                                 },
@@ -463,7 +539,9 @@ fun GroupInfoDialog(
 
                 conversation.participantIds.forEach { uid ->
                     val w = writersById[uid]
-                    val name = w?.displayName ?: conversation.participantNames[uid] ?: "Writer"
+                    val name = conversation.memberDisplayName(uid, writersById)
+                    val realShortName = (w?.displayName ?: conversation.participantNames[uid] ?: "Writer").shortChatDisplayName()
+                    val hasNick = !conversation.memberNicknames[uid].isNullOrBlank()
                     val isCreator = uid == conversation.createdBy
                     val isMemberAdmin = uid in conversation.adminIds || isCreator
                     val isMemberMod = uid in conversation.moderatorIds && !isMemberAdmin
@@ -489,7 +567,13 @@ fun GroupInfoDialog(
                             Spacer(Modifier.width(8.dp))
                             Column {
                                 Text(name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(roleLabel, style = MaterialTheme.typography.labelSmall, color = LavenderAccent)
+                                Text(
+                                    text = if (hasNick) "$roleLabel • $realShortName" else roleLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = LavenderAccent,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                         if (uid != currentUserId && !isCreator) {
@@ -550,6 +634,161 @@ fun GroupInfoDialog(
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } }
+    )
+
+    if (showNicknamesDialog) {
+        ChatNicknamesDialog(
+            conversation = conversation,
+            currentUserId = currentUserId,
+            writersById = writersById,
+            onSaveNickname = onUpdateMemberNickname,
+            onDismiss = { showNicknamesDialog = false }
+        )
+    }
+}
+
+@Composable
+fun ChatNicknamesDialog(
+    conversation: Conversation,
+    currentUserId: String,
+    writersById: Map<String, UserProfile>,
+    onSaveNickname: (targetUid: String, nickname: String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var editingUid by remember { mutableStateOf<String?>(null) }
+    var draftNickname by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Default.Edit, contentDescription = null, tint = LavenderAccent)
+                Text("Chat Nicknames")
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 380.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Set custom nicknames shown only inside this conversation.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                conversation.participantIds.forEach { uid ->
+                    val profile = writersById[uid]
+                    val realShortName = (profile?.displayName?.takeIf { it.isNotBlank() }
+                        ?: conversation.participantNames[uid]
+                        ?: if (uid == currentUserId) "You" else "Writer").shortChatDisplayName()
+                    val currentNick = conversation.memberNicknames[uid].orEmpty()
+                    val isEditing = editingUid == uid
+
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                WriterAvatar(
+                                    displayName = currentNick.ifBlank { realShortName },
+                                    avatarKey = profile?.avatarKey ?: "quill_navy",
+                                    avatarData = profile?.avatarData,
+                                    sizeDp = 36,
+                                    isOnline = false
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = currentNick.ifBlank { realShortName },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = if (currentNick.isNotBlank()) {
+                                            "Real name: $realShortName"
+                                        } else {
+                                            if (uid == currentUserId) "You • Set nickname" else "Set nickname"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (!isEditing) {
+                                    IconButton(
+                                        onClick = {
+                                            editingUid = uid
+                                            draftNickname = currentNick
+                                        },
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("edit_nickname_button_$uid")
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Edit,
+                                            contentDescription = "Edit nickname for $realShortName",
+                                            tint = LavenderAccent,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            if (isEditing) {
+                                OutlinedTextField(
+                                    value = draftNickname,
+                                    onValueChange = { if (it.length <= 32) draftNickname = it },
+                                    label = { Text("Nickname (max 32)") },
+                                    placeholder = { Text(realShortName) },
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("nickname_input_$uid")
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (currentNick.isNotBlank()) {
+                                        TextButton(
+                                            onClick = {
+                                                onSaveNickname(uid, "")
+                                                editingUid = null
+                                            }
+                                        ) { Text("Reset") }
+                                    }
+                                    Spacer(Modifier.weight(1f))
+                                    TextButton(onClick = { editingUid = null }) { Text("Cancel") }
+                                    Button(
+                                        onClick = {
+                                            onSaveNickname(uid, draftNickname.trim())
+                                            editingUid = null
+                                        },
+                                        modifier = Modifier.testTag("save_nickname_button_$uid")
+                                    ) { Text("Save") }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Done") }
+        }
     )
 }
 
