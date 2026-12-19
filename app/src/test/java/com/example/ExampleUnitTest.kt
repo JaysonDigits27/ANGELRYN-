@@ -437,4 +437,56 @@ class ExampleUnitTest {
     assertNotNull(rizal)
     assertEquals(com.example.data.SeasonalThemeKey.RIZAL, rizal!!.themeKey)
   }
+
+  @Test
+  fun angelAiNativeChatModels_areValid() {
+    assertEquals("angel_ai_user_123", com.example.data.angelAiConversationId("user_123"))
+
+    assertEquals("Chat with ANGEL AI", com.example.data.buildThreadTitleFromMessage("   "))
+    assertEquals("Kumusta Angel?", com.example.data.buildThreadTitleFromMessage("  Kumusta   Angel?  "))
+    val longTitle = com.example.data.buildThreadTitleFromMessage(
+      "Can you help me write a heartfelt Tagalog poem about rain and quiet mornings?"
+    )
+    assertTrue(longTitle.endsWith("…"))
+    assertTrue(longTitle.length <= 42)
+
+    val (type403, msg403) = com.example.data.sanitizeAiErrorForTelemetry(
+      RuntimeException("HTTP 403 app check rejected for secret@email.com")
+    )
+    assertEquals("APP_CHECK_403", type403)
+    assertFalse(msg403.contains("secret@email.com"))
+    assertTrue(
+      com.example.data.friendlyAngelAiErrorMessage(RuntimeException("deadline timeout")).contains("too long")
+    )
+    assertEquals("QUOTA_429", com.example.data.sanitizeAiErrorForTelemetry(RuntimeException("429 resource_exhausted")).first)
+    assertEquals("OVERLOADED_503", com.example.data.sanitizeAiErrorForTelemetry(RuntimeException("503 unavailable")).first)
+    assertEquals("NETWORK", com.example.data.sanitizeAiErrorForTelemetry(RuntimeException("Unable to resolve host")).first)
+
+    val defaultConfig = com.example.data.AngelAiConfig()
+    assertTrue(defaultConfig.isAvailableForChat())
+    assertEquals("Online • AI Companion", defaultConfig.statusLabel())
+
+    val pausedConfig = defaultConfig.copy(enabled = false)
+    assertFalse(pausedConfig.isAvailableForChat())
+    assertEquals("Currently paused", pausedConfig.statusLabel())
+
+    val maintenanceConfig = defaultConfig.copy(enabled = true, availabilityStatus = "MAINTENANCE")
+    assertFalse(maintenanceConfig.isAvailableForChat())
+    assertEquals("Under maintenance", maintenanceConfig.statusLabel())
+
+    val busyConfig = defaultConfig.copy(enabled = true, availabilityStatus = "BUSY")
+    assertTrue(busyConfig.isAvailableForChat())
+    assertEquals("Busy • AI Companion", busyConfig.statusLabel())
+
+    assertEquals(
+      com.example.data.AngelAiPersonalityPreset.CREATIVE_MUSE,
+      com.example.data.AngelAiPersonalityPreset.fromKey("creative")
+    )
+    assertEquals(
+      com.example.data.AngelAiPersonalityPreset.FRIENDLY_COMPANION,
+      com.example.data.AngelAiPersonalityPreset.fromKey("unknown_preset")
+    )
+    assertTrue(defaultConfig.copy(systemInstruction = "  ").effectiveSystemInstruction().isNotBlank())
+  }
 }
+

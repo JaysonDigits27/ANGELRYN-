@@ -2003,3 +2003,146 @@ test("Private account security hashes are owner-only and /usernames enforces uni
   await assertSucceeds(aliceDb.collection("usernames").doc("alice_ink").delete());
 });
 
+test("ANGEL AI native chat: strict per-user isolation (even Founder denied private chats) and Founder-only controls/stats/errors", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const founderDb = testEnv.authenticatedContext("founder_primary", {
+    email: "angelesjayso333@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const now = pastDate(2000);
+  const dateKey = "2026-12-19";
+
+  // Owner writes private Angel AI meta, thread, message, and usage
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_chat").doc("meta").set({
+      userId: ALICE_UID,
+      conversationId: `angel_ai_${ALICE_UID}`,
+      activeThreadId: "default",
+      lastMessagePreview: "Kumusta Angel!",
+      lastSenderRole: "USER",
+      hasUnread: false,
+      messageCount: 1,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_chat").doc("meta").collection("threads").doc("default").set({
+      userId: ALICE_UID,
+      title: "Kumusta Angel!",
+      lastMessagePreview: "Kumusta Angel!",
+      messageCount: 1,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_chat").doc("meta").collection("messages").doc("msg_1").set({
+      userId: ALICE_UID,
+      threadId: "default",
+      role: "USER",
+      text: "Kumusta Angel!",
+      modelUsed: "",
+      isError: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_usage").doc(dateKey).set({
+      userId: ALICE_UID,
+      dateKey,
+      messageCount: 1,
+      errorCount: 0,
+      updatedAt: now,
+    })
+  );
+
+  // Owner can list their own threads & messages (matches real app queries!) and hide from inbox
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_chat").doc("meta").collection("threads").get()
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_chat").doc("meta").collection("messages")
+      .where("threadId", "==", "default").get()
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_chat").doc("meta").update({
+      hiddenFromInbox: true,
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Another user AND even the Founder CANNOT read/write/list Alice's private AI chat
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("ai_chat").doc("meta").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("ai_chat").doc("meta").collection("threads").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("ai_chat").doc("meta").collection("messages").where("threadId", "==", "default").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("ai_chat").doc("meta").collection("messages").doc("msg_1").get());
+  await assertFails(founderDb.collection("users").doc(ALICE_UID).collection("ai_chat").doc("meta").get());
+  await assertFails(founderDb.collection("users").doc(ALICE_UID).collection("ai_chat").doc("meta").collection("threads").doc("default").get());
+  await assertFails(founderDb.collection("users").doc(ALICE_UID).collection("ai_chat").doc("meta").collection("messages").doc("msg_1").get());
+  await assertFails(founderDb.collection("users").doc(ALICE_UID).collection("ai_usage").doc(dateKey).get());
+
+  // Founder configures official ANGEL AI settings; signed-in user can read doc only
+  await assertSucceeds(
+    founderDb.collection("angel_ai_config").doc("official").set({
+      enabled: true,
+      availabilityStatus: "ONLINE",
+      availabilityNotice: "",
+      personalityPreset: "FRIENDLY",
+      systemInstruction: "Be warm and natural.",
+      dailyMessageLimit: 0,
+      maxHistoryTurns: 16,
+      maxOutputTokens: 1024,
+      welcomeMessage: "Hi! Ako si ANGEL AI.",
+      updatedBy: "founder_primary",
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(aliceDb.collection("angel_ai_config").doc("official").get());
+  await assertFails(aliceDb.collection("angel_ai_config").get());
+  await assertFails(
+    aliceDb.collection("angel_ai_config").doc("official").update({
+      enabled: false,
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Aggregated stats: users can increment with no private text, cannot read; Founder can read/list
+  await assertSucceeds(
+    aliceDb.collection("angel_ai_stats").doc(dateKey).set({
+      dateKey,
+      totalMessages: 1,
+      totalRegenerations: 0,
+      totalErrors: 0,
+      lastErrorType: "",
+      updatedAt: now,
+    })
+  );
+  await assertFails(aliceDb.collection("angel_ai_stats").doc(dateKey).get());
+  await assertFails(
+    aliceDb.collection("angel_ai_stats").doc(dateKey).update({
+      totalMessages: 2,
+      privatePrompt: "should fail",
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertSucceeds(founderDb.collection("angel_ai_stats").get());
+
+  // Sanitized error logs: users can create sanitized entry, cannot read; Founder can read/delete
+  await assertSucceeds(
+    aliceDb.collection("angel_ai_errors").doc("err_1").set({
+      errorType: "TIMEOUT",
+      modelName: "gemini-4-hydrogen",
+      sanitizedMessage: "Model response timed out.",
+      dateKey,
+      createdAt: now,
+    })
+  );
+  await assertFails(aliceDb.collection("angel_ai_errors").doc("err_1").get());
+  await assertSucceeds(founderDb.collection("angel_ai_errors").get());
+  await assertSucceeds(founderDb.collection("angel_ai_errors").doc("err_1").delete());
+});
+
+

@@ -134,8 +134,15 @@ import com.example.data.lastSeenLabel
 import com.example.data.memberDisplayName
 import com.example.data.relativeTimeLabel
 import com.example.data.shortChatDisplayName
+import com.example.data.ANGEL_AI_DISPLAY_NAME
+import com.example.data.AngelAiChatMeta
+import com.example.data.AngelAiConfig
+import com.example.data.AngelAiMessage
+import com.example.data.AngelAiThread
+import com.example.data.AngelAiUsage
 import com.example.data.VerifiedBadgeTier
 import com.example.data.badgeTier
+import com.example.ui.components.AngelAiFloatingShortcut
 import com.example.ui.components.VerifiedBadgeIcon
 import com.example.ui.components.WriterAvatar
 import com.example.ui.theme.DeepNavy
@@ -232,7 +239,32 @@ fun MessagesScreen(
     onReportUser: (String) -> Unit,
     onReportGroup: (Conversation) -> Unit = {},
     onCopyFeedback: () -> Unit = {},
-    onRetry: () -> Unit = {}
+    onRetry: () -> Unit = {},
+    // --- ANGEL AI Native Chat (Strictly Isolated from Human Conversations) ---
+    isAngelAiOpen: Boolean = false,
+    angelAiConfig: AngelAiConfig = AngelAiConfig(),
+    angelAiMeta: AngelAiChatMeta? = null,
+    angelAiThreads: List<AngelAiThread> = emptyList(),
+    angelAiMessages: List<AngelAiMessage> = emptyList(),
+    angelAiTodayUsage: AngelAiUsage? = null,
+    isAngelAiGenerating: Boolean = false,
+    angelAiStreamingText: String = "",
+    angelAiErrorMessage: String? = null,
+    onOpenAngelAi: () -> Unit = {},
+    onCloseAngelAi: () -> Unit = {},
+    onMarkAngelAiRead: () -> Unit = {},
+    onSendAngelAiMessage: (String) -> Unit = {},
+    onRegenerateAngelAiMessage: (AngelAiMessage) -> Unit = {},
+    onRetryAngelAiMessage: () -> Unit = {},
+    onDeleteAngelAiMessage: (AngelAiMessage) -> Unit = {},
+    onClearAngelAiConversation: () -> Unit = {},
+    onStartNewAngelAiConversation: () -> Unit = {},
+    isAngelAiHiddenFromInbox: Boolean = false,
+    onSwitchAngelAiThread: (AngelAiThread) -> Unit = {},
+    onDeleteAngelAiThread: (AngelAiThread) -> Unit = {},
+    onHideAngelAiFromInbox: () -> Unit = {},
+    onRefreshAngelAiHistory: () -> Unit = {},
+    onAngelAiCopyFeedback: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -245,6 +277,33 @@ fun MessagesScreen(
     var previewSharedMsg by remember { mutableStateOf<DirectMessage?>(null) }
 
     val conversationsList = (conversationsState as? UiState.Success)?.data ?: emptyList()
+
+    if (isAngelAiOpen) {
+        AngelAiConversationView(
+            meta = angelAiMeta,
+            config = angelAiConfig,
+            threads = angelAiThreads,
+            messages = angelAiMessages,
+            todayUsage = angelAiTodayUsage,
+            isGenerating = isAngelAiGenerating,
+            streamingText = angelAiStreamingText,
+            errorMessage = angelAiErrorMessage,
+            onBack = onCloseAngelAi,
+            onMarkRead = onMarkAngelAiRead,
+            onSendMessage = onSendAngelAiMessage,
+            onRegenerateMessage = onRegenerateAngelAiMessage,
+            onRetryLastFailed = onRetryAngelAiMessage,
+            onDeleteMessage = onDeleteAngelAiMessage,
+            onClearConversation = onClearAngelAiConversation,
+            onStartNewConversation = onStartNewAngelAiConversation,
+            onSwitchThread = onSwitchAngelAiThread,
+            onDeleteThread = onDeleteAngelAiThread,
+            onRemoveFromInbox = onHideAngelAiFromInbox,
+            onRefreshHistory = onRefreshAngelAiHistory,
+            onCopyFeedback = onAngelAiCopyFeedback
+        )
+        return
+    }
 
     if (selectedConversation != null) {
         BackHandler { onSelectConversation(null) }
@@ -1894,9 +1953,23 @@ fun MessagesScreen(
         )
     }
 
+    val showAngelAiInInbox = remember(inboxFilter, q, angelAiMeta, isAngelAiHiddenFromInbox) {
+        val matchesTab = inboxFilter == "All" || inboxFilter == "Pinned"
+        val explicitSearch = q.isNotEmpty() && (
+            ANGEL_AI_DISPLAY_NAME.lowercase().contains(q) ||
+                "angel".contains(q) ||
+                q == "ai"
+            )
+        val matchesSearch = q.isEmpty() ||
+            explicitSearch ||
+            angelAiMeta?.lastMessagePreview?.lowercase()?.contains(q) == true
+        matchesTab && matchesSearch && (!isAngelAiHiddenFromInbox || explicitSearch)
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 92.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
@@ -2010,17 +2083,54 @@ fun MessagesScreen(
         }
 
         when (conversationsState) {
-            is UiState.Loading -> item {
-                Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            is UiState.Loading -> {
+                if (showAngelAiInInbox) {
+                    item(key = "builtin_angel_ai_contact_loading") {
+                        AngelAiInboxCard(
+                            meta = angelAiMeta,
+                            config = angelAiConfig,
+                            isTyping = isAngelAiGenerating,
+                            onClick = onOpenAngelAi,
+                            onRemoveFromInbox = onHideAngelAiFromInbox
+                        )
+                    }
+                }
+                item {
+                    Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                }
             }
-            is UiState.Error -> item {
-                ErrorLiteraryCard(
-                    message = conversationsState.message,
-                    onRetry = onRetry
-                )
+            is UiState.Error -> {
+                if (showAngelAiInInbox) {
+                    item(key = "builtin_angel_ai_contact_error") {
+                        AngelAiInboxCard(
+                            meta = angelAiMeta,
+                            config = angelAiConfig,
+                            isTyping = isAngelAiGenerating,
+                            onClick = onOpenAngelAi,
+                            onRemoveFromInbox = onHideAngelAiFromInbox
+                        )
+                    }
+                }
+                item {
+                    ErrorLiteraryCard(
+                        message = conversationsState.message,
+                        onRetry = onRetry
+                    )
+                }
             }
             is UiState.Success -> {
-                if (filteredConvs.isEmpty()) {
+                if (showAngelAiInInbox) {
+                    item(key = "builtin_angel_ai_contact") {
+                        AngelAiInboxCard(
+                            meta = angelAiMeta,
+                            config = angelAiConfig,
+                            isTyping = isAngelAiGenerating,
+                            onClick = onOpenAngelAi,
+                            onRemoveFromInbox = onHideAngelAiFromInbox
+                        )
+                    }
+                }
+                if (filteredConvs.isEmpty() && !showAngelAiInInbox) {
                     item {
                         EmptyLiteraryState(
                             title = if (inboxFilter == "All" && inboxSearch.isBlank()) "Chat Sya Ohh is Ready" else "No Matching Chats",
@@ -2114,6 +2224,18 @@ fun MessagesScreen(
                 }
             }
         }
+    }
+
+    // Floating ANGEL AI shortcut inside Chat Sya Ohh inbox — always opens the same single ANGEL AI chat
+    AngelAiFloatingShortcut(
+        onClick = onOpenAngelAi,
+        hasUnread = angelAiMeta?.hasUnread == true,
+        enabled = angelAiConfig.enabled,
+        availabilityStatus = angelAiConfig.availabilityStatus,
+        modifier = Modifier
+            .align(Alignment.BottomEnd)
+            .padding(end = 18.dp, bottom = 18.dp)
+    )
     }
 
     if (showNewChatPicker) {

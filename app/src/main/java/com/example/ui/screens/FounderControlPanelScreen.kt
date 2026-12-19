@@ -94,6 +94,9 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.APP_SHARE_URL
 import com.example.data.APP_TAGLINE
+import com.example.data.AngelAiConfig
+import com.example.data.AngelAiDailyStats
+import com.example.data.AngelAiErrorLog
 import com.example.data.AnnouncementItem
 import com.example.data.AnonSafetyAudit
 import com.example.data.AnonymousMessage
@@ -202,6 +205,11 @@ fun FounderControlPanelScreen(
     weeklyAwards: List<com.example.data.WeeklyAward> = emptyList(),
     onSaveWeeklyAward: (com.example.data.WeeklyAward) -> Unit = {},
     onDeleteWeeklyAward: (String) -> Unit = {},
+    angelAiConfig: AngelAiConfig = AngelAiConfig(),
+    angelAiDailyStats: List<AngelAiDailyStats> = emptyList(),
+    angelAiErrors: List<AngelAiErrorLog> = emptyList(),
+    onSaveAngelAiConfig: (AngelAiConfig) -> Unit = {},
+    onClearAngelAiErrors: () -> Unit = {},
     onBack: () -> Unit
 ) {
     BackHandler {
@@ -353,6 +361,7 @@ fun FounderControlPanelScreen(
                 val tabs = listOf(
                     "HelpInbox" to if (openHelpCount > 0) "Tutulungan ($openHelpCount)" else "Help Inbox",
                     "Analytics" to "Analytics",
+                    "AngelAI" to if (angelAiErrors.isNotEmpty()) "ANGEL AI (${angelAiErrors.size})" else "ANGEL AI",
                     "Users" to "Users & Badges",
                     "Featured" to "Featured Content",
                     "AnonSafety" to if (anonReportIds.isNotEmpty() || anonHelpNeedsAttention > 0) {
@@ -2020,6 +2029,18 @@ fun FounderControlPanelScreen(
                     onAddClick = { showWeeklyAwardDialog = true },
                     onDeleteAward = { onDeleteWeeklyAward(it.id) }
                 )
+            }
+
+            "AngelAI" -> {
+                item {
+                    FounderAngelAiSection(
+                        config = angelAiConfig,
+                        dailyStats = angelAiDailyStats,
+                        recentErrors = angelAiErrors,
+                        onSaveConfig = onSaveAngelAiConfig,
+                        onClearErrorLogs = onClearAngelAiErrors
+                    )
+                }
             }
 
             else -> {

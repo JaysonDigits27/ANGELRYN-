@@ -7,8 +7,19 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.AiPoetryAssistantRepository
 import com.example.data.AiQuizGame
 import com.example.data.AiTaskKind
+import com.example.data.ANGEL_AI_DEFAULT_THREAD_ID
+import com.example.data.AngelAiChatMeta
+import com.example.data.AngelAiChatRepository
+import com.example.data.AngelAiConfig
+import com.example.data.AngelAiDailyStats
+import com.example.data.AngelAiErrorLog
+import com.example.data.AngelAiMessage
+import com.example.data.AngelAiThread
+import com.example.data.AngelAiUsage
 import com.example.data.AnnouncementItem
 import com.example.data.AnonymousMessage
+import com.example.data.friendlyAngelAiErrorMessage
+import com.example.data.sanitizeAiErrorForTelemetry
 import com.example.data.Book
 import com.example.data.BookReview
 import com.example.data.Bookmark
@@ -97,6 +108,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
@@ -147,6 +159,7 @@ class AngelrynViewModel(
     private val aiRepo: AiPoetryAssistantRepository,
     private val helpRepo: HelpSupportRepository,
     private val plusRepo: SocialPlusRepository,
+    private val angelAiRepo: AngelAiChatRepository,
     private val notifPrefs: android.content.SharedPreferences? = null,
     val currentUserId: String,
     val currentUserEmail: String,
@@ -2855,6 +2868,337 @@ class AngelrynViewModel(
         translationJob?.cancel()
         translationJob = null
         _translationState.value = AiUiState.Idle
+    }
+
+    // ==================== ANGEL AI NATIVE CHAT (ISOLATED FROM HUMAN CHATS) ====================
+
+    private val _isAngelAiOpen = MutableStateFlow(false)
+    val isAngelAiOpen: StateFlow<Boolean> = _isAngelAiOpen.asStateFlow()
+
+    private val _isAngelAiGenerating = MutableStateFlow(false)
+    val isAngelAiGenerating: StateFlow<Boolean> = _isAngelAiGenerating.asStateFlow()
+
+    private val _angelAiStreamingText = MutableStateFlow("")
+    val angelAiStreamingText: StateFlow<String> = _angelAiStreamingText.asStateFlow()
+
+    private val _angelAiErrorMessage = MutableStateFlow<String?>(null)
+    val angelAiErrorMessage: StateFlow<String?> = _angelAiErrorMessage.asStateFlow()
+
+    private val _angelAiRetryTick = MutableStateFlow(0)
+    private val _angelAiHiddenOverride = MutableStateFlow<Boolean?>(null)
+
+    private var angelAiJob: Job? = null
+    private var lastFailedUserPrompt: String? = null
+
+    val angelAiConfig: StateFlow<AngelAiConfig> =
+        _angelAiRetryTick
+            .flatMapLatest { angelAiRepo.observeConfig() }
+            .toSafeState(AngelAiConfig(), "angelAiConfig")
+
+    val angelAiMeta: StateFlow<AngelAiChatMeta?> =
+        _angelAiRetryTick
+            .flatMapLatest { angelAiRepo.observeMeta() }
+            .toSafeState(null, "angelAiMeta")
+
+    val isAngelAiHiddenFromInbox: StateFlow<Boolean> =
+        combine(_angelAiHiddenOverride, angelAiMeta) { override, meta ->
+            override ?: (meta?.hiddenFromInbox == true)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
+
+    val angelAiThreads: StateFlow<List<AngelAiThread>> =
+        _angelAiRetryTick
+            .flatMapLatest { angelAiRepo.observeThreads() }
+            .toSafeState(emptyList(), "angelAiThreads")
+
+    val angelAiMessages: StateFlow<List<AngelAiMessage>> =
+        combine(
+            _angelAiRetryTick,
+            angelAiMeta
+                .map { it?.activeThreadId?.ifBlank { ANGEL_AI_DEFAULT_THREAD_ID } ?: ANGEL_AI_DEFAULT_THREAD_ID }
+                .distinctUntilChanged()
+        ) { _, threadId -> threadId }
+            .flatMapLatest { threadId -> angelAiRepo.observeMessagesForThread(threadId) }
+            .toSafeState(emptyList(), "angelAiMessages")
+
+    val angelAiTodayUsage: StateFlow<AngelAiUsage?> =
+        _angelAiRetryTick
+            .flatMapLatest { angelAiRepo.observeTodayUsage() }
+            .toSafeState(null, "angelAiTodayUsage")
+
+    val founderAngelAiStats: StateFlow<List<AngelAiDailyStats>> =
+        angelAiRepo.observeDailyStats(isAdmin).toSafeState(emptyList(), "founderAngelAiStats")
+
+    val founderAngelAiErrors: StateFlow<List<AngelAiErrorLog>> =
+        angelAiRepo.observeRecentErrors(isAdmin).toSafeState(emptyList(), "founderAngelAiErrors")
+
+    fun retryAngelAiStreams() {
+        _angelAiRetryTick.value += 1
+    }
+
+    fun openAngelAiChat() {
+        _selectedConversationId.value = null
+        _isAngelAiOpen.value = true
+        _angelAiRetryTick.value += 1
+        viewModelScope.launch {
+            angelAiRepo.ensureConversationExists()
+                .onFailure { err ->
+                    _angelAiErrorMessage.value = err.localizedMessage ?: "Could not load ANGEL AI chat."
+                }
+            angelAiRepo.markRead()
+        }
+    }
+
+    fun closeAngelAiChat() {
+        _isAngelAiOpen.value = false
+    }
+
+    fun hideAngelAiFromInbox() {
+        _angelAiHiddenOverride.value = true
+        viewModelScope.launch {
+            angelAiRepo.setHiddenFromInbox(true)
+                .onSuccess {
+                    _actionBanner.value = "Removed ANGEL AI from inbox. Tap the Angel button on the side anytime to chat."
+                }
+                .onFailure { err ->
+                    _angelAiHiddenOverride.value = null
+                    _actionBanner.value = err.localizedMessage ?: "Could not remove ANGEL AI from inbox."
+                }
+        }
+    }
+
+    fun markAngelAiRead() {
+        viewModelScope.launch {
+            angelAiRepo.markRead()
+        }
+    }
+
+    fun sendAngelAiMessage(rawText: String) {
+        val text = rawText.trim()
+        if (text.isEmpty() || _isAngelAiGenerating.value) return
+        val cfg = angelAiConfig.value
+        if (!cfg.isAvailableForChat()) {
+            _angelAiErrorMessage.value = cfg.availabilityNotice.ifBlank {
+                "ANGEL AI is currently unavailable. Please check back soon!"
+            }
+            return
+        }
+        val used = angelAiTodayUsage.value?.messageCount ?: 0L
+        if (cfg.dailyMessageLimit > 0L && used >= cfg.dailyMessageLimit) {
+            _angelAiErrorMessage.value = "You reached today's limit (${cfg.dailyMessageLimit} messages). Please try again tomorrow!"
+            return
+        }
+
+        val currentThreadId = angelAiMeta.value?.activeThreadId?.ifBlank { ANGEL_AI_DEFAULT_THREAD_ID }
+            ?: ANGEL_AI_DEFAULT_THREAD_ID
+        val priorMessages = angelAiMessages.value.toList()
+        val isFirst = priorMessages.isEmpty()
+        _angelAiErrorMessage.value = null
+        _angelAiHiddenOverride.value = false
+        lastFailedUserPrompt = text
+
+        angelAiJob?.cancel()
+        angelAiJob = viewModelScope.launch {
+            angelAiRepo.saveUserMessage(currentThreadId, text, isFirst)
+                .onFailure { err ->
+                    _angelAiErrorMessage.value = err.localizedMessage ?: "Could not send message."
+                    return@launch
+                }
+            runAngelAiGeneration(
+                threadId = currentThreadId,
+                priorMessages = priorMessages,
+                userPrompt = text,
+                config = cfg,
+                replaceMessageId = null,
+                isRegeneration = false
+            )
+        }
+    }
+
+    fun regenerateAngelAiMessage(targetAiMsg: AngelAiMessage) {
+        if (_isAngelAiGenerating.value) return
+        val cfg = angelAiConfig.value
+        if (!cfg.isAvailableForChat()) {
+            _angelAiErrorMessage.value = "ANGEL AI is currently unavailable."
+            return
+        }
+        val used = angelAiTodayUsage.value?.messageCount ?: 0L
+        if (cfg.dailyMessageLimit > 0L && used >= cfg.dailyMessageLimit) {
+            _angelAiErrorMessage.value = "Daily ANGEL AI limit reached."
+            return
+        }
+        val allMsgs = angelAiMessages.value
+        val targetIndex = allMsgs.indexOfFirst { it.id == targetAiMsg.id }
+        if (targetIndex < 0) return
+        val priorBeforeTarget = allMsgs.subList(0, targetIndex)
+        val userTurnIndex = priorBeforeTarget.indexOfLast { !it.isFromAi() }
+        if (userTurnIndex < 0) return
+        val userPrompt = priorBeforeTarget[userTurnIndex].text
+        val historyBeforeUser = priorBeforeTarget.subList(0, userTurnIndex)
+        val threadId = targetAiMsg.threadId.ifBlank {
+            angelAiMeta.value?.activeThreadId ?: ANGEL_AI_DEFAULT_THREAD_ID
+        }
+        _angelAiErrorMessage.value = null
+        lastFailedUserPrompt = userPrompt
+
+        angelAiJob?.cancel()
+        angelAiJob = viewModelScope.launch {
+            runAngelAiGeneration(
+                threadId = threadId,
+                priorMessages = historyBeforeUser,
+                userPrompt = userPrompt,
+                config = cfg,
+                replaceMessageId = targetAiMsg.id,
+                isRegeneration = true
+            )
+        }
+    }
+
+    fun retryLastAngelAiMessage() {
+        val retryPrompt = lastFailedUserPrompt ?: angelAiMessages.value.lastOrNull { !it.isFromAi() }?.text ?: return
+        if (_isAngelAiGenerating.value) return
+        val cfg = angelAiConfig.value
+        if (!cfg.isAvailableForChat()) return
+        val allMsgs = angelAiMessages.value
+        val lastUserIdx = allMsgs.indexOfLast { !it.isFromAi() && it.text.trim() == retryPrompt.trim() }
+        val prior = if (lastUserIdx >= 0) allMsgs.subList(0, lastUserIdx) else allMsgs
+        val threadId = angelAiMeta.value?.activeThreadId?.ifBlank { ANGEL_AI_DEFAULT_THREAD_ID }
+            ?: ANGEL_AI_DEFAULT_THREAD_ID
+        _angelAiErrorMessage.value = null
+
+        angelAiJob?.cancel()
+        angelAiJob = viewModelScope.launch {
+            runAngelAiGeneration(
+                threadId = threadId,
+                priorMessages = prior,
+                userPrompt = retryPrompt,
+                config = cfg,
+                replaceMessageId = null,
+                isRegeneration = false
+            )
+        }
+    }
+
+    private suspend fun runAngelAiGeneration(
+        threadId: String,
+        priorMessages: List<AngelAiMessage>,
+        userPrompt: String,
+        config: AngelAiConfig,
+        replaceMessageId: String?,
+        isRegeneration: Boolean
+    ) {
+        _isAngelAiGenerating.value = true
+        _angelAiStreamingText.value = ""
+        var finalModel = "gemini-4-hydrogen"
+        var accumulated = ""
+        try {
+            angelAiRepo.streamChatReply(priorMessages, userPrompt, config).collect { event ->
+                accumulated = event.accumulatedText
+                finalModel = event.modelUsed
+                _angelAiStreamingText.value = accumulated
+            }
+            if (accumulated.isBlank()) {
+                throw IllegalStateException("Model returned an empty response.")
+            }
+            val markUnread = !_isAngelAiOpen.value
+            angelAiRepo.saveAiMessage(
+                threadId = threadId,
+                text = accumulated,
+                modelUsed = finalModel,
+                markUnread = markUnread,
+                replaceMessageId = replaceMessageId
+            ).onFailure { err ->
+                _angelAiErrorMessage.value = err.localizedMessage ?: "Reply could not be saved."
+            }
+            angelAiRepo.recordUsageAndStats(isRegeneration = isRegeneration, isError = false)
+            lastFailedUserPrompt = null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "ANGEL AI chat failed", e)
+            val (errType, _) = sanitizeAiErrorForTelemetry(e)
+            _angelAiErrorMessage.value = friendlyAngelAiErrorMessage(e)
+            angelAiRepo.recordSanitizedError(e, finalModel)
+            if (errType == "APP_CHECK_403") {
+                _actionBanner.value = "ANGEL AI App Check verification failed (403)."
+            }
+        } finally {
+            _isAngelAiGenerating.value = false
+            _angelAiStreamingText.value = ""
+        }
+    }
+
+    fun deleteAngelAiMessage(msg: AngelAiMessage) {
+        viewModelScope.launch {
+            val threadId = msg.threadId.ifBlank { angelAiMeta.value?.activeThreadId ?: ANGEL_AI_DEFAULT_THREAD_ID }
+            val remaining = angelAiMessages.value.filter { it.id != msg.id }
+            val preview = remaining.lastOrNull()?.text?.take(300).orEmpty()
+            angelAiRepo.deleteMessage(threadId, msg.id, preview)
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not delete message." }
+        }
+    }
+
+    fun clearAngelAiConversation() {
+        angelAiJob?.cancel()
+        _isAngelAiGenerating.value = false
+        _angelAiStreamingText.value = ""
+        _angelAiErrorMessage.value = null
+        val threadId = angelAiMeta.value?.activeThreadId?.ifBlank { ANGEL_AI_DEFAULT_THREAD_ID }
+            ?: ANGEL_AI_DEFAULT_THREAD_ID
+        viewModelScope.launch {
+            angelAiRepo.clearThread(threadId)
+                .onSuccess { _actionBanner.value = "ANGEL AI conversation cleared." }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not clear conversation." }
+        }
+    }
+
+    fun startNewAngelAiConversation() {
+        angelAiJob?.cancel()
+        _isAngelAiGenerating.value = false
+        _angelAiStreamingText.value = ""
+        _angelAiErrorMessage.value = null
+        viewModelScope.launch {
+            angelAiRepo.startNewThread()
+                .onSuccess { _actionBanner.value = "Started a new chat with ANGEL AI." }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not start a new chat." }
+        }
+    }
+
+    fun switchAngelAiThread(thread: AngelAiThread) {
+        angelAiJob?.cancel()
+        _isAngelAiGenerating.value = false
+        _angelAiStreamingText.value = ""
+        _angelAiErrorMessage.value = null
+        viewModelScope.launch {
+            angelAiRepo.switchToThread(thread)
+        }
+    }
+
+    fun deleteAngelAiThread(thread: AngelAiThread) {
+        val others = angelAiThreads.value.filter { it.id != thread.id }
+        val nextId = others.firstOrNull()?.id.orEmpty()
+        viewModelScope.launch {
+            angelAiRepo.deleteThread(thread.id, nextId)
+                .onSuccess { _actionBanner.value = "Conversation removed from history." }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not delete conversation." }
+        }
+    }
+
+    fun adminSaveAngelAiConfig(config: AngelAiConfig) {
+        if (!isAdmin) return
+        viewModelScope.launch {
+            angelAiRepo.adminSaveConfig(config)
+                .onSuccess { _actionBanner.value = "ANGEL AI settings saved!" }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Failed to save ANGEL AI settings." }
+        }
+    }
+
+    fun adminClearAngelAiErrors() {
+        if (!isAdmin) return
+        viewModelScope.launch {
+            angelAiRepo.adminClearErrorLogs()
+                .onSuccess { _actionBanner.value = "Error monitor cleared." }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not clear error logs." }
+        }
     }
 
     private companion object {

@@ -94,6 +94,7 @@ import com.example.auth.authStateFlow
 import com.example.auth.signOut
 import com.example.data.APP_TAGLINE
 import com.example.data.AiPoetryAssistantRepository
+import com.example.data.AngelAiChatRepository
 import com.example.data.Book
 import com.example.data.Challenge
 import com.example.data.Conversation
@@ -253,6 +254,7 @@ private fun AppContent() {
                         aiRepo = AiPoetryAssistantRepository(),
                         helpRepo = HelpSupportRepository(db),
                         plusRepo = com.example.data.SocialPlusRepository(db),
+                        angelAiRepo = AngelAiChatRepository(db),
                         notifPrefs = app.getSharedPreferences("angelryn_notif_prefs", android.content.Context.MODE_PRIVATE),
                         currentUserId = uid,
                         currentUserEmail = user.email.orEmpty(),
@@ -378,7 +380,11 @@ private fun AngelrynAppShell(
     val unreadNotifCount by vm.unreadNotificationCount.collectAsStateWithLifecycle()
     val unreadNormalNotifCount by vm.unreadNormalNotificationCount.collectAsStateWithLifecycle()
     val unreadHelpNotifCount by vm.unreadHelpNotificationCount.collectAsStateWithLifecycle()
-    val unreadMessagesCount by vm.unreadMessagesCount.collectAsStateWithLifecycle()
+    val rawUnreadMessagesCount by vm.unreadMessagesCount.collectAsStateWithLifecycle()
+    val isAngelAiOpen by vm.isAngelAiOpen.collectAsStateWithLifecycle()
+    val angelAiMeta by vm.angelAiMeta.collectAsStateWithLifecycle()
+    val isAngelAiHiddenFromInbox by vm.isAngelAiHiddenFromInbox.collectAsStateWithLifecycle()
+    val unreadMessagesCount = rawUnreadMessagesCount + (if (angelAiMeta?.hasUnread == true && !isAngelAiHiddenFromInbox) 1 else 0)
     val friendIds by vm.friendIds.collectAsStateWithLifecycle()
     val incomingFriendRequests by vm.incomingFriendRequests.collectAsStateWithLifecycle()
     val sentFriendRequests by vm.sentFriendRequests.collectAsStateWithLifecycle()
@@ -489,13 +495,16 @@ private fun AngelrynAppShell(
     // Back handling for custom route switching and detail views
     BackHandler(
         enabled = (currentRoute == ROUTE_BOOKS && selectedBook != null) ||
-            (currentRoute == ROUTE_MESSAGES && selectedConversation != null) ||
+            (currentRoute == ROUTE_MESSAGES && (isAngelAiOpen || selectedConversation != null)) ||
             currentRoute != ROUTE_HOME
     ) {
         when {
             currentRoute == ROUTE_BOOKS && selectedBook != null -> {
                 selectedBook = null
                 vm.selectBook(null)
+            }
+            currentRoute == ROUTE_MESSAGES && isAngelAiOpen -> {
+                vm.closeAngelAiChat()
             }
             currentRoute == ROUTE_MESSAGES && selectedConversation != null -> {
                 selectedConversation = null
@@ -1409,140 +1418,22 @@ private fun AngelrynAppShell(
                                 }
                             )
 
-                            ROUTE_MESSAGES -> MessagesScreen(
-                                currentUserId = vm.currentUserId,
-                                conversationsState = conversationsState,
-                                featuredGroups = featuredGroups,
-                                writers = writers,
-                                friendIds = friendIds,
-                                onlineWriters = onlineWriters,
-                                onlineWriterIds = onlineWriterIds,
-                                writersById = writersById,
-                                shareablePosts = allPosts.filter { it.authorId !in blockedIds },
-                                shareableBooks = allBooks.filter { it.authorId !in blockedIds },
+                            ROUTE_MESSAGES -> MessagesTabRoute(
+                                vm = vm,
+                                currentUser = currentUser,
+                                blockedIds = blockedIds,
                                 selectedConversation = selectedConversation,
-                                messages = directMessages,
-                                groupPolls = groupPolls,
-                                collabPoems = collabPoems,
-                                dailyQuestions = dailyQuestions,
-                                readingRoomItems = readingRoomItems,
-                                groupEvents = groupEvents,
-                                poemRequests = poemRequests,
-                                pendingOutgoingIds = pendingOutgoingIds,
-                                incomingRequestIds = incomingRequestIds,
-                                onSelectConversation = { conv ->
-                                    selectedConversation = conv
-                                    vm.selectConversation(conv?.id)
-                                },
-                                onStartChatWith = { targetWriter ->
-                                    vm.startConversationWith(targetWriter) { convId ->
-                                        val existing = (conversationsState as? UiState.Success)?.data?.firstOrNull { it.id == convId }
-                                        selectedConversation = existing ?: Conversation(
-                                            id = convId,
-                                            participantIds = listOf(vm.currentUserId, targetWriter.userId).sorted(),
-                                            participantNames = mapOf(
-                                                vm.currentUserId to (currentUser?.displayName ?: "Me"),
-                                                targetWriter.userId to targetWriter.displayName
-                                            )
-                                        )
-                                    }
-                                },
-                                onCreateGroupChat = { name, desc, avatarData, members ->
-                                    vm.createGroupChat(name, desc, avatarData, members) { convId ->
-                                        val existing = (conversationsState as? UiState.Success)?.data?.firstOrNull { it.id == convId }
-                                        selectedConversation = existing ?: Conversation(
-                                            id = convId,
-                                            conversationType = "GROUP",
-                                            groupName = name,
-                                            groupDescription = desc,
-                                            groupAvatarData = avatarData,
-                                            participantIds = (members.map { it.userId } + vm.currentUserId).distinct(),
-                                            createdBy = vm.currentUserId,
-                                            adminIds = listOf(vm.currentUserId)
-                                        )
-                                    }
-                                },
-                                onJoinGroupByCode = { code ->
-                                    vm.joinGroupByInviteCode(code) { joined ->
-                                        selectedConversation = joined
-                                    }
-                                },
-                                onJoinFeaturedGroup = { fg ->
-                                    vm.joinFeaturedGroup(fg) { joined ->
-                                        selectedConversation = joined
-                                    }
-                                },
+                                onSelectedConversationChange = { selectedConversation = it },
                                 onOpenFriendsHub = { currentRoute = ROUTE_FRIENDS },
-                                onAddFriend = vm::sendFriendRequest,
                                 onAuthorClick = openWriterProfile,
-                                onSendMessage = vm::sendMessage,
-                                onToggleReaction = vm::toggleMessageReaction,
-                                onTogglePinMessage = vm::togglePinMessage,
-                                onMarkMessagesSeen = vm::markMessagesSeen,
-                                onEditMessage = vm::editMessage,
-                                onMarkConversationRead = vm::markConversationRead,
-                                onSetTypingStatus = vm::setTypingStatus,
-                                onDeleteMessage = vm::deleteMessage,
-                                onToggleBlock = vm::toggleBlockConversation,
-                                onTogglePinConversation = vm::togglePinConversation,
-                                onToggleArchiveConversation = vm::toggleArchiveConversation,
-                                onToggleMuteConversation = vm::toggleMuteConversation,
-                                onUpdateGroupDetails = vm::updateGroupDetails,
-                                onUpdateGroupAvatar = vm::updateGroupAvatarOnly,
-                                onUpdateMemberNickname = vm::updateMemberNickname,
-                                onAddMemberToGroup = vm::addMemberToGroup,
-                                onRemoveMemberFromGroup = vm::removeMemberFromGroup,
-                                onSetGroupMemberRole = vm::setGroupMemberRole,
-                                onLeaveGroup = { conv ->
-                                    vm.leaveGroup(conv) {
-                                        selectedConversation = null
-                                    }
-                                },
-                                onCreateGroupPoll = vm::createGroupPoll,
-                                onVotePoll = vm::voteInPoll,
-                                onClosePoll = vm::closeGroupPoll,
-                                onStartCollabPoem = vm::createCollaborativePoem,
-                                onAddStanza = vm::addStanzaToPoem,
-                                onPostDailyQuestion = vm::postDailyQuestion,
-                                onAnswerDailyQuestion = vm::answerDailyQuestion,
-                                onShareToReadingRoom = vm::shareToReadingRoom,
-                                onCreateGroupEvent = vm::createGroupEvent,
-                                onToggleEventRsvp = vm::toggleEventRsvp,
-                                onRequestMessageToPoem = { conv, msg ->
-                                    vm.requestMessageToPoem(conv, msg) { approvedText ->
-                                        composerChallenge = null
-                                        composerPostType = PostType.POEM
-                                        composerDraftTitle = "Inspired by a Whisper"
-                                        composerDraftBody = approvedText
-                                        showComposer = true
-                                    }
-                                },
-                                onRespondPoemRequest = vm::respondPoemPermissionRequest,
-                                onOpenPoemDraftFromMessage = { msgText ->
+                                onOpenPoemComposer = { title, body ->
                                     composerChallenge = null
                                     composerPostType = PostType.POEM
-                                    composerDraftTitle = "Inspired by Circle"
-                                    composerDraftBody = msgText
+                                    composerDraftTitle = title
+                                    composerDraftBody = body
                                     showComposer = true
                                 },
-                                onReportUser = { userId ->
-                                    reportTarget = ReportTarget(
-                                        targetType = "USER",
-                                        targetId = userId,
-                                        targetOwnerId = userId,
-                                        label = "this user"
-                                    )
-                                },
-                                onReportGroup = { grp ->
-                                    reportTarget = ReportTarget(
-                                        targetType = "GROUP",
-                                        targetId = grp.id,
-                                        targetOwnerId = grp.createdBy,
-                                        label = grp.groupName.ifBlank { "this group" }
-                                    )
-                                },
-                                onCopyFeedback = { vm.showBanner("Group invite link copied to clipboard.") },
-                                onRetry = vm::retryAllStreams
+                                onReportTarget = { reportTarget = it }
                             )
 
                             ROUTE_PROFILE -> {
@@ -1816,78 +1707,10 @@ private fun AngelrynAppShell(
                             )
 
                             ROUTE_ADMIN -> if (vm.isAdmin) {
-                                val adminUsers by vm.adminAllUsers.collectAsStateWithLifecycle()
-                                val adminPosts by vm.adminAllPosts.collectAsStateWithLifecycle()
-                                val adminBooks by vm.adminAllBooks.collectAsStateWithLifecycle()
-                                val adminGroups by vm.adminAllGroups.collectAsStateWithLifecycle()
-                                val adminAnonMessages by vm.adminAnonymousMessages.collectAsStateWithLifecycle()
-                                val adminAnonSafetyMap by vm.adminAnonSafetyMap.collectAsStateWithLifecycle()
-                                val adminVerificationRequests by vm.adminVerificationRequests.collectAsStateWithLifecycle()
-                                val weeklyAwards by vm.weeklyAwards.collectAsStateWithLifecycle()
-                                FounderControlPanelScreen(
-                                    users = adminUsers,
-                                    posts = adminPosts,
-                                    books = adminBooks,
-                                    groups = adminGroups,
-                                    reports = reports,
-                                    challenges = allChallenges,
-                                    announcements = announcements,
-                                    anonymousMessages = adminAnonMessages,
-                                    safetyAuditMap = adminAnonSafetyMap,
-                                    helpTickets = adminHelpTickets,
-                                    selectedHelpTicketId = selectedHelpTicketId,
-                                    helpMessages = selectedHelpMessages,
-                                    initialSection = adminInitialTab,
-                                    rawPaymentConfig = paymentConfig,
-                                    verificationRequests = adminVerificationRequests,
-                                    founderBriefingState = founderBriefingState,
-                                    onGenerateBriefing = vm::generateFounderBriefing,
-                                    onResetBriefing = vm::resetFounderBriefing,
-                                    onSavePaymentConfig = vm::adminSavePaymentConfig,
-                                    onReviewVerificationRequest = vm::adminReviewVerificationRequest,
-                                    onGrantFreeBlueBadge = vm::adminGrantFreeBlueBadge,
-                                    onRevokeBadge = vm::adminRevokeVerificationBadge,
-                                    onToggleBlueBadgeAccess = vm::adminToggleBlueBadgeAccess,
-                                    onNominateUser = vm::adminNominateUser,
-                                    onAwardWriter = vm::adminAwardWriter,
-                                    onToggleFeatureUser = vm::adminToggleUserFeatured,
-                                    onToggleRestrictUser = vm::adminToggleUserRestricted,
-                                    onToggleSuspendUser = vm::adminToggleUserSuspended,
-                                    onToggleFeaturePost = vm::adminToggleFeaturedPost,
-                                    onToggleHidePost = vm::adminToggleHidePost,
-                                    onDeletePost = vm::adminDeletePost,
-                                    onToggleFeatureBook = vm::adminToggleFeaturedBook,
-                                    onToggleHideBook = vm::adminToggleHideBook,
-                                    onDeleteBook = vm::adminDeleteBook,
-                                    onToggleFeatureGroup = vm::adminToggleFeaturedGroup,
-                                    onModerateAnonymousMessage = vm::adminModerateAnonymousMessage,
-                                    onHelpAnonymousUser = { msg, audit ->
-                                        vm.adminOpenHelpForAnonymousSender(msg, audit) {
-                                            adminInitialTab = "HelpInbox"
-                                        }
-                                    },
-                                    onSelectHelpTicket = { ticketId ->
-                                        vm.selectHelpTicket(ticketId, isAdminViewer = true)
-                                    },
-                                    onSendHelpReply = { ticket, text ->
-                                        vm.sendHelpChatMessage(ticket, text, asFounder = true)
-                                    },
-                                    onUpdateHelpTicketStatus = vm::adminUpdateHelpTicketStatus,
-                                    onResolveReport = vm::adminResolveReport,
-                                    onDeleteReport = vm::adminDeleteReport,
-                                    onCreateChallenge = vm::createChallenge,
-                                    onSetChallengeStatus = vm::adminSetChallengeStatus,
-                                    onDeleteChallenge = vm::adminDeleteChallenge,
-                                    onCreateCategory = vm::adminAddCategory,
-                                    onPublishAnnouncement = vm::adminPublishAnnouncement,
-                                    onToggleAnnouncementActive = vm::adminToggleAnnouncementActive,
-                                    onDeleteAnnouncement = vm::adminDeleteAnnouncement,
-                                    seasonalEvents = seasonalEvents,
-                                    onSaveSeasonalEvent = vm::saveSeasonalEvent,
-                                    onDeleteSeasonalEvent = vm::deleteSeasonalEvent,
-                                    weeklyAwards = weeklyAwards,
-                                    onSaveWeeklyAward = vm::adminSaveWeeklyAward,
-                                    onDeleteWeeklyAward = vm::adminDeleteWeeklyAward,
+                                FounderPanelRoute(
+                                    vm = vm,
+                                    adminInitialTab = adminInitialTab,
+                                    onAdminInitialTabChange = { adminInitialTab = it },
                                     onBack = {
                                         adminInitialTab = "Analytics"
                                         vm.selectHelpTicket(null, isAdminViewer = true)
@@ -2329,3 +2152,324 @@ private fun AngelrynAppShell(
     }
     }
 }
+
+@Composable
+private fun MessagesTabRoute(
+    vm: AngelrynViewModel,
+    currentUser: UserProfile?,
+    blockedIds: List<String>,
+    selectedConversation: Conversation?,
+    onSelectedConversationChange: (Conversation?) -> Unit,
+    onOpenFriendsHub: () -> Unit,
+    onAuthorClick: (String) -> Unit,
+    onOpenPoemComposer: (title: String, body: String) -> Unit,
+    onReportTarget: (ReportTarget) -> Unit
+) {
+    val conversationsState by vm.conversationsState.collectAsStateWithLifecycle()
+    val featuredGroups by vm.featuredGroups.collectAsStateWithLifecycle()
+    val writersState by vm.writersState.collectAsStateWithLifecycle()
+    val postsState by vm.postsState.collectAsStateWithLifecycle()
+    val booksState by vm.booksState.collectAsStateWithLifecycle()
+    val friendIds by vm.friendIds.collectAsStateWithLifecycle()
+    val onlineWriters by vm.onlineWriters.collectAsStateWithLifecycle()
+    val incomingFriendRequests by vm.incomingFriendRequests.collectAsStateWithLifecycle()
+    val sentFriendRequests by vm.sentFriendRequests.collectAsStateWithLifecycle()
+    val directMessages by vm.selectedMessages.collectAsStateWithLifecycle()
+    val groupPolls by vm.selectedGroupPolls.collectAsStateWithLifecycle()
+    val collabPoems by vm.selectedCollabPoems.collectAsStateWithLifecycle()
+    val dailyQuestions by vm.selectedDailyQuestions.collectAsStateWithLifecycle()
+    val readingRoomItems by vm.selectedReadingRoomItems.collectAsStateWithLifecycle()
+    val groupEvents by vm.selectedGroupEvents.collectAsStateWithLifecycle()
+    val poemRequests by vm.selectedPoemRequests.collectAsStateWithLifecycle()
+
+    val isAngelAiOpen by vm.isAngelAiOpen.collectAsStateWithLifecycle()
+    val angelAiConfig by vm.angelAiConfig.collectAsStateWithLifecycle()
+    val angelAiMeta by vm.angelAiMeta.collectAsStateWithLifecycle()
+    val angelAiThreads by vm.angelAiThreads.collectAsStateWithLifecycle()
+    val angelAiMessages by vm.angelAiMessages.collectAsStateWithLifecycle()
+    val angelAiTodayUsage by vm.angelAiTodayUsage.collectAsStateWithLifecycle()
+    val isAngelAiGenerating by vm.isAngelAiGenerating.collectAsStateWithLifecycle()
+    val angelAiStreamingText by vm.angelAiStreamingText.collectAsStateWithLifecycle()
+    val angelAiErrorMessage by vm.angelAiErrorMessage.collectAsStateWithLifecycle()
+    val isAngelAiHiddenFromInbox by vm.isAngelAiHiddenFromInbox.collectAsStateWithLifecycle()
+
+    val writers = (writersState as? UiState.Success)?.data.orEmpty()
+    val writersById = remember(writers, currentUser) {
+        buildMap {
+            writers.forEach { put(it.userId, it) }
+            currentUser?.let { put(it.userId, it) }
+        }
+    }
+    val onlineWriterIds = remember(onlineWriters) { onlineWriters.map { it.userId }.toSet() }
+    val allPosts = (postsState as? UiState.Success)?.data.orEmpty()
+    val allBooks = (booksState as? UiState.Success)?.data.orEmpty()
+    val pendingOutgoingIds = remember(sentFriendRequests) { sentFriendRequests.map { it.toUserId }.toSet() }
+    val incomingRequestIds = remember(incomingFriendRequests) { incomingFriendRequests.map { it.fromUserId }.toSet() }
+
+    MessagesScreen(
+        currentUserId = vm.currentUserId,
+        conversationsState = conversationsState,
+        featuredGroups = featuredGroups,
+        writers = writers,
+        friendIds = friendIds,
+        onlineWriters = onlineWriters,
+        onlineWriterIds = onlineWriterIds,
+        writersById = writersById,
+        shareablePosts = allPosts.filter { it.authorId !in blockedIds },
+        shareableBooks = allBooks.filter { it.authorId !in blockedIds },
+        selectedConversation = selectedConversation,
+        messages = directMessages,
+        groupPolls = groupPolls,
+        collabPoems = collabPoems,
+        dailyQuestions = dailyQuestions,
+        readingRoomItems = readingRoomItems,
+        groupEvents = groupEvents,
+        poemRequests = poemRequests,
+        pendingOutgoingIds = pendingOutgoingIds,
+        incomingRequestIds = incomingRequestIds,
+        onSelectConversation = { conv ->
+            if (conv != null) vm.closeAngelAiChat()
+            onSelectedConversationChange(conv)
+            vm.selectConversation(conv?.id)
+        },
+        onStartChatWith = { targetWriter ->
+            vm.startConversationWith(targetWriter) { convId ->
+                val existing = (conversationsState as? UiState.Success)?.data?.firstOrNull { it.id == convId }
+                onSelectedConversationChange(
+                    existing ?: Conversation(
+                        id = convId,
+                        participantIds = listOf(vm.currentUserId, targetWriter.userId).sorted(),
+                        participantNames = mapOf(
+                            vm.currentUserId to (currentUser?.displayName ?: "Me"),
+                            targetWriter.userId to targetWriter.displayName
+                        )
+                    )
+                )
+            }
+        },
+        onCreateGroupChat = { name, desc, avatarData, members ->
+            vm.createGroupChat(name, desc, avatarData, members) { convId ->
+                val existing = (conversationsState as? UiState.Success)?.data?.firstOrNull { it.id == convId }
+                onSelectedConversationChange(
+                    existing ?: Conversation(
+                        id = convId,
+                        conversationType = "GROUP",
+                        groupName = name,
+                        groupDescription = desc,
+                        groupAvatarData = avatarData,
+                        participantIds = (members.map { it.userId } + vm.currentUserId).distinct(),
+                        createdBy = vm.currentUserId,
+                        adminIds = listOf(vm.currentUserId)
+                    )
+                )
+            }
+        },
+        onJoinGroupByCode = { code ->
+            vm.joinGroupByInviteCode(code) { joined ->
+                onSelectedConversationChange(joined)
+            }
+        },
+        onJoinFeaturedGroup = { fg ->
+            vm.joinFeaturedGroup(fg) { joined ->
+                onSelectedConversationChange(joined)
+            }
+        },
+        onOpenFriendsHub = onOpenFriendsHub,
+        onAddFriend = vm::sendFriendRequest,
+        onAuthorClick = onAuthorClick,
+        onSendMessage = vm::sendMessage,
+        onToggleReaction = vm::toggleMessageReaction,
+        onTogglePinMessage = vm::togglePinMessage,
+        onMarkMessagesSeen = vm::markMessagesSeen,
+        onEditMessage = vm::editMessage,
+        onMarkConversationRead = vm::markConversationRead,
+        onSetTypingStatus = vm::setTypingStatus,
+        onDeleteMessage = vm::deleteMessage,
+        onToggleBlock = vm::toggleBlockConversation,
+        onTogglePinConversation = vm::togglePinConversation,
+        onToggleArchiveConversation = vm::toggleArchiveConversation,
+        onToggleMuteConversation = vm::toggleMuteConversation,
+        onUpdateGroupDetails = vm::updateGroupDetails,
+        onUpdateGroupAvatar = vm::updateGroupAvatarOnly,
+        onUpdateMemberNickname = vm::updateMemberNickname,
+        onAddMemberToGroup = vm::addMemberToGroup,
+        onRemoveMemberFromGroup = vm::removeMemberFromGroup,
+        onSetGroupMemberRole = vm::setGroupMemberRole,
+        onLeaveGroup = { conv ->
+            vm.leaveGroup(conv) {
+                onSelectedConversationChange(null)
+            }
+        },
+        onCreateGroupPoll = vm::createGroupPoll,
+        onVotePoll = vm::voteInPoll,
+        onClosePoll = vm::closeGroupPoll,
+        onStartCollabPoem = vm::createCollaborativePoem,
+        onAddStanza = vm::addStanzaToPoem,
+        onPostDailyQuestion = vm::postDailyQuestion,
+        onAnswerDailyQuestion = vm::answerDailyQuestion,
+        onShareToReadingRoom = vm::shareToReadingRoom,
+        onCreateGroupEvent = vm::createGroupEvent,
+        onToggleEventRsvp = vm::toggleEventRsvp,
+        onRequestMessageToPoem = { conv, msg ->
+            vm.requestMessageToPoem(conv, msg) { approvedText ->
+                onOpenPoemComposer("Inspired by a Whisper", approvedText)
+            }
+        },
+        onRespondPoemRequest = vm::respondPoemPermissionRequest,
+        onOpenPoemDraftFromMessage = { msgText ->
+            onOpenPoemComposer("Inspired by Circle", msgText)
+        },
+        onReportUser = { userId ->
+            onReportTarget(
+                ReportTarget(
+                    targetType = "USER",
+                    targetId = userId,
+                    targetOwnerId = userId,
+                    label = "this user"
+                )
+            )
+        },
+        onReportGroup = { grp ->
+            onReportTarget(
+                ReportTarget(
+                    targetType = "GROUP",
+                    targetId = grp.id,
+                    targetOwnerId = grp.createdBy,
+                    label = grp.groupName.ifBlank { "this group" }
+                )
+            )
+        },
+        onCopyFeedback = { vm.showBanner("Group invite link copied to clipboard.") },
+        onRetry = vm::retryAllStreams,
+        isAngelAiOpen = isAngelAiOpen,
+        angelAiConfig = angelAiConfig,
+        angelAiMeta = angelAiMeta,
+        angelAiThreads = angelAiThreads,
+        angelAiMessages = angelAiMessages,
+        angelAiTodayUsage = angelAiTodayUsage,
+        isAngelAiGenerating = isAngelAiGenerating,
+        angelAiStreamingText = angelAiStreamingText,
+        angelAiErrorMessage = angelAiErrorMessage,
+        onOpenAngelAi = {
+            onSelectedConversationChange(null)
+            vm.openAngelAiChat()
+        },
+        onCloseAngelAi = vm::closeAngelAiChat,
+        onMarkAngelAiRead = vm::markAngelAiRead,
+        onSendAngelAiMessage = vm::sendAngelAiMessage,
+        onRegenerateAngelAiMessage = vm::regenerateAngelAiMessage,
+        onRetryAngelAiMessage = vm::retryLastAngelAiMessage,
+        onDeleteAngelAiMessage = vm::deleteAngelAiMessage,
+        onClearAngelAiConversation = vm::clearAngelAiConversation,
+        onStartNewAngelAiConversation = vm::startNewAngelAiConversation,
+        isAngelAiHiddenFromInbox = isAngelAiHiddenFromInbox,
+        onSwitchAngelAiThread = vm::switchAngelAiThread,
+        onDeleteAngelAiThread = vm::deleteAngelAiThread,
+        onHideAngelAiFromInbox = vm::hideAngelAiFromInbox,
+        onRefreshAngelAiHistory = vm::retryAngelAiStreams,
+        onAngelAiCopyFeedback = { msg -> vm.showBanner(msg) }
+    )
+}
+
+@Composable
+private fun FounderPanelRoute(
+    vm: AngelrynViewModel,
+    adminInitialTab: String,
+    onAdminInitialTabChange: (String) -> Unit,
+    onBack: () -> Unit
+) {
+    val adminUsers by vm.adminAllUsers.collectAsStateWithLifecycle()
+    val adminPosts by vm.adminAllPosts.collectAsStateWithLifecycle()
+    val adminBooks by vm.adminAllBooks.collectAsStateWithLifecycle()
+    val adminGroups by vm.adminAllGroups.collectAsStateWithLifecycle()
+    val reports by vm.reportsState.collectAsStateWithLifecycle()
+    val challengesState by vm.challengesState.collectAsStateWithLifecycle()
+    val allChallenges = (challengesState as? UiState.Success)?.data ?: emptyList()
+    val announcements by vm.announcements.collectAsStateWithLifecycle()
+    val adminAnonMessages by vm.adminAnonymousMessages.collectAsStateWithLifecycle()
+    val adminAnonSafetyMap by vm.adminAnonSafetyMap.collectAsStateWithLifecycle()
+    val adminHelpTickets by vm.adminHelpTickets.collectAsStateWithLifecycle()
+    val selectedHelpTicketId by vm.selectedHelpTicketId.collectAsStateWithLifecycle()
+    val selectedHelpMessages by vm.selectedHelpMessages.collectAsStateWithLifecycle()
+    val paymentConfig by vm.paymentConfig.collectAsStateWithLifecycle()
+    val adminVerificationRequests by vm.adminVerificationRequests.collectAsStateWithLifecycle()
+    val founderBriefingState by vm.founderBriefingState.collectAsStateWithLifecycle()
+    val seasonalEvents by vm.seasonalEvents.collectAsStateWithLifecycle()
+    val weeklyAwards by vm.weeklyAwards.collectAsStateWithLifecycle()
+    val angelAiConfig by vm.angelAiConfig.collectAsStateWithLifecycle()
+    val founderAngelAiStats by vm.founderAngelAiStats.collectAsStateWithLifecycle()
+    val founderAngelAiErrors by vm.founderAngelAiErrors.collectAsStateWithLifecycle()
+
+    FounderControlPanelScreen(
+        users = adminUsers,
+        posts = adminPosts,
+        books = adminBooks,
+        groups = adminGroups,
+        reports = reports,
+        challenges = allChallenges,
+        announcements = announcements,
+        anonymousMessages = adminAnonMessages,
+        safetyAuditMap = adminAnonSafetyMap,
+        helpTickets = adminHelpTickets,
+        selectedHelpTicketId = selectedHelpTicketId,
+        helpMessages = selectedHelpMessages,
+        initialSection = adminInitialTab,
+        rawPaymentConfig = paymentConfig,
+        verificationRequests = adminVerificationRequests,
+        founderBriefingState = founderBriefingState,
+        onGenerateBriefing = vm::generateFounderBriefing,
+        onResetBriefing = vm::resetFounderBriefing,
+        onSavePaymentConfig = vm::adminSavePaymentConfig,
+        onReviewVerificationRequest = vm::adminReviewVerificationRequest,
+        onGrantFreeBlueBadge = vm::adminGrantFreeBlueBadge,
+        onRevokeBadge = vm::adminRevokeVerificationBadge,
+        onToggleBlueBadgeAccess = vm::adminToggleBlueBadgeAccess,
+        onNominateUser = vm::adminNominateUser,
+        onAwardWriter = vm::adminAwardWriter,
+        onToggleFeatureUser = vm::adminToggleUserFeatured,
+        onToggleRestrictUser = vm::adminToggleUserRestricted,
+        onToggleSuspendUser = vm::adminToggleUserSuspended,
+        onToggleFeaturePost = vm::adminToggleFeaturedPost,
+        onToggleHidePost = vm::adminToggleHidePost,
+        onDeletePost = vm::adminDeletePost,
+        onToggleFeatureBook = vm::adminToggleFeaturedBook,
+        onToggleHideBook = vm::adminToggleHideBook,
+        onDeleteBook = vm::adminDeleteBook,
+        onToggleFeatureGroup = vm::adminToggleFeaturedGroup,
+        onModerateAnonymousMessage = vm::adminModerateAnonymousMessage,
+        onHelpAnonymousUser = { msg, audit ->
+            vm.adminOpenHelpForAnonymousSender(msg, audit) {
+                onAdminInitialTabChange("HelpInbox")
+            }
+        },
+        onSelectHelpTicket = { ticketId ->
+            vm.selectHelpTicket(ticketId, isAdminViewer = true)
+        },
+        onSendHelpReply = { ticket, text ->
+            vm.sendHelpChatMessage(ticket, text, asFounder = true)
+        },
+        onUpdateHelpTicketStatus = vm::adminUpdateHelpTicketStatus,
+        onResolveReport = vm::adminResolveReport,
+        onDeleteReport = vm::adminDeleteReport,
+        onCreateChallenge = vm::createChallenge,
+        onSetChallengeStatus = vm::adminSetChallengeStatus,
+        onDeleteChallenge = vm::adminDeleteChallenge,
+        onCreateCategory = vm::adminAddCategory,
+        onPublishAnnouncement = vm::adminPublishAnnouncement,
+        onToggleAnnouncementActive = vm::adminToggleAnnouncementActive,
+        onDeleteAnnouncement = vm::adminDeleteAnnouncement,
+        seasonalEvents = seasonalEvents,
+        onSaveSeasonalEvent = vm::saveSeasonalEvent,
+        onDeleteSeasonalEvent = vm::deleteSeasonalEvent,
+        weeklyAwards = weeklyAwards,
+        onSaveWeeklyAward = vm::adminSaveWeeklyAward,
+        onDeleteWeeklyAward = vm::adminDeleteWeeklyAward,
+        angelAiConfig = angelAiConfig,
+        angelAiDailyStats = founderAngelAiStats,
+        angelAiErrors = founderAngelAiErrors,
+        onSaveAngelAiConfig = vm::adminSaveAngelAiConfig,
+        onClearAngelAiErrors = vm::adminClearAngelAiErrors,
+        onBack = onBack
+    )
+}
+
