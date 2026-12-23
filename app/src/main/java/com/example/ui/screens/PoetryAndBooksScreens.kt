@@ -285,9 +285,16 @@ fun PoetryLibraryScreen(
                             )
                         }
                     } else {
+                        val poemsById = poems.associateBy { it.id }
                         items(poems, key = { "lib_${it.id}" }) { poem ->
                             val authorProfile = writersById[poem.authorId]
                             val authorBadge = authorProfile?.badgeTier() ?: VerifiedBadgeTier.NONE
+                            val origAuthorProfile = poem.repostedFromAuthorId
+                                .takeIf { it.isNotBlank() }
+                                ?.let { writersById[it] }
+                            val origPostTs = poem.repostedFromPostId
+                                ?.takeIf { it.isNotBlank() }
+                                ?.let { poemsById[it]?.createdAt }
                             PostCard(
                                 post = poem,
                                 currentUserId = currentUserId,
@@ -297,6 +304,8 @@ fun PoetryLibraryScreen(
                             isAuthorOnline = poem.authorId in onlineWriterIds,
                             authorAvatarData = authorProfile?.avatarData,
                             authorBadgeTier = authorBadge,
+                            originalAuthor = origAuthorProfile,
+                            originalPostTimestamp = origPostTs,
                             onBadgeClick = { tier -> onBadgeClick(tier, authorProfile) },
                             onAuthorClick = onAuthorClick,
                             onCopyText = onCopyFeedback,

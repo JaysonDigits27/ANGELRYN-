@@ -2145,4 +2145,134 @@ test("ANGEL AI native chat: strict per-user isolation (even Founder denied priva
   await assertSucceeds(founderDb.collection("angel_ai_errors").doc("err_1").delete());
 });
 
+test("Atomic new-user registration transaction (usernames + users + private/account) stays under expression limit and enforces security", async () => {
+  const newUid = "new_user_reg_tx_1";
+  const otherUid = "other_user_reg_tx_2";
+  const founderUid = "founder_reg_tx_3";
+  const now = pastDate(3000);
+
+  const newDb = testEnv.authenticatedContext(newUid, {
+    email: "jaysonangeles549@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const otherDb = testEnv.authenticatedContext(otherUid, {
+    email: "other@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const founderDb = testEnv.authenticatedContext(founderUid, {
+    email: "angelesjayso333@gmail.com",
+    email_verified: true,
+  }).firestore();
+
+  const regProfile = (uid, username, overrides = {}) => ({
+    userId: uid,
+    username,
+    displayName: "Jayson Angeles",
+    nickname: "",
+    gender: "",
+    location: "",
+    bio: "Sharing original words on ANGELRYN.",
+    favoriteCategory: "Filipino Poetry",
+    avatarKey: "quill_navy",
+    coverTheme: "midnight_lavender",
+    publicAccount: true,
+    followersCount: 0,
+    followingCount: 0,
+    likesReceivedCount: 0,
+    poemsCount: 0,
+    booksCount: 0,
+    points: 10,
+    badges: ["Poetry Contributor"],
+    suspended: false,
+    restricted: false,
+    featured: false,
+    nominatedTitle: "",
+    verifiedBadgeTier: "NONE",
+    blueBadgeEligible: false,
+    anonymousRevealUnlocked: false,
+    nglPrompt: "Send me an anonymous message about my poems or stories!",
+    allowAnonymousMessages: true,
+    nglBlockedWords: [],
+    online: true,
+    activityStatus: "",
+    birthMonth: 5,
+    birthDay: 14,
+    birthdayVisible: true,
+    birthdayNotifyFriends: true,
+    birthdayShowInFeed: true,
+    showBirthYear: false,
+    publicBirthYear: 0,
+    lastActiveAt: now,
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  });
+
+  const regPrivate = (uid, email) => ({
+    userId: uid,
+    email,
+    blockedUserIds: [],
+    birthYear: 1998,
+    securityConfigured: true,
+    securityMethod: "BOTH",
+    pinHash: "a".repeat(64),
+    pinSalt: "b".repeat(32),
+    passwordHash: "c".repeat(64),
+    passwordSalt: "d".repeat(32),
+    failedAttempts: 0,
+    lockoutUntilMs: 0,
+    registrationCompleted: true,
+    securityUpdatedAt: now,
+    updatedAt: now,
+  });
+
+  await assertSucceeds(newDb.runTransaction(async (tx) => {
+    const uRef = newDb.collection("users").doc(newUid);
+    const hRef = newDb.collection("usernames").doc("new_angel_poet");
+    const pRef = uRef.collection("private").doc("account");
+    await tx.get(uRef);
+    await tx.get(hRef);
+    tx.set(hRef, { username: "new_angel_poet", userId: newUid, createdAt: now });
+    tx.set(uRef, regProfile(newUid, "new_angel_poet", { avatarData: "data:image/jpeg;base64," + "A".repeat(4000) }));
+    tx.set(pRef, regPrivate(newUid, "jaysonangeles549@gmail.com"));
+  }));
+
+  await assertFails(otherDb.collection("users").doc(otherUid).set(regProfile(otherUid, "spoof_handle", { verifiedBadgeTier: "GOLD" })));
+  await assertFails(otherDb.collection("users").doc(otherUid).set(regProfile(otherUid, "spoof_handle", { featured: true })));
+  await assertFails(otherDb.collection("users").doc(otherUid).set(regProfile(otherUid, "spoof_handle", { blueBadgeEligible: true })));
+
+  await assertSucceeds(founderDb.collection("users").doc(founderUid).set(
+    regProfile(founderUid, "founder_reg_handle", { verifiedBadgeTier: "GOLD", blueBadgeEligible: true })
+  ));
+
+  await assertFails(otherDb.collection("usernames").doc("new_angel_poet").set({
+    username: "new_angel_poet",
+    userId: otherUid,
+    createdAt: now,
+  }));
+  await assertFails(otherDb.collection("users").doc(newUid).collection("private").doc("account").get());
+
+  await assertSucceeds(newDb.collection("users").doc(newUid).update({
+    nickname: "Jay",
+    gender: "Male",
+    location: "Manila",
+    coverData: "data:image/jpeg;base64," + "B".repeat(2000),
+    profileTheme: "violet_night",
+    favoriteQuote: "Keep writing every day.",
+    featuredPostIds: ["p1", "p2"],
+    featuredBookIds: ["b1"],
+    profileMusicVideoId: "dQw4w9WgXcQ",
+    profileMusicTitle: "Song Title",
+    profileMusicArtist: "Artist Name",
+    profileMusicStartSec: 12,
+    nglBlockedWords: ["spam"],
+    online: true,
+    activityStatus: "Writing",
+    showBirthYear: true,
+    publicBirthYear: 1998,
+    lastActiveAt: now,
+    updatedAt: now,
+  }));
+});
+
 

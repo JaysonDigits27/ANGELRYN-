@@ -91,12 +91,15 @@ import java.util.Locale
 @Composable
 fun CreatorAnalyticsScreen(
     analytics: CreatorAnalyticsSummary,
+    followerProfiles: List<UserProfile> = emptyList(),
     isLoading: Boolean = false,
     errorMessage: String? = null,
     onOpenPost: (Post) -> Unit,
+    onAuthorClick: (String) -> Unit = {},
     onBack: () -> Unit
 ) {
     BackHandler { onBack() }
+    var showFollowersDialog by remember { mutableStateOf(false) }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -176,23 +179,33 @@ fun CreatorAnalyticsScreen(
                         MetricTile("Post Reach", analytics.totalPostReach.toString(), Modifier.weight(1f))
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        MetricTile("Followers", analytics.followersCount.toString(), Modifier.weight(1f))
+                        MetricTile(
+                            label = if (followerProfiles.isNotEmpty()) "Followers • Tap to view" else "Followers",
+                            value = analytics.followersCount.toString(),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("analytics_followers_tile"),
+                            onClick = { showFollowersDialog = true }
+                        )
                         MetricTile("Following", analytics.followingCount.toString(), Modifier.weight(1f))
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        MetricTile("Friends", analytics.friendsCount.toString(), Modifier.weight(1f))
                         MetricTile("Total Likes", analytics.totalLikes.toString(), Modifier.weight(1f))
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         MetricTile("Comments", analytics.totalComments.toString(), Modifier.weight(1f))
+                        MetricTile("Reposts", analytics.totalShares.toString(), Modifier.weight(1f))
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         MetricTile("Story Views", analytics.storyViewsCount.toString(), Modifier.weight(1f))
                         MetricTile("Reel Views", analytics.reelViewsCount.toString(), Modifier.weight(1f))
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        MetricTile("Reposts", analytics.totalShares.toString(), Modifier.weight(1f))
                         MetricTile("Saved Bookmarks", analytics.bookmarksCount.toString(), Modifier.weight(1f))
+                        MetricTile("Published Posts", analytics.postsCount.toString(), Modifier.weight(1f))
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        MetricTile("Published Posts", analytics.postsCount.toString(), Modifier.weight(1f))
                         MetricTile("Books", analytics.booksCount.toString(), Modifier.weight(1f))
                     }
                 }
@@ -225,11 +238,83 @@ fun CreatorAnalyticsScreen(
             }
         }
     }
+
+    if (showFollowersDialog) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showFollowersDialog = false },
+            title = { Text("Followers (${analytics.followersCount})") },
+            text = {
+                if (followerProfiles.isEmpty()) {
+                    Text(
+                        text = if (analytics.followersCount > 0L) {
+                            "Follower profiles are syncing. Pull or revisit in a moment."
+                        } else {
+                            "No followers yet. Share poems and connect in Friends to grow your audience!"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 360.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        followerProfiles.forEach { f ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        showFollowersDialog = false
+                                        onAuthorClick(f.userId)
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    WriterAvatar(
+                                        displayName = f.displayName,
+                                        avatarKey = f.avatarKey,
+                                        avatarData = f.avatarData,
+                                        sizeDp = 38,
+                                        isOnline = f.online
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(f.displayName, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("@${f.username}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { showFollowersDialog = false }) {
+                    Text("Close")
+                }
+            }
+        )
+    }
 }
 
 @Composable
-private fun MetricTile(label: String, value: String, modifier: Modifier = Modifier) {
-    Card(modifier = modifier, shape = RoundedCornerShape(16.dp)) {
+private fun MetricTile(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null
+) {
+    Card(
+        modifier = modifier.then(if (onClick != null) Modifier.clickable { onClick() } else Modifier),
+        shape = RoundedCornerShape(16.dp)
+    ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = LavenderAccent)
             Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

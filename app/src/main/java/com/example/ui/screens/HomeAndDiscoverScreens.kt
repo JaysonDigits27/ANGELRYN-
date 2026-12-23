@@ -193,6 +193,7 @@ fun HomeFeedScreen(
     followingIds: Set<String>,
     blockedUserIds: List<String>,
     activeLiveCount: Int = 0,
+    pendingFriendRequestCount: Int = 0,
     activeCelebration: com.example.data.ActiveCelebration? = null,
     dismissedCelebrationKey: String? = null,
     onDismissCelebrationBanner: (String) -> Unit = {},
@@ -271,6 +272,9 @@ fun HomeFeedScreen(
     }
     val paginatedPosts = remember(displayedPosts, visibleCount) {
         displayedPosts.take(visibleCount)
+    }
+    val allPostsById = remember(rawSuccessPosts) {
+        rawSuccessPosts.orEmpty().associateBy { it.id }
     }
 
     PullToRefreshBox(
@@ -601,8 +605,9 @@ fun HomeFeedScreen(
                     CompactQuickTile(
                         label = "Friends",
                         icon = Icons.Default.GroupAdd,
+                        badgeCount = pendingFriendRequestCount,
                         onClick = onOpenFriends,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f).testTag("quick_friends_button")
                     )
                     CompactQuickTile(
                         label = "More",
@@ -743,6 +748,12 @@ fun HomeFeedScreen(
                         itemsIndexed(paginatedPosts, key = { _, post -> post.id }) { index, post ->
                             val authorProfile = writersById[post.authorId]
                             val authorBadge = authorProfile?.badgeTier() ?: VerifiedBadgeTier.NONE
+                            val origAuthorProfile = post.repostedFromAuthorId
+                                .takeIf { it.isNotBlank() }
+                                ?.let { writersById[it] }
+                            val origPostTs = post.repostedFromPostId
+                                ?.takeIf { it.isNotBlank() }
+                                ?.let { allPostsById[it]?.createdAt }
                             PostCard(
                                 post = post,
                                 currentUserId = currentUid,
@@ -752,6 +763,8 @@ fun HomeFeedScreen(
                                 isAuthorOnline = post.authorId in onlineWriterIds,
                                 authorAvatarData = authorProfile?.avatarData,
                                 authorBadgeTier = authorBadge,
+                                originalAuthor = origAuthorProfile,
+                                originalPostTimestamp = origPostTs,
                                 onBadgeClick = { tier -> onBadgeClick(tier, authorProfile) },
                                 onAuthorClick = onAuthorClick,
                                 onFollowAuthor = authorProfile?.let { target -> { onFollowWriter(target) } },
@@ -957,6 +970,7 @@ private fun CompactQuickTile(
     label: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     tint: Color? = null,
+    badgeCount: Int = 0,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -968,23 +982,34 @@ private fun CompactQuickTile(
             .minimumInteractiveComponentSize()
             .clickable { onClick() }
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 9.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = tint ?: MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(18.dp)
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+        Box(contentAlignment = Alignment.Center) {
+            Column(
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 9.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = tint ?: MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (badgeCount > 0) {
+                androidx.compose.material3.Badge(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(4.dp)
+                ) {
+                    Text(if (badgeCount > 99) "99+" else "$badgeCount")
+                }
+            }
         }
     }
 }
@@ -1792,6 +1817,11 @@ fun PoemReaderDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = if (onAuthorClick != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = if (onAuthorClick != null) Modifier.clickable { onAuthorClick() } else Modifier
+                )
+                Text(
+                    text = com.example.data.formatPostDateLabel(post.createdAt),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         },

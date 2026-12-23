@@ -248,19 +248,47 @@ class StaffAndRecoveryRepository(
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         return try {
             val type = if (isDeleteRequest) "DELETE_REQUEST" else "DEACTIVATE"
-            submitUserInquiry(
+            val detailsText = reason.trim().ifBlank {
+                if (isDeleteRequest) "User verified Gmail + PIN/Password and requested account deletion."
+                else "User verified Gmail + PIN/Password and temporarily deactivated their account."
+            }
+            val inquiryRes = submitUserInquiry(
                 profile = profile,
                 inquiryType = type,
-                details = reason.ifBlank {
-                    if (isDeleteRequest) "User requested account deletion (reversible via Founder verification)."
-                    else "User temporarily deactivated their account."
-                }
+                details = detailsText,
+                verificationProofNote = "Identity verified via Gmail + PIN/Password."
             )
-            // Keep profile hidden/restricted safely without destroying user data so Founder can restore!
+            if (inquiryRes.isFailure) {
+                return Result.failure(
+                    inquiryRes.exceptionOrNull()
+                        ?: IllegalStateException("Could not record your request. Please try again.")
+                )
+            }
+            // Keep profile hidden/offline safely without destroying user data so user or Founder can restore.
             db.collection("users").document(uid).update(
                 mapOf(
                     "publicAccount" to false,
+                    "online" to false,
                     "activityStatus" to if (isDeleteRequest) "Pending Deletion" else "Deactivated",
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            handleFirestoreError(e, OperationType.UPDATE, "users/$uid")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun reactivateMyAccount(profile: UserProfile): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        return try {
+            db.collection("users").document(uid).update(
+                mapOf(
+                    "publicAccount" to true,
+                    "online" to true,
+                    "activityStatus" to "",
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()

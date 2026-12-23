@@ -635,7 +635,10 @@ fun ProfileScreen(
     pyramidConfig: com.example.data.ProfilePyramidConfig = com.example.data.ProfilePyramidConfig(),
     pyramidMessages: List<com.example.data.ProfilePyramidMessage> = emptyList(),
     writersById: Map<String, UserProfile> = emptyMap(),
+    allPostsById: Map<String, Post> = emptyMap(),
     friendIds: Set<String> = emptySet(),
+    liveFollowersCount: Long = 0L,
+    liveFollowingCount: Long = 0L,
     onOpenFriendProfile: (String) -> Unit = {},
     onMessageFriend: (UserProfile) -> Unit = {},
     onUnfriendFromPyramid: (UserProfile) -> Unit = {},
@@ -975,8 +978,8 @@ fun ProfileScreen(
                         ) {
                             StatPill("Poems", "${maxOf(profile.poemsCount, userPosts.size.toLong())}")
                             StatPill("Books", "${maxOf(profile.booksCount, userBooks.size.toLong())}")
-                            StatPill("Followers", "${profile.followersCount}")
-                            StatPill("Following", "${profile.followingCount}")
+                            StatPill("Followers", "${maxOf(profile.followersCount, liveFollowersCount)}")
+                            StatPill("Following", "${maxOf(profile.followingCount, liveFollowingCount)}")
                             StatPill("Likes", "${profile.likesReceivedCount}")
                         }
                     }
@@ -1239,6 +1242,12 @@ fun ProfileScreen(
                     items(filteredWorks, key = { "my_${it.id}" }) { p ->
                         val isPriv = p.visibility == "PRIVATE"
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            val origAuthor = p.repostedFromAuthorId
+                                .takeIf { it.isNotBlank() }
+                                ?.let { writersById[it] }
+                            val origTs = p.repostedFromPostId
+                                ?.takeIf { it.isNotBlank() }
+                                ?.let { allPostsById[it]?.createdAt }
                             PostCard(
                                 post = p,
                                 currentUserId = profile.userId,
@@ -1248,8 +1257,14 @@ fun ProfileScreen(
                                 isAuthorOnline = isShownOnline,
                                 authorAvatarData = profile.avatarData,
                                 authorBadgeTier = profile.badgeTier(),
+                                originalAuthor = origAuthor,
+                                originalPostTimestamp = origTs,
                                 onBadgeClick = { tier -> onBadgeClick(tier) },
-                                onAuthorClick = {},
+                                onAuthorClick = { targetUid ->
+                                    if (targetUid.isNotBlank() && targetUid != profile.userId) {
+                                        onOpenFriendProfile(targetUid)
+                                    }
+                                },
                                 onCopyText = onCopyFeedback,
                                 onReact = { r -> onReact(p, r) },
                                 onReactionsClick = { onReactionsClick(p) },
@@ -1626,7 +1641,15 @@ private fun ChangeProfilePictureDialog(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var avatarKey by remember(profile.userId) { mutableStateOf(profile.avatarKey) }
+    var selectedColorKey by remember(profile.userId) {
+        mutableStateOf(com.example.data.parseAvatarColorKey(profile.avatarKey, profile.displayName))
+    }
+    var selectedAnimalKey by remember(profile.userId) {
+        mutableStateOf(com.example.data.parseAvatarAnimalKey(profile.avatarKey))
+    }
+    var avatarKey by remember(selectedColorKey, selectedAnimalKey) {
+        mutableStateOf(com.example.data.encodeAvatarKey(selectedColorKey, selectedAnimalKey))
+    }
     var avatarData by remember(profile.userId) { mutableStateOf(profile.avatarData) }
     var sharePublicPost by remember { mutableStateOf(true) }
     var caption by remember { mutableStateOf("") }
@@ -1643,18 +1666,18 @@ private fun ChangeProfilePictureDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Change Profile Picture") },
+        title = { Text("Change Profile Avatar") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 WriterAvatar(
                     displayName = profile.displayName,
                     avatarKey = avatarKey,
                     avatarData = avatarData,
-                    sizeDp = 90,
+                    sizeDp = 92,
                     isOnline = profile.isCurrentlyOnline()
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -1672,19 +1695,91 @@ private fun ChangeProfilePictureDialog(
                     }
                     if (!avatarData.isNullOrBlank()) {
                         OutlinedButton(onClick = { avatarData = "" }) {
-                            Text("Remove")
+                            Text("Use Avatar")
                         }
                     }
                 }
 
-                Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Avatar Style Preset", style = MaterialTheme.typography.labelMedium)
+                Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Avatar Color", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                     Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        com.example.data.AVATAR_COLOR_OPTIONS.forEach { option ->
+                            val isSelected = selectedColorKey == option.key
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .clickable {
+                                        selectedColorKey = option.key
+                                        avatarData = ""
+                                    }
+                                    .padding(vertical = 2.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            androidx.compose.ui.graphics.Brush.linearGradient(
+                                                listOf(option.startColor, option.endColor)
+                                            )
+                                        )
+                                        .border(
+                                            width = if (isSelected) 3.dp else 1.dp,
+                                            color = if (isSelected) MaterialTheme.colorScheme.onSurface else Color.White.copy(alpha = 0.5f),
+                                            shape = CircleShape
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = Icons.Default.Check,
+                                            contentDescription = "${option.label} selected",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = option.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Animal Avatar (Optional)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        AVATAR_PRESETS.forEach { (k, label) ->
-                            FilterChip(selected = avatarKey == k, onClick = { avatarKey = k }, label = { Text(label) })
+                        FilterChip(
+                            selected = selectedAnimalKey == null,
+                            onClick = {
+                                selectedAnimalKey = null
+                                avatarData = ""
+                            },
+                            label = { Text("Initials") }
+                        )
+                        com.example.data.AVATAR_ANIMAL_OPTIONS.forEach { animal ->
+                            FilterChip(
+                                selected = selectedAnimalKey == animal.key,
+                                onClick = {
+                                    selectedAnimalKey = animal.key
+                                    avatarData = ""
+                                },
+                                label = { Text("${animal.emoji} ${animal.label}") }
+                            )
                         }
                     }
                 }
@@ -2082,6 +2177,7 @@ fun WriterPortfolioDialog(
     pyramidConfig: com.example.data.ProfilePyramidConfig = com.example.data.ProfilePyramidConfig(),
     pyramidMessages: List<com.example.data.ProfilePyramidMessage> = emptyList(),
     writersById: Map<String, UserProfile> = emptyMap(),
+    allPostsById: Map<String, Post> = emptyMap(),
     onOpenFriendProfile: (String) -> Unit = {},
     onMessageFriend: (UserProfile) -> Unit = {},
     onBlockFromPyramid: (UserProfile) -> Unit = {},
@@ -2487,6 +2583,12 @@ fun WriterPortfolioDialog(
                                 }
                             } else {
                                 items(writerPosts, key = { "stalk_${it.id}" }) { p ->
+                                    val origAuthor = p.repostedFromAuthorId
+                                        .takeIf { it.isNotBlank() }
+                                        ?.let { writersById[it] }
+                                    val origTs = p.repostedFromPostId
+                                        ?.takeIf { it.isNotBlank() }
+                                        ?.let { allPostsById[it]?.createdAt }
                                     PostCard(
                                         post = p,
                                         currentUserId = currentUserId,
@@ -2496,8 +2598,14 @@ fun WriterPortfolioDialog(
                                         isAuthorOnline = writerIsOnline,
                                         authorAvatarData = writer.avatarData,
                                         authorBadgeTier = writer.badgeTier(),
+                                        originalAuthor = origAuthor,
+                                        originalPostTimestamp = origTs,
                                         onBadgeClick = { tier -> onBadgeClick(tier, writer) },
-                                        onAuthorClick = {},
+                                        onAuthorClick = { targetUid ->
+                                            if (targetUid.isNotBlank() && targetUid != writer.userId) {
+                                                onOpenFriendProfile(targetUid)
+                                            }
+                                        },
                                         onFollowAuthor = onToggleFollow,
                                         onCopyText = onCopyFeedback,
                                         onReact = { r -> onReact(p, r) },
@@ -2608,11 +2716,15 @@ fun AiPoetryStudioScreen(
     aiState: AiUiState,
     onRunAi: (AiTaskKind, String, String) -> Unit,
     onResetAi: () -> Unit,
+    onUseInComposer: (title: String, body: String) -> Unit = { _, _ -> },
     onBack: () -> Unit
 ) {
-    var selectedTask by remember { mutableStateOf(AiTaskKind.WRITING_PROMPT) }
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    var selectedTask by remember { mutableStateOf(AiTaskKind.GENERATE_POEM) }
     var draftInput by remember { mutableStateOf("") }
     var targetLanguage by remember { mutableStateOf("Tagalog") }
+    var copiedNotice by remember { mutableStateOf(false) }
+    val isBusy = aiState is AiUiState.Loading || aiState is AiUiState.Streaming
 
     Column(
         modifier = Modifier
@@ -2652,7 +2764,7 @@ fun AiPoetryStudioScreen(
 
         if (selectedTask == AiTaskKind.TRANSLATE_POETRY) {
             Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Tagalog", "Ilocano", "English", "Cebuano", "Spanish").forEach { lang ->
+                com.example.ui.components.POETRY_TRANSLATION_LANGUAGES.forEach { lang ->
                     FilterChip(selected = targetLanguage == lang, onClick = { targetLanguage = lang }, label = { Text(lang) })
                 }
             }
@@ -2660,21 +2772,45 @@ fun AiPoetryStudioScreen(
 
         OutlinedTextField(
             value = draftInput,
-            onValueChange = { draftInput = it },
-            label = { Text("Enter poem draft, word, or mood...") },
+            onValueChange = { if (it.length <= 6000) draftInput = it },
+            label = {
+                Text(
+                    if (selectedTask == AiTaskKind.GENERATE_POEM || selectedTask == AiTaskKind.WRITING_PROMPT) {
+                        "Theme, mood, or opening idea (optional)..."
+                    } else {
+                        "Enter poem draft, word, or mood..."
+                    }
+                )
+            },
+            supportingText = { Text("${draftInput.length}/6000") },
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 130.dp)
+                .testTag("ai_studio_input")
         )
 
-        Button(
-            onClick = { onRunAi(selectedTask, draftInput, targetLanguage) },
-            enabled = aiState !is AiUiState.Loading,
-            modifier = Modifier.fillMaxWidth()
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(Icons.Default.AutoAwesome, null, Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text("Ask Angel: ${selectedTask.label}")
+            Button(
+                onClick = {
+                    copiedNotice = false
+                    onRunAi(selectedTask, draftInput, targetLanguage)
+                },
+                enabled = !isBusy,
+                modifier = Modifier.weight(1f).testTag("ai_studio_run_button")
+            ) {
+                Icon(Icons.Default.AutoAwesome, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Ask Angel: ${selectedTask.label}")
+            }
+            if (isBusy) {
+                OutlinedButton(onClick = onResetAi, modifier = Modifier.testTag("ai_studio_stop_button")) {
+                    Text("Stop")
+                }
+            }
         }
 
         when (aiState) {
@@ -2686,28 +2822,61 @@ fun AiPoetryStudioScreen(
                 }
             }
             is AiUiState.Streaming -> {
-                Card(shape = RoundedCornerShape(16.dp)) {
+                Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(16.dp)) {
-                        Text("AI-Generated Suggestion", style = MaterialTheme.typography.labelMedium, color = LavenderAccent)
+                        Text("Streaming from Angel...", style = MaterialTheme.typography.labelMedium, color = LavenderAccent)
                         Spacer(Modifier.height(6.dp))
                         Text(aiState.text, style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }
             is AiUiState.Success -> {
-                Card(shape = RoundedCornerShape(16.dp)) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text("AI-Generated Suggestion", style = MaterialTheme.typography.labelMedium, color = LavenderAccent)
-                        Spacer(Modifier.height(6.dp))
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, LavenderAccent.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("AI-Generated Suggestion", style = MaterialTheme.typography.labelMedium, color = LavenderAccent, fontWeight = FontWeight.Bold)
                         Text(aiState.text, style = MaterialTheme.typography.bodyMedium)
-                        Spacer(Modifier.height(8.dp))
-                        TextButton(onClick = onResetAi) { Text("Clear Output") }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Button(
+                                onClick = {
+                                    if (aiState.taskKind == AiTaskKind.SUGGEST_TITLES) {
+                                        val firstTitle = com.example.ui.components.parseSuggestedTitles(aiState.text).firstOrNull().orEmpty()
+                                        onUseInComposer(firstTitle, draftInput)
+                                    } else {
+                                        onUseInComposer("", aiState.text)
+                                    }
+                                },
+                                modifier = Modifier.testTag("ai_studio_use_in_composer_button")
+                            ) {
+                                Text("Post as Poem")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    clipboard.setText(androidx.compose.ui.text.AnnotatedString(aiState.text))
+                                    copiedNotice = true
+                                }
+                            ) {
+                                Text(if (copiedNotice) "Copied ✓" else "Copy")
+                            }
+                            TextButton(onClick = onResetAi) { Text("Clear") }
+                        }
                     }
                 }
             }
             is AiUiState.Error -> {
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
-                    Text(aiState.message, modifier = Modifier.padding(14.dp))
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(aiState.message)
+                        TextButton(onClick = { onRunAi(selectedTask, draftInput, targetLanguage) }) {
+                            Text("Try Again")
+                        }
+                    }
                 }
             }
             AiUiState.Idle -> Unit

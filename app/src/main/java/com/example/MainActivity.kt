@@ -345,6 +345,7 @@ private fun AngelrynAppShell(
     var composerPostType by remember { mutableStateOf(PostType.POEM) }
     var composerDraftTitle by remember { mutableStateOf("") }
     var composerDraftBody by remember { mutableStateOf("") }
+    var composerDraftAiAssisted by remember { mutableStateOf(false) }
     var composerChallenge by remember { mutableStateOf<Challenge?>(null) }
     var commentsPost by remember { mutableStateOf<Post?>(null) }
     var reactionsPost by remember { mutableStateOf<Post?>(null) }
@@ -398,6 +399,7 @@ private fun AngelrynAppShell(
     val isAngelAiHiddenFromInbox by vm.isAngelAiHiddenFromInbox.collectAsStateWithLifecycle()
     val unreadMessagesCount = rawUnreadMessagesCount + (if (angelAiMeta?.hasUnread == true && !isAngelAiHiddenFromInbox) 1 else 0)
     val friendIds by vm.friendIds.collectAsStateWithLifecycle()
+    val followerIds by vm.followerIds.collectAsStateWithLifecycle()
     val incomingFriendRequests by vm.incomingFriendRequests.collectAsStateWithLifecycle()
     val sentFriendRequests by vm.sentFriendRequests.collectAsStateWithLifecycle()
     val pendingFriendRequestCount by vm.pendingFriendRequestCount.collectAsStateWithLifecycle()
@@ -946,6 +948,7 @@ private fun AngelrynAppShell(
                                 followingIds = followingIds,
                                 blockedUserIds = blockedIds,
                                 activeLiveCount = activeLiveCount,
+                                pendingFriendRequestCount = pendingFriendRequestCount,
                                 activeCelebration = activeCelebration,
                                 dismissedCelebrationKey = dismissedCelebrationKey,
                                 onDismissCelebrationBanner = vm::dismissCelebrationBanner,
@@ -1368,7 +1371,9 @@ private fun AngelrynAppShell(
                                         currentRoute = ROUTE_MESSAGES
                                     }
                                 },
-                                onAuthorClick = openWriterProfile
+                                onAuthorClick = openWriterProfile,
+                                unseenIncomingCount = pendingFriendRequestCount,
+                                onMarkRequestsSeen = vm::markIncomingRequestsSeen
                             )
 
                             ROUTE_NOTIFICATIONS -> NotificationsScreen(
@@ -1533,6 +1538,7 @@ private fun AngelrynAppShell(
                                     composerPostType = PostType.POEM
                                     composerDraftTitle = title
                                     composerDraftBody = body
+                                    composerDraftAiAssisted = false
                                     showComposer = true
                                 },
                                 onReportTarget = { reportTarget = it }
@@ -1556,6 +1562,9 @@ private fun AngelrynAppShell(
                                     leaderboard = leaderboard,
                                     categories = categories,
                                     likedPosts = likedPosts,
+                                    allPostsById = remember(allPosts) { allPosts.associateBy { it.id } },
+                                    liveFollowersCount = followerIds.size.toLong(),
+                                    liveFollowingCount = followingIds.size.toLong(),
                                     settingsAlertCount = pendingFriendRequestCount + userHelpAlerts + founderHelpAlerts,
                                     appearOnline = appearOnline,
                                     onToggleAppearOnline = vm::toggleAppearOnline,
@@ -1734,12 +1743,18 @@ private fun AngelrynAppShell(
                             ROUTE_ANALYTICS -> {
                                 val creatorAnalytics by vm.creatorAnalytics.collectAsStateWithLifecycle()
                                 val profileUiState by vm.currentUserProfile.collectAsStateWithLifecycle()
+                                val followerProfiles = remember(followerIds, writersById) {
+                                    followerIds.mapNotNull { writersById[it] }
+                                        .sortedBy { it.displayName.lowercase() }
+                                }
                                 com.example.ui.screens.CreatorAnalyticsScreen(
                                     analytics = creatorAnalytics,
+                                    followerProfiles = followerProfiles,
                                     isLoading = profileUiState is UiState.Loading || postsState is UiState.Loading,
                                     errorMessage = (profileUiState as? UiState.Error)?.message
                                         ?: (postsState as? UiState.Error)?.message,
                                     onOpenPost = { post -> notificationPostOverlay = post },
+                                    onAuthorClick = openWriterProfile,
                                     onBack = { currentRoute = ROUTE_PROFILE }
                                 )
                             }
@@ -1791,6 +1806,7 @@ private fun AngelrynAppShell(
                                     },
                                     onOpenStaffDesk = { currentRoute = ROUTE_STAFF_DESK },
                                     onDeactivateAccount = vm::deactivateMyAccount,
+                                    onReactivateAccount = vm::reactivateMyAccount,
                                     onSubmitRecoveryInquiry = vm::submitAccountInquiry,
                                     securityMethodRaw = privateAccount?.securityMethod ?: "NONE",
                                     currentEmail = currentEmail,
@@ -1887,6 +1903,15 @@ private fun AngelrynAppShell(
                                 aiState = aiState,
                                 onRunAi = vm::runAiAssistant,
                                 onResetAi = vm::resetAiState,
+                                onUseInComposer = { suggestedTitle, suggestedBody ->
+                                    composerChallenge = null
+                                    composerPostType = PostType.POEM
+                                    composerDraftTitle = suggestedTitle
+                                    composerDraftBody = suggestedBody
+                                    composerDraftAiAssisted = true
+                                    vm.resetAiState()
+                                    showComposer = true
+                                },
                                 onBack = { currentRoute = ROUTE_HOME }
                             )
 
@@ -1993,6 +2018,7 @@ private fun AngelrynAppShell(
             currentUserId = vm.currentUserId,
             writerPosts = writerPosts,
             writerBooks = allBooks.filter { it.authorId == writer.userId },
+            allPostsById = remember(allPosts) { allPosts.associateBy { it.id } },
             likedPosts = likedPosts,
             bookmarks = bookmarks,
             isFollowing = writer.userId in followingIds,
@@ -2138,9 +2164,11 @@ private fun AngelrynAppShell(
         PostComposerSheet(
             categories = categories,
             aiState = aiState,
+            currentUserId = currentUser?.userId.orEmpty(),
             initialPostType = composerPostType,
             initialTitle = composerDraftTitle,
             initialBody = composerDraftBody,
+            initialAiAssisted = composerDraftAiAssisted,
             initialChallengeId = composerChallenge?.id,
             initialChallengeTitle = composerChallenge?.title,
             onRunAi = vm::runAiAssistant,
@@ -2149,13 +2177,16 @@ private fun AngelrynAppShell(
                 showComposer = false
                 composerDraftTitle = ""
                 composerDraftBody = ""
+                composerDraftAiAssisted = false
             },
-            onPublish = { type, category, title, body, hashtags, mediaType, mediaData, mediaUri, videoDurationSec, bookTitle, aiAssisted, visibility ->
+            onPublish = { type, category, title, body, hashtags, quoteBackground, quoteFontStyle, mediaType, mediaData, mediaUri, videoDurationSec, bookTitle, aiAssisted, visibility, onResult ->
                 vm.createPost(
                     postType = type,
                     category = category,
                     title = title,
                     body = body,
+                    quoteBackground = quoteBackground,
+                    quoteFontStyle = quoteFontStyle,
                     mediaType = mediaType,
                     mediaData = mediaData,
                     mediaUri = mediaUri,
@@ -2164,12 +2195,18 @@ private fun AngelrynAppShell(
                     challengeId = composerChallenge?.id,
                     bookTitle = bookTitle,
                     aiAssisted = aiAssisted,
-                    visibility = visibility
+                    visibility = visibility,
+                    onResult = { res ->
+                        onResult(res)
+                        if (res.isSuccess) {
+                            showComposer = false
+                            composerChallenge = null
+                            composerDraftTitle = ""
+                            composerDraftBody = ""
+                            composerDraftAiAssisted = false
+                        }
+                    }
                 )
-                showComposer = false
-                composerChallenge = null
-                composerDraftTitle = ""
-                composerDraftBody = ""
             }
         )
     }

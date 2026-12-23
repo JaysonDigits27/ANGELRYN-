@@ -557,6 +557,23 @@ class SocialFeedRepository(
         )
     }
 
+    fun observeFollowerIds(): Flow<Set<String>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("follows")
+                .whereEqualTo("targetUserId", uid)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(FollowRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .map { it.followerId }
+                        .filter { it.isNotBlank() && it != uid }
+                        .toSet()
+                }
+                .flowOn(Dispatchers.Default)
+                .logAndRethrow(OperationType.LIST, "follows", uid)
+        )
+    }
+
     suspend fun createPost(
         author: UserProfile,
         postType: PostType,
@@ -581,12 +598,23 @@ class SocialFeedRepository(
         val postId = "post_${UUID.randomUUID().toString().replace("-", "").take(16)}"
         val path = "posts/$postId"
         return try {
-            require(body.trim().isNotEmpty()) { "Content body cannot be empty." }
+            val trimmedBody = body.trim()
+            require(trimmedBody.isNotEmpty()) { "Content body cannot be empty." }
+            require(trimmedBody.length <= 10_000) { "Content is too long (maximum 10,000 characters)." }
+            val trimmedTitle = title.trim()
+            require(trimmedTitle.length <= 160) { "Title is too long (maximum 160 characters)." }
+            if (mediaData != null && mediaData.length > 640_000) {
+                throw IllegalArgumentException("Attached image is too large to upload. Please choose a smaller photo.")
+            }
             val cleanTags = hashtags.map { tag ->
-                val trimmed = tag.trim()
+                val trimmed = tag.trim().replace(Regex("[^#a-zA-Z0-9_]"), "")
                 if (trimmed.startsWith("#")) trimmed else "#$trimmed"
             }.filter { it.length > 1 }.distinct().take(10)
-            val normalizedVisibility = if (visibility == "PRIVATE") "PRIVATE" else "PUBLIC"
+            val normalizedVisibility = when (visibility.uppercase()) {
+                "PRIVATE" -> "PRIVATE"
+                "FOLLOWERS" -> "FOLLOWERS"
+                else -> "PUBLIC"
+            }
 
             val payloadMap = mutableMapOf<String, Any?>(
                 "authorId" to uid,
@@ -594,19 +622,19 @@ class SocialFeedRepository(
                 "authorUsername" to author.username.ifBlank { "poet" }.take(40),
                 "authorAvatarKey" to author.avatarKey.ifBlank { "quill_navy" }.take(60),
                 "postType" to postType.name,
-                "category" to category.take(60),
-                "title" to title.trim().take(160),
-                "body" to body.trim().take(10000),
-                "quoteBackground" to quoteBackground.take(60),
-                "quoteFontStyle" to quoteFontStyle.take(60),
+                "category" to category.ifBlank { "Filipino Poetry" }.take(60),
+                "title" to trimmedTitle,
+                "body" to trimmedBody,
+                "quoteBackground" to quoteBackground.ifBlank { "midnight_navy" }.take(60),
+                "quoteFontStyle" to quoteFontStyle.ifBlank { "SERIF" }.take(60),
                 "mediaType" to mediaType,
-                "mediaData" to mediaData?.take(290000),
+                "mediaData" to mediaData,
                 "mediaUri" to mediaUri?.take(990),
                 "videoDurationSec" to videoDurationSec.coerceIn(0L, 86400L),
                 "hashtags" to cleanTags,
                 "challengeId" to challengeId?.take(128),
                 "bookId" to bookId?.take(128),
-                "bookTitle" to bookTitle?.take(160),
+                "bookTitle" to bookTitle?.trim()?.take(160),
                 "aiAssisted" to aiAssisted,
                 "visibility" to normalizedVisibility,
                 "featured" to false,
@@ -641,7 +669,7 @@ class SocialFeedRepository(
 
             db.collection("posts").document(postId).set(payload).await()
 
-            // Award gamification badges & points
+            // Award gamification badges & points without failing the already-published post
             val newPoemsCount = author.poemsCount + 1L
             val newBadges = author.badges.toMutableSet()
             if (newPoemsCount >= 1L) newBadges.add("First Poem Published")
@@ -660,14 +688,16 @@ class SocialFeedRepository(
                     ).await()
                 }
             }
-            db.collection("users").document(uid).update(
-                mapOf(
-                    "poemsCount" to FieldValue.increment(1L),
-                    "points" to FieldValue.increment(25L),
-                    "badges" to newBadges.take(20),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            runCatching {
+                db.collection("users").document(uid).update(
+                    mapOf(
+                        "poemsCount" to FieldValue.increment(1L),
+                        "points" to FieldValue.increment(25L),
+                        "badges" to newBadges.toList().take(25),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
 
             Result.success(postId)
         } catch (e: CancellationException) {
@@ -999,7 +1029,7 @@ class SocialFeedRepository(
                 "quoteBackground" to originalPost.quoteBackground.take(60),
                 "quoteFontStyle" to originalPost.quoteFontStyle.take(60),
                 "mediaType" to originalPost.mediaType.takeIf { it in listOf("NONE", "IMAGE", "VIDEO") }.orEmpty().ifBlank { "NONE" },
-                "mediaData" to originalPost.mediaData?.take(290000),
+                "mediaData" to originalPost.mediaData?.takeIf { it.length <= 640_000 },
                 "mediaUri" to originalPost.mediaUri?.take(990),
                 "videoDurationSec" to originalPost.videoDurationSec.coerceIn(0L, 86400L),
                 "hashtags" to cleanTags,

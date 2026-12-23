@@ -418,6 +418,7 @@ data class CreatorAnalyticsSummary(
     val totalShares: Long,
     val followersCount: Long,
     val followingCount: Long = 0L,
+    val friendsCount: Long = 0L,
     val storyViewsCount: Long = 0L,
     val reelViewsCount: Long = 0L,
     val bookmarksCount: Long = 0L,
@@ -433,7 +434,9 @@ fun computeCreatorAnalytics(
     myBooks: List<Book>,
     myStories: List<StoryItem> = emptyList(),
     myBookmarksCount: Long = 0L,
-    actualFollowingCount: Long? = null
+    actualFollowingCount: Long? = null,
+    actualFollowersCount: Long? = null,
+    friendsCount: Long = 0L
 ): CreatorAnalyticsSummary {
     val activePosts = myPosts.distinctBy { it.id }
     val totalLikes = activePosts.sumOf { it.likesCount.coerceAtLeast(0L) }
@@ -451,14 +454,17 @@ fun computeCreatorAnalytics(
     val top = activePosts
         .sortedByDescending { it.likesCount * 2 + it.commentsCount * 3 + it.sharesCount * 2 + it.viewsCount }
         .take(5)
+    val profileFollowers = (profile?.followersCount ?: 0L).coerceAtLeast(0L)
+    val liveFollowers = (actualFollowersCount ?: 0L).coerceAtLeast(0L)
     return CreatorAnalyticsSummary(
         profileViews = (profile?.profileViewsCount ?: 0L).coerceAtLeast(0L),
         totalPostReach = rawViews,
         totalLikes = totalLikes,
         totalComments = totalComments,
         totalShares = totalShares,
-        followersCount = (profile?.followersCount ?: 0L).coerceAtLeast(0L),
+        followersCount = maxOf(profileFollowers, liveFollowers),
         followingCount = (actualFollowingCount ?: profile?.followingCount ?: 0L).coerceAtLeast(0L),
+        friendsCount = friendsCount.coerceAtLeast(0L),
         storyViewsCount = storyViews,
         reelViewsCount = reelViews,
         bookmarksCount = myBookmarksCount.coerceAtLeast(0L),

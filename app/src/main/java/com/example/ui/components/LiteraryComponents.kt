@@ -129,7 +129,9 @@ import com.example.data.BRAND_IDENTITY
 import com.example.data.Comment
 import com.example.data.DeveloperProfile
 import com.example.data.detectPostLanguage
+import com.example.data.badgeTier
 import com.example.data.formatPostDateLabel
+import com.example.data.isCurrentlyOnline
 import com.example.data.FOUNDER_DISPLAY_CREDIT
 import com.example.data.FOUNDER_NAME
 import com.example.data.FOUNDER_PRIMARY_EMAIL
@@ -178,13 +180,10 @@ fun WriterAvatar(
     onClick: (() -> Unit)? = null
 ) {
     val decoded = MediaUtils.rememberBase64Bitmap(avatarData)
-    val bgBrush = when (avatarKey) {
-        "crescent_lavender" -> Brush.linearGradient(listOf(LavenderAccent, Color(0xFF4D3B9E)))
-        "sampaguita_gold" -> Brush.linearGradient(listOf(LiteraryGold, Color(0xFF8C641B)))
-        "scroll_ivory" -> Brush.linearGradient(listOf(Color(0xFF3E4E78), DeepNavy))
-        "starlight_ink" -> Brush.linearGradient(listOf(Color(0xFF282052), DeepNavy))
-        else -> Brush.linearGradient(listOf(DeepNavy, DeepNavyLighter))
+    val style = remember(avatarKey, displayName) {
+        com.example.data.resolveAvatarStyle(avatarKey, displayName)
     }
+    val bgBrush = Brush.linearGradient(listOf(style.startColor, style.endColor))
     val initial = displayName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "A"
     Box(
         modifier = Modifier
@@ -204,6 +203,14 @@ fun WriterAvatar(
                     contentDescription = "$displayName avatar",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.matchParentSize()
+                )
+            } else if (!style.emoji.isNullOrBlank()) {
+                Text(
+                    text = style.emoji,
+                    fontSize = (sizeDp * 0.50f).sp,
+                    style = androidx.compose.ui.text.TextStyle(
+                        platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)
+                    )
                 )
             } else {
                 Text(
@@ -543,6 +550,8 @@ fun PostCard(
     isAuthorOnline: Boolean = false,
     authorAvatarData: String? = null,
     authorBadgeTier: VerifiedBadgeTier = VerifiedBadgeTier.NONE,
+    originalAuthor: UserProfile? = null,
+    originalPostTimestamp: com.google.firebase.Timestamp? = null,
     onBadgeClick: ((VerifiedBadgeTier) -> Unit)? = null,
     onAuthorClick: (String) -> Unit,
     onFollowAuthor: (() -> Unit)? = null,
@@ -570,6 +579,7 @@ fun PostCard(
     val decodedImage = MediaUtils.rememberBase64Bitmap(post.mediaData)
     var showReactionBar by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
+    var showShareMenu by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showEngagementSummary by remember { mutableStateOf(false) }
     val reactionScale by animateFloatAsState(
@@ -640,11 +650,19 @@ fun PostCard(
                         detectPostLanguage("${post.title} ${post.body}")
                     }
                     Text(
-                        text = "@${post.authorUsername} • ${post.category} • ${formatPostDateLabel(post.createdAt)}",
+                        text = "@${post.authorUsername} • ${post.category}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = formatPostDateLabel(post.createdAt),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("post_datetime_${post.id}")
                     )
                     Spacer(modifier = Modifier.height(3.dp))
                     Surface(
@@ -787,16 +805,6 @@ fun PostCard(
                                 }
                             )
                         }
-                        if (onRepostClick != null) {
-                            DropdownMenuItem(
-                                text = { Text("Repost to Feed") },
-                                leadingIcon = { Icon(Icons.Default.Repeat, contentDescription = null) },
-                                onClick = {
-                                    showMoreMenu = false
-                                    onRepostClick()
-                                }
-                            )
-                        }
                         if (onSaveToCollectionClick != null) {
                             DropdownMenuItem(
                                 text = { Text("Save to Collection") },
@@ -865,38 +873,6 @@ fun PostCard(
 
             val isRepost = !post.repostedFromPostId.isNullOrBlank()
             if (isRepost) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                    modifier = Modifier
-                        .then(
-                            if (post.repostedFromAuthorId.isNotBlank()) {
-                                Modifier.clickable { onAuthorClick(post.repostedFromAuthorId) }
-                            } else Modifier
-                        )
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Repeat,
-                            contentDescription = "Reposted",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "Reposted from ${post.repostedFromAuthorName.ifBlank { "Writer" }} (@${post.repostedFromAuthorUsername.ifBlank { "writer" }})",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-
                 val hasCustomCaption = post.body.isNotBlank() && !post.body.startsWith("Reposted from @")
                 if (hasCustomCaption) {
                     Text(
@@ -909,44 +885,131 @@ fun PostCard(
                     Spacer(modifier = Modifier.height(10.dp))
                 }
 
-                if (postType == PostType.QUOTE_CARD) {
-                    QuoteCardVisual(
-                        quoteText = post.repostedFromBody.ifBlank { post.body },
-                        authorName = post.repostedFromAuthorName.ifBlank { post.authorName },
-                        backgroundKey = post.quoteBackground,
-                        fontStyleKey = post.quoteFontStyle
-                    )
-                } else {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .then(
-                                if (onReadFullClick != null) Modifier.clickable { onReadFullClick() } else Modifier
-                            )
+                val origName = originalAuthor?.displayName?.takeIf { it.isNotBlank() }
+                    ?: post.repostedFromAuthorName.ifBlank { "Writer" }
+                val origUsername = originalAuthor?.username?.takeIf { it.isNotBlank() }
+                    ?: post.repostedFromAuthorUsername.ifBlank { "writer" }
+                val origAvatarKey = originalAuthor?.avatarKey.orEmpty().ifBlank { "quill_navy" }
+                val origAvatarData = originalAuthor?.avatarData
+                val origBadgeTier = originalAuthor?.badgeTier() ?: VerifiedBadgeTier.NONE
+
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
-                            if (post.repostedFromTitle.isNotBlank()) {
-                                Text(
-                                    text = post.repostedFromTitle,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface
+                        // Original post author's profile header
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(
+                                    if (post.repostedFromAuthorId.isNotBlank()) {
+                                        Modifier.clickable { onAuthorClick(post.repostedFromAuthorId) }
+                                    } else Modifier
                                 )
-                                Spacer(modifier = Modifier.height(4.dp))
-                            }
-                            val origText = post.repostedFromBody.ifBlank { post.body }
-                            Text(
-                                text = origText,
-                                fontFamily = LoraSerifFamily,
-                                fontSize = 14.5.sp,
-                                lineHeight = 22.sp,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = if (onReadFullClick != null) 6 else Int.MAX_VALUE,
-                                overflow = TextOverflow.Ellipsis
+                                .testTag("repost_original_author_${post.id}")
+                        ) {
+                            WriterAvatar(
+                                displayName = origName,
+                                avatarKey = origAvatarKey,
+                                avatarData = origAvatarData,
+                                sizeDp = 34,
+                                isOnline = originalAuthor?.isCurrentlyOnline() == true
                             )
+                            Spacer(Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = origName,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (origBadgeTier != VerifiedBadgeTier.NONE) {
+                                        Spacer(Modifier.width(4.dp))
+                                        VerifiedBadgeIcon(tier = origBadgeTier, sizeDp = 13)
+                                    }
+                                }
+                                Text(
+                                    text = buildString {
+                                        append("@$origUsername")
+                                        if (originalPostTimestamp != null) {
+                                            append(" • ${formatPostDateLabel(originalPostTimestamp)}")
+                                        }
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Repeat,
+                                        contentDescription = "Original post",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Spacer(Modifier.width(3.dp))
+                                    Text(
+                                        text = "Original",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+
+                        // Original post content
+                        if (postType == PostType.QUOTE_CARD) {
+                            QuoteCardVisual(
+                                quoteText = post.repostedFromBody.ifBlank { post.body },
+                                authorName = origName,
+                                backgroundKey = post.quoteBackground,
+                                fontStyleKey = post.quoteFontStyle
+                            )
+                        } else {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .then(
+                                        if (onReadFullClick != null) Modifier.clickable { onReadFullClick() } else Modifier
+                                    )
+                            ) {
+                                if (post.repostedFromTitle.isNotBlank()) {
+                                    Text(
+                                        text = post.repostedFromTitle,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                }
+                                val origText = post.repostedFromBody.ifBlank { post.body }
+                                Text(
+                                    text = origText,
+                                    fontFamily = LoraSerifFamily,
+                                    fontSize = 14.5.sp,
+                                    lineHeight = 22.sp,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = if (onReadFullClick != null) 6 else Int.MAX_VALUE,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }
@@ -1425,26 +1488,85 @@ fun PostCard(
                     )
                 }
 
-                IconButton(
-                    onClick = {
-                        onShareClick()
-                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(
-                                Intent.EXTRA_TEXT,
-                                "${post.title.ifBlank { "ANGELRYN Verse" }}\n\n${post.body}\n\n— ${post.authorName} on ANGELRYN"
+                Box {
+                    IconButton(
+                        onClick = { showShareMenu = true },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("post_share_button_${post.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Share,
+                            contentDescription = "Share or repost",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showShareMenu,
+                        onDismissRequest = { showShareMenu = false }
+                    ) {
+                        if (onRepostClick != null) {
+                            DropdownMenuItem(
+                                text = { Text("Repost to Feed") },
+                                leadingIcon = { Icon(Icons.Default.Repeat, contentDescription = null) },
+                                onClick = {
+                                    showShareMenu = false
+                                    onRepostClick()
+                                },
+                                modifier = Modifier.testTag("share_menu_repost_${post.id}")
                             )
                         }
-                        context.startActivity(Intent.createChooser(shareIntent, "Share via"))
-                    },
-                    modifier = Modifier.minimumInteractiveComponentSize()
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Share,
-                        contentDescription = "Share post",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
+                        DropdownMenuItem(
+                            text = { Text("Share Outside App") },
+                            leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) },
+                            onClick = {
+                                showShareMenu = false
+                                onShareClick()
+                                val origAuthorLabel = if (!post.repostedFromPostId.isNullOrBlank()) {
+                                    post.repostedFromAuthorName.ifBlank { post.authorName }
+                                } else {
+                                    post.authorName
+                                }
+                                val origTitle = if (!post.repostedFromPostId.isNullOrBlank()) {
+                                    post.repostedFromTitle.ifBlank { "ANGELRYN Verse" }
+                                } else {
+                                    post.title.ifBlank { "ANGELRYN Verse" }
+                                }
+                                val origBody = if (!post.repostedFromPostId.isNullOrBlank()) {
+                                    post.repostedFromBody.ifBlank { post.body }
+                                } else {
+                                    post.body
+                                }
+                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(
+                                        Intent.EXTRA_TEXT,
+                                        "$origTitle\n\n$origBody\n\n— $origAuthorLabel on ANGELRYN"
+                                    )
+                                }
+                                context.startActivity(Intent.createChooser(shareIntent, "Share via"))
+                            },
+                            modifier = Modifier.testTag("share_menu_external_${post.id}")
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Copy Text") },
+                            leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) },
+                            onClick = {
+                                showShareMenu = false
+                                val copyBlock = buildString {
+                                    val t = if (!post.repostedFromPostId.isNullOrBlank()) post.repostedFromTitle else post.title
+                                    val b = if (!post.repostedFromPostId.isNullOrBlank()) post.repostedFromBody.ifBlank { post.body } else post.body
+                                    val a = if (!post.repostedFromPostId.isNullOrBlank()) post.repostedFromAuthorName.ifBlank { post.authorName } else post.authorName
+                                    if (t.isNotBlank()) append("$t\n\n")
+                                    append(b)
+                                    append("\n\n— $a on ANGELRYN")
+                                }
+                                clipboard.setText(AnnotatedString(copyBlock))
+                                onCopyText?.invoke()
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -2129,9 +2251,11 @@ fun ReportDialog(
 fun PostComposerSheet(
     categories: List<String>,
     aiState: AiUiState,
+    currentUserId: String = "",
     initialPostType: PostType = PostType.POEM,
     initialTitle: String = "",
     initialBody: String = "",
+    initialAiAssisted: Boolean = false,
     initialChallengeId: String? = null,
     initialChallengeTitle: String? = null,
     onRunAi: (AiTaskKind, String, String) -> Unit,
@@ -2143,25 +2267,54 @@ fun PostComposerSheet(
         title: String,
         body: String,
         hashtags: List<String>,
+        quoteBackground: String,
+        quoteFontStyle: String,
         mediaType: String,
         mediaData: String?,
         mediaUri: String?,
         videoDurationSec: Long,
         bookTitle: String?,
         aiAssisted: Boolean,
-        visibility: String
+        visibility: String,
+        onResult: (Result<String>) -> Unit
     ) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    var postType by remember { mutableStateOf(initialPostType) }
-    var category by remember { mutableStateOf(categories.firstOrNull() ?: "Love Poems") }
-    var title by remember(initialTitle) { mutableStateOf(initialTitle) }
-    var body by remember(initialBody) { mutableStateOf(initialBody) }
-    var hashtagsInput by remember { mutableStateOf("#ANGELRYN #Poetry") }
+    val savedDraft = remember(currentUserId, initialTitle, initialBody, initialChallengeId) {
+        if (initialTitle.isBlank() && initialBody.isBlank() && initialChallengeId == null) {
+            PoemDraftStore.load(context, currentUserId)
+        } else null
+    }
+
+    var postType by remember {
+        mutableStateOf(
+            savedDraft?.postTypeName?.let { name -> PostType.entries.firstOrNull { it.name == name } }
+                ?: initialPostType
+        )
+    }
+    var category by remember {
+        mutableStateOf(
+            savedDraft?.category?.takeIf { it.isNotBlank() && it in categories }
+                ?: categories.firstOrNull()
+                ?: "Love Poems"
+        )
+    }
+    var title by remember(initialTitle) {
+        mutableStateOf(if (initialTitle.isNotBlank()) initialTitle else savedDraft?.title.orEmpty())
+    }
+    var body by remember(initialBody) {
+        mutableStateOf(if (initialBody.isNotBlank()) initialBody else savedDraft?.body.orEmpty())
+    }
+    var hashtagsInput by remember {
+        mutableStateOf(savedDraft?.hashtags?.ifBlank { "#ANGELRYN #Poetry" } ?: "#ANGELRYN #Poetry")
+    }
+    var quoteBackground by remember { mutableStateOf(savedDraft?.quoteBackground?.ifBlank { "midnight_navy" } ?: "midnight_navy") }
+    var quoteFontStyle by remember { mutableStateOf(savedDraft?.quoteFontStyle?.ifBlank { "SERIF" } ?: "SERIF") }
     var bookTitle by remember { mutableStateOf("") }
-    var aiAssisted by remember { mutableStateOf(false) }
+    var aiAssisted by remember(initialAiAssisted) { mutableStateOf(initialAiAssisted) }
     var visibility by remember { mutableStateOf("PUBLIC") }
     var pickedMediaType by remember { mutableStateOf("NONE") }
     var pickedMediaData by remember { mutableStateOf<String?>(null) }
@@ -2171,6 +2324,39 @@ fun PostComposerSheet(
     var showAiPanel by remember { mutableStateOf(false) }
     var selectedAiTask by remember { mutableStateOf(AiTaskKind.IMPROVE_GRAMMAR) }
     var translateLang by remember { mutableStateOf("Tagalog") }
+    var previousBodyBeforeAi by remember { mutableStateOf<String?>(null) }
+    var previousTitleBeforeAi by remember { mutableStateOf<String?>(null) }
+    var publishError by remember { mutableStateOf<String?>(null) }
+    var statusNotice by remember { mutableStateOf<String?>(null) }
+    var isSubmitting by remember { mutableStateOf(false) }
+
+    LaunchedEffect(postType, category, title, body, hashtagsInput, quoteBackground, quoteFontStyle, initialChallengeId) {
+        if (initialChallengeId == null && (title.isNotBlank() || body.isNotBlank())) {
+            PoemDraftStore.save(
+                context,
+                currentUserId,
+                SavedPoemDraft(
+                    postTypeName = postType.name,
+                    category = category,
+                    title = title,
+                    body = body,
+                    hashtags = hashtagsInput,
+                    quoteBackground = quoteBackground,
+                    quoteFontStyle = quoteFontStyle
+                )
+            )
+        }
+    }
+
+    val wordCount = remember(body) {
+        body.trim().split(Regex("\\s+")).count { it.isNotEmpty() }
+    }
+    val lineCount = remember(body) {
+        if (body.isBlank()) 0 else body.lines().count { it.isNotBlank() }
+    }
+    val stanzaCount = remember(body) {
+        if (body.isBlank()) 0 else body.trim().split(Regex("\\n\\s*\\n+")).count { it.isNotBlank() }
+    }
 
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -2178,12 +2364,19 @@ fun PostComposerSheet(
         if (uri != null) {
             scope.launch {
                 isProcessingMedia = true
+                publishError = null
                 val base64 = MediaUtils.uriToCompressedBase64(context, uri)
                 if (base64 != null) {
-                    pickedMediaType = "IMAGE"
-                    pickedMediaData = base64
-                    pickedVideoUri = null
-                    pickedVideoDurationSec = 0L
+                    if (base64.length > 640_000) {
+                        publishError = "Selected photo is too large. Please pick a smaller image."
+                    } else {
+                        pickedMediaType = "IMAGE"
+                        pickedMediaData = base64
+                        pickedVideoUri = null
+                        pickedVideoDurationSec = 0L
+                    }
+                } else {
+                    publishError = "Could not load selected photo. Please try another."
                 }
                 isProcessingMedia = false
             }
@@ -2196,6 +2389,7 @@ fun PostComposerSheet(
         if (uri != null) {
             scope.launch {
                 isProcessingMedia = true
+                publishError = null
                 val meta = MediaUtils.processPickedVideo(context, uri)
                 pickedMediaType = "VIDEO"
                 pickedMediaData = meta.thumbnailBase64
@@ -2209,7 +2403,10 @@ fun PostComposerSheet(
         }
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = { if (!isSubmitting) onDismiss() },
+        sheetState = sheetState
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2223,7 +2420,7 @@ fun PostComposerSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = if (initialChallengeTitle != null) "Challenge Entry" else "Compose on ANGELRYN",
                         style = MaterialTheme.typography.headlineSmall
@@ -2234,9 +2431,33 @@ fun PostComposerSheet(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.secondary
                         )
+                    } else if (savedDraft != null) {
+                        Text(
+                            text = "Draft restored automatically",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = EmeraldSuccess
+                        )
                     }
                 }
-                IconButton(onClick = onDismiss) {
+                if ((title.isNotBlank() || body.isNotBlank()) && !isSubmitting) {
+                    TextButton(
+                        onClick = {
+                            title = ""
+                            body = ""
+                            hashtagsInput = "#ANGELRYN #Poetry"
+                            aiAssisted = false
+                            previousBodyBeforeAi = null
+                            previousTitleBeforeAi = null
+                            publishError = null
+                            PoemDraftStore.clear(context, currentUserId)
+                            statusNotice = "Draft cleared."
+                        },
+                        modifier = Modifier.testTag("composer_clear_draft_button")
+                    ) {
+                        Text("Clear")
+                    }
+                }
+                IconButton(onClick = { if (!isSubmitting) onDismiss() }) {
                     Icon(Icons.Default.Close, contentDescription = "Close composer")
                 }
             }
@@ -2278,16 +2499,17 @@ fun PostComposerSheet(
 
             OutlinedTextField(
                 value = title,
-                onValueChange = { title = it },
+                onValueChange = { if (it.length <= 160) title = it },
                 label = { Text("Title (optional for quotes/thoughts)") },
-                modifier = Modifier.fillMaxWidth(),
+                supportingText = { Text("${title.length}/160") },
+                modifier = Modifier.fillMaxWidth().testTag("composer_title_input"),
                 singleLine = true
             )
 
             if (postType == PostType.BOOK_REC) {
                 OutlinedTextField(
                     value = bookTitle,
-                    onValueChange = { bookTitle = it },
+                    onValueChange = { if (it.length <= 160) bookTitle = it },
                     label = { Text("Recommended Book Title") },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true
@@ -2296,24 +2518,86 @@ fun PostComposerSheet(
 
             OutlinedTextField(
                 value = body,
-                onValueChange = { body = it },
+                onValueChange = {
+                    if (it.length <= 10_000) {
+                        body = it
+                        publishError = null
+                    }
+                },
                 label = {
                     Text(
-                        if (postType == PostType.VIDEO) "Spoken poetry verse / reel caption..."
-                        else "Pour your words here..."
+                        when (postType) {
+                            PostType.VIDEO -> "Spoken poetry verse / reel caption..."
+                            PostType.POEM -> "Write your poem here (use blank lines between stanzas)..."
+                            else -> "Pour your words here..."
+                        }
                     )
+                },
+                supportingText = {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("$wordCount words • $lineCount lines • $stanzaCount stanzas")
+                        Text("${body.length}/10000")
+                    }
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 140.dp),
-                maxLines = 12
+                    .heightIn(min = 160.dp)
+                    .testTag("composer_body_input"),
+                maxLines = 14
             )
+
+            if (body.isNotBlank() && (postType == PostType.POEM || postType == PostType.QUOTE || postType == PostType.CHALLENGE_ENTRY)) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    AssistChip(
+                        onClick = {
+                            body = formatPoemStanzas(body)
+                            statusNotice = "Stanza spacing cleaned."
+                        },
+                        label = { Text("Clean Stanzas") },
+                        modifier = Modifier.testTag("composer_clean_stanzas_button")
+                    )
+                    listOf("SERIF" to "Serif", "SANS" to "Modern", "CURSIVE" to "Script").forEach { (key, label) ->
+                        FilterChip(
+                            selected = quoteFontStyle == key,
+                            onClick = { quoteFontStyle = key },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Style:", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    listOf(
+                        "midnight_navy" to "Midnight",
+                        "lavender_twilight" to "Twilight",
+                        "rose_dusk" to "Rose Dusk",
+                        "warm_parchment" to "Parchment",
+                        "ocean_mist" to "Ocean"
+                    ).forEach { (bgKey, bgLabel) ->
+                        FilterChip(
+                            selected = quoteBackground == bgKey,
+                            onClick = { quoteBackground = bgKey },
+                            label = { Text(bgLabel) }
+                        )
+                    }
+                }
+            }
 
             OutlinedTextField(
                 value = hashtagsInput,
-                onValueChange = { hashtagsInput = it },
+                onValueChange = { if (it.length <= 240) hashtagsInput = it },
                 label = { Text("Hashtags (space or comma separated)") },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().testTag("composer_hashtags_input"),
                 singleLine = true
             )
 
@@ -2351,7 +2635,7 @@ fun PostComposerSheet(
                 }
                 OutlinedButton(
                     onClick = { showAiPanel = !showAiPanel },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).testTag("composer_toggle_ai_button")
                 ) {
                     Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(5.dp))
@@ -2400,7 +2684,7 @@ fun PostComposerSheet(
                                 )
                                 Text(
                                     text = if (pickedMediaType == "VIDEO") {
-                                        "Duration ${pickedVideoDurationSec.formatMmSs()} (min:sec)"
+                                        "Duration ${pickedVideoDurationSec.formatMmSs()} (no cap up to 24h)"
                                     } else {
                                         "Attached to your post"
                                     },
@@ -2422,105 +2706,63 @@ fun PostComposerSheet(
             }
 
             if (showAiPanel) {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = LavenderContainer.copy(alpha = 0.55f),
-                    border = BorderStroke(1.dp, LavenderAccent.copy(alpha = 0.4f))
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "AI Assistant (Angel)",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = DeepNavy
-                        )
-                        Text(
-                            text = "Optional literary companion. Angel's suggestions are clearly labeled to distinguish from original human writing.",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            AiTaskKind.entries.forEach { task ->
-                                FilterChip(
-                                    selected = selectedAiTask == task,
-                                    onClick = { selectedAiTask = task },
-                                    label = { Text(task.label) }
-                                )
+                PostComposerAiPanel(
+                    selectedAiTask = selectedAiTask,
+                    translateLang = translateLang,
+                    aiState = aiState,
+                    canUndoAi = previousBodyBeforeAi != null || previousTitleBeforeAi != null,
+                    hasBodyText = body.isNotBlank(),
+                    onSelectTask = { selectedAiTask = it },
+                    onSelectTranslateLang = { translateLang = it },
+                    onRunAi = {
+                        val seed = buildString {
+                            if (selectedAiTask == AiTaskKind.GENERATE_POEM || selectedAiTask == AiTaskKind.WRITING_PROMPT) {
+                                append("Category: $category. ")
                             }
-                        }
-                        if (selectedAiTask == AiTaskKind.TRANSLATE_POETRY) {
-                            Row(
-                                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                listOf("Tagalog", "Ilocano", "English", "Cebuano", "Spanish").forEach { lang ->
-                                    FilterChip(
-                                        selected = translateLang == lang,
-                                        onClick = { translateLang = lang },
-                                        label = { Text(lang) }
-                                    )
-                                }
-                            }
-                        }
-                        Button(
-                            onClick = {
-                                val seed = body.ifBlank { title }
-                                onRunAi(selectedAiTask, seed, translateLang)
-                            },
-                            enabled = aiState !is AiUiState.Loading
-                        ) {
-                            Text("Ask Angel (${selectedAiTask.label})")
-                        }
-
-                        when (aiState) {
-                            is AiUiState.Loading -> {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Composing suggestion...", style = MaterialTheme.typography.bodySmall)
-                                }
-                            }
-                            is AiUiState.Streaming -> {
-                                Text(aiState.text, style = MaterialTheme.typography.bodySmall)
-                            }
-                            is AiUiState.Success -> {
-                                Text(aiState.text, style = MaterialTheme.typography.bodySmall)
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    TextButton(onClick = {
-                                        if (aiState.taskKind == AiTaskKind.SUGGEST_TITLES) {
-                                            title = aiState.text.lines().firstOrNull()?.replace(Regex("^[0-9.\\s]+"), "") ?: title
-                                        } else {
-                                            body = if (body.isBlank()) aiState.text else "$body\n\n${aiState.text}"
-                                        }
-                                        aiAssisted = true
-                                        onResetAi()
-                                    }) {
-                                        Text("Apply to Draft")
-                                    }
-                                    TextButton(onClick = onResetAi) {
-                                        Text("Clear")
-                                    }
-                                }
-                            }
-                            is AiUiState.Error -> {
-                                Text(
-                                    text = aiState.message,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error
-                                )
-                            }
-                            AiUiState.Idle -> Unit
-                        }
-                    }
-                }
+                            append(body.ifBlank { title })
+                        }.trim()
+                        onRunAi(selectedAiTask, seed, translateLang)
+                    },
+                    onStopOrClear = onResetAi,
+                    onApplyTitle = { chosen ->
+                        previousTitleBeforeAi = title
+                        title = chosen.take(160)
+                        aiAssisted = true
+                        statusNotice = "Applied AI title."
+                        onResetAi()
+                    },
+                    onReplaceBody = { suggestion ->
+                        previousBodyBeforeAi = body
+                        body = suggestion.take(10_000)
+                        aiAssisted = true
+                        statusNotice = "Applied AI draft. Tap Undo anytime."
+                        onResetAi()
+                    },
+                    onAppendBody = { suggestion ->
+                        previousBodyBeforeAi = body
+                        body = (if (body.isBlank()) suggestion else "$body\n\n$suggestion").take(10_000)
+                        aiAssisted = true
+                        statusNotice = "Appended AI lines. Tap Undo anytime."
+                        onResetAi()
+                    },
+                    onMergeHashtags = { newTags ->
+                        val existing = hashtagsInput.split(Regex("[,\\s]+")).filter { it.isNotBlank() }
+                        val merged = (existing + newTags).map { if (it.startsWith("#")) it else "#$it" }.distinct().take(10)
+                        hashtagsInput = merged.joinToString(" ")
+                        statusNotice = "Hashtags added."
+                        onResetAi()
+                    },
+                    onUndoLastAi = {
+                        previousBodyBeforeAi?.let { body = it; previousBodyBeforeAi = null }
+                        previousTitleBeforeAi?.let { title = it; previousTitleBeforeAi = null }
+                        statusNotice = "Reverted last AI edit."
+                    },
+                    onCopied = { statusNotice = "Copied AI suggestion to clipboard." }
+                )
             }
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -2530,6 +2772,11 @@ fun PostComposerSheet(
                     onClick = { visibility = "PUBLIC" },
                     leadingIcon = { Icon(Icons.Default.Public, contentDescription = null, modifier = Modifier.size(16.dp)) },
                     label = { Text("Public") }
+                )
+                FilterChip(
+                    selected = visibility == "FOLLOWERS",
+                    onClick = { visibility = "FOLLOWERS" },
+                    label = { Text("Followers") }
                 )
                 FilterChip(
                     selected = visibility == "PRIVATE",
@@ -2549,6 +2796,29 @@ fun PostComposerSheet(
                     style = MaterialTheme.typography.bodyMedium
                 )
                 Switch(checked = aiAssisted, onCheckedChange = { aiAssisted = it })
+            }
+
+            statusNotice?.let { notice ->
+                Text(
+                    text = notice,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = EmeraldSuccess
+                )
+            }
+
+            publishError?.let { err ->
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = err,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
             }
 
             var showFeedPreview by remember { mutableStateOf(false) }
@@ -2585,7 +2855,11 @@ fun PostComposerSheet(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = if (visibility == "PRIVATE") "Only Me" else "Public",
+                                    text = when (visibility) {
+                                        "PRIVATE" -> "Only Me"
+                                        "FOLLOWERS" -> "Followers"
+                                        else -> "Public"
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -2600,7 +2874,7 @@ fun PostComposerSheet(
                             Text(
                                 text = body,
                                 style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 8,
+                                maxLines = 10,
                                 overflow = TextOverflow.Ellipsis
                             )
                             if (previewBitmap != null) {
@@ -2626,14 +2900,14 @@ fun PostComposerSheet(
                 }
             }
 
-            var isSubmitting by remember { mutableStateOf(false) }
             Button(
                 onClick = {
                     if (isSubmitting) return@Button
+                    publishError = null
                     isSubmitting = true
                     val tags = hashtagsInput.split(Regex("[,\\s]+")).filter { it.isNotBlank() }
                     val finalDuration = if (pickedMediaType == "VIDEO") {
-                        pickedVideoDurationSec.coerceIn(1L, 3600L)
+                        pickedVideoDurationSec.coerceIn(1L, 86400L)
                     } else if (postType == PostType.VIDEO) {
                         45L
                     } else {
@@ -2645,6 +2919,8 @@ fun PostComposerSheet(
                         title,
                         body,
                         tags,
+                        quoteBackground,
+                        quoteFontStyle,
                         pickedMediaType,
                         pickedMediaData,
                         pickedVideoUri,
@@ -2652,7 +2928,15 @@ fun PostComposerSheet(
                         bookTitle.takeIf { it.isNotBlank() },
                         aiAssisted,
                         visibility
-                    )
+                    ) { res ->
+                        isSubmitting = false
+                        res.onSuccess {
+                            PoemDraftStore.clear(context, currentUserId)
+                            onResetAi()
+                        }.onFailure { err ->
+                            publishError = err.localizedMessage ?: "Failed to publish. Your draft is saved safely."
+                        }
+                    }
                 },
                 enabled = body.trim().isNotEmpty() && !isProcessingMedia && !isSubmitting,
                 modifier = Modifier
@@ -2661,7 +2945,17 @@ fun PostComposerSheet(
                     .testTag("publish_post_button"),
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
             ) {
-                Text(if (isSubmitting) "Publishing..." else "Publish ${postType.label}")
+                if (isSubmitting) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Publishing...")
+                } else {
+                    Text("Publish ${postType.label}")
+                }
             }
         }
     }

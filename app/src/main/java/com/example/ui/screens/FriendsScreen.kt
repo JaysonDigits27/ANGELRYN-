@@ -81,15 +81,23 @@ fun FriendsScreen(
     onCancelFriendRequest: (String) -> Unit,
     onUnfriend: (UserProfile) -> Unit,
     onMessageWriter: (UserProfile) -> Unit,
-    onAuthorClick: (String) -> Unit
+    onAuthorClick: (String) -> Unit,
+    unseenIncomingCount: Int = incomingRequests.size,
+    onMarkRequestsSeen: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var search by remember { mutableStateOf("") }
     var onlineOnly by remember { mutableStateOf(false) }
-    var activeTab by remember(incomingRequests.size) {
-        mutableStateOf(if (incomingRequests.isNotEmpty()) "Requests" else "Friends")
+    var activeTab by remember {
+        mutableStateOf(if (unseenIncomingCount > 0) "Requests" else "Friends")
     }
     var unfriendTarget by remember { mutableStateOf<UserProfile?>(null) }
+
+    androidx.compose.runtime.LaunchedEffect(activeTab, incomingRequests.size) {
+        if (activeTab == "Requests" && incomingRequests.isNotEmpty()) {
+            onMarkRequestsSeen()
+        }
+    }
 
     val uniqueIncoming = remember(incomingRequests) { incomingRequests.distinctBy { it.id } }
     val uniqueSent = remember(sentRequests) { sentRequests.distinctBy { it.id } }
@@ -199,22 +207,29 @@ fun FriendsScreen(
                 )
                 FilterChip(
                     selected = activeTab == "Requests",
-                    onClick = { activeTab = "Requests" },
+                    onClick = {
+                        activeTab = "Requests"
+                        onMarkRequestsSeen()
+                    },
                     label = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Requests")
-                            if (uniqueIncoming.isNotEmpty()) {
+                            Text(
+                                if (uniqueIncoming.isNotEmpty()) "Requests (${uniqueIncoming.size})"
+                                else "Requests"
+                            )
+                            if (unseenIncomingCount > 0) {
                                 Spacer(Modifier.width(6.dp))
-                                Badge { Text("${uniqueIncoming.size}") }
+                                Badge { Text("$unseenIncomingCount") }
                             }
                         }
                     },
                     modifier = Modifier.testTag("friends_tab_requests")
                 )
+                val addableCount = writers.count { it.userId !in friendIds }
                 FilterChip(
                     selected = activeTab == "Find",
                     onClick = { activeTab = "Find" },
-                    label = { Text("Add Friends") },
+                    label = { Text(if (addableCount > 0) "Add Friends ($addableCount)" else "Add Friends") },
                     modifier = Modifier.testTag("friends_tab_find")
                 )
             }

@@ -43,12 +43,14 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
 )
 
 enum class AiTaskKind(val label: String, val description: String) {
+    GENERATE_POEM("Draft a Poem", "Co-write an original poem draft from your theme, mood, or title"),
     SUGGEST_TITLES("Suggest Titles", "Generate 5 evocative poetic titles for your draft"),
-    IMPROVE_GRAMMAR("Polish & Grammar", "Refine grammar, cadence, and imagery while keeping your voice"),
+    IMPROVE_GRAMMAR("Polish & Grammar", "Refine grammar, cadence, and imagery ready to publish"),
     SUGGEST_RHYMES("Rhyming Words", "Find rhyming words and slant rhymes (English, Tagalog, Ilocano)"),
     WRITING_PROMPT("Writing Prompt", "Spark inspiration with a fresh literary prompt"),
     ORGANIZE_DRAFT("Organize Stanzas", "Structure loose lines into balanced stanzas"),
     CONTINUE_STANZA("Continue Stanza", "Co-write the next 4 poetic lines in your matching voice"),
+    SUGGEST_HASHTAGS("Hashtags", "Generate fitting English & Filipino poetry hashtags"),
     CRITIQUE_POEM("Poetic Critique", "Get warm feedback on imagery, rhythm, and emotional resonance"),
     TRANSLATE_POETRY("Translate Verse", "Translate poetry while preserving emotional meter")
 }
@@ -59,7 +61,7 @@ class AiPoetryAssistantRepository {
         Firebase.ai.generativeModel(
             modelName = modelName,
             generationConfig = generationConfig {
-                maxOutputTokens = 2048
+                maxOutputTokens = 4096
                 thinkingConfig = thinkingConfig {
                     thinkingLevel = level
                 }
@@ -251,24 +253,28 @@ class AiPoetryAssistantRepository {
     }.flowOn(Dispatchers.IO)
 
     private fun buildPrompt(task: AiTaskKind, input: String, targetLanguage: String): String {
-        val trimmed = input.trim()
+        val trimmed = input.trim().take(6000)
         return when (task) {
+            AiTaskKind.GENERATE_POEM ->
+                "Write an expressive, heartfelt original poem (3 to 4 balanced stanzas, 4 lines each) inspired by this theme, mood, or title. Match the user's language (English, Tagalog, or Taglish). Output ONLY the poem itself with clean stanza spacing—no preamble, no title label, no commentary:\n\n${trimmed.ifBlank { "Evening rain, hope, and unspoken words" }}"
             AiTaskKind.SUGGEST_TITLES ->
-                "Suggest 5 poetic, evocative titles for this draft. Number them 1 to 5:\n\n$trimmed"
+                "Suggest exactly 5 poetic, evocative titles for this draft. Match the language of the draft. Output ONLY 5 lines numbered 1. to 5. with no preamble or commentary:\n\n$trimmed"
             AiTaskKind.IMPROVE_GRAMMAR ->
-                "Gently improve grammar, clarity, and rhythm for this poem/draft while preserving the writer's authentic emotion and style. Show the polished version and 2 brief notes:\n\n$trimmed"
+                "Gently polish the grammar, flow, rhythm, and imagery of this poem/draft while preserving the writer's authentic voice and language. Output ONLY the clean, publish-ready revised poem with natural stanza breaks—no preamble, no explanation, no notes:\n\n$trimmed"
             AiTaskKind.SUGGEST_RHYMES ->
-                "Provide 12 rich rhyming words (exact rhymes and lyrical slant rhymes) for this word, phrase, or ending line, grouped by tone. Include Filipino/Tagalog or Ilocano rhymes if the input is in those languages:\n\n$trimmed"
+                "Provide 12 rich rhyming words (exact rhymes and lyrical slant rhymes) for this word, phrase, or ending line, grouped by tone. Include Filipino/Tagalog or Ilocano rhymes if the input is in those languages. Avoid markdown clutter:\n\n$trimmed"
             AiTaskKind.WRITING_PROMPT ->
-                "Generate 2 inspiring poetry writing prompts based on this theme or mood (include opening first-line ideas):\n\n${trimmed.ifBlank { "Longing, hope, and Filipino twilight" }}"
+                "Generate 2 inspiring poetry writing prompts based on this theme or mood (include one opening first-line idea for each). Keep it concise and plain text:\n\n${trimmed.ifBlank { "Longing, hope, and Filipino twilight" }}"
             AiTaskKind.ORGANIZE_DRAFT ->
-                "Organize these raw thoughts or lines into clean, balanced stanzas with natural line breaks without losing the writer's voice:\n\n$trimmed"
+                "Organize these raw thoughts or lines into clean, balanced stanzas with natural line breaks without losing the writer's voice. Output ONLY the formatted poem—no preamble or commentary:\n\n$trimmed"
             AiTaskKind.CONTINUE_STANZA ->
-                "Read this draft and write 4 evocative continuation lines that match its meter, imagery, and emotional tone:\n\n$trimmed"
+                "Read this draft and write ONLY 4 evocative continuation lines that match its meter, language, imagery, and emotional tone. No preamble or explanation:\n\n$trimmed"
+            AiTaskKind.SUGGEST_HASHTAGS ->
+                "Suggest 6 relevant, clean hashtags (single words or CamelCase, starting with #) for this poem or post. Mix English and Filipino tags if fitting. Output them separated by spaces on ONE single line with no other text:\n\n$trimmed"
             AiTaskKind.CRITIQUE_POEM ->
-                "Give warm, constructive literary feedback on this piece: highlight 2 strengths (imagery/rhythm/emotion) and 2 gentle suggestions to deepen it:\n\n$trimmed"
+                "Give warm, constructive literary feedback on this piece in plain text: highlight 2 strengths (imagery/rhythm/emotion) and 2 gentle suggestions to deepen it:\n\n$trimmed"
             AiTaskKind.TRANSLATE_POETRY ->
-                "Translate this poetry into $targetLanguage while preserving its poetic meter, metaphor, and emotional resonance:\n\n$trimmed"
+                "Translate this poetry into $targetLanguage while preserving its poetic meter, metaphor, stanza breaks, and emotional resonance. Output ONLY the translated poem—no preamble or commentary:\n\n$trimmed"
         }
     }
 

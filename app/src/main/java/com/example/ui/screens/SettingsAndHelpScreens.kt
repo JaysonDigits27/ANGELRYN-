@@ -161,7 +161,8 @@ fun ProfileSettingsScreen(
     isPanelStaff: Boolean = false,
     myRecoveryInquiries: List<com.example.data.AccountRecoveryInquiry> = emptyList(),
     onOpenStaffDesk: () -> Unit = {},
-    onDeactivateAccount: (isDeleteRequest: Boolean, reason: String) -> Unit = { _, _ -> },
+    onDeactivateAccount: (isDeleteRequest: Boolean, reason: String, onResult: (Result<Unit>) -> Unit) -> Unit = { _, _, cb -> cb(Result.success(Unit)) },
+    onReactivateAccount: (onResult: (Result<Unit>) -> Unit) -> Unit = { cb -> cb(Result.success(Unit)) },
     onSubmitRecoveryInquiry: (inquiryType: String, details: String, proofNote: String) -> Unit = { _, _, _ -> },
     onSignOut: () -> Unit,
     onBack: () -> Unit
@@ -373,6 +374,7 @@ fun ProfileSettingsScreen(
                     securityMethod = activeSecurityMethod,
                     savedAccounts = savedAccounts,
                     isCurrentAccountSaved = savedAccounts.any { it.userId == profile.userId },
+                    currentEmail = currentEmail,
                     myRecoveryInquiries = myRecoveryInquiries,
                     onSaveCurrentAccount = {
                         val uid = profile.userId.ifBlank { return@AccountAndSecuritySettingsCard }
@@ -402,6 +404,7 @@ fun ProfileSettingsScreen(
                         showSwitchDialog = true
                     },
                     onDeactivateAccount = onDeactivateAccount,
+                    onReactivateAccount = onReactivateAccount,
                     onSubmitRecoveryInquiry = onSubmitRecoveryInquiry
                 )
             }

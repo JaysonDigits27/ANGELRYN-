@@ -1267,5 +1267,98 @@ class ExampleUnitTest {
     assertEquals("love poems", com.example.data.stripWilmaMention("@wilma love poems"))
     assertEquals("find books", com.example.data.stripWilmaMention("find books @Wilma"))
   }
+
+  @Test
+  fun poemAndAiHelpers_parseCleanly() {
+    // Suggested titles strip numbering, bullets, quotes, and preamble lines
+    val rawTitles = """
+      Here are some suggested titles:
+      1. "Gabi ng mga Bituin"
+      2) Sa Gitna ng Ulan
+      - Quiet Dawn
+      * Paper Lanterns
+      • Midnight Ink
+      6. Extra Title That Should Be Capped
+    """.trimIndent()
+    assertEquals(
+      listOf(
+        "Gabi ng mga Bituin",
+        "Sa Gitna ng Ulan",
+        "Quiet Dawn",
+        "Paper Lanterns",
+        "Midnight Ink"
+      ),
+      com.example.ui.components.parseSuggestedTitles(rawTitles)
+    )
+
+    // Hashtags parse both #prefixed and plain comma-separated outputs cleanly
+    assertEquals(
+      listOf("#TagalogPoetry", "#Tula", "#Angelryn"),
+      com.example.ui.components.parseSuggestedHashtags("#TagalogPoetry #Tula #TagalogPoetry #Angelryn")
+    )
+    assertEquals(
+      listOf("#Night", "#Stars", "#Love"),
+      com.example.ui.components.parseSuggestedHashtags("Night, Stars!, Love")
+    )
+
+    // Stanza cleaner collapses extra blank lines & trailing spaces
+    val messy = "\n  Line one   \r\nLine two\t \n\n\n\nLine three\n\n"
+    assertEquals(
+      "  Line one\nLine two\n\nLine three",
+      com.example.ui.components.formatPoemStanzas(messy)
+    )
+
+    // New AI poem tasks exist and expose valid labels
+    assertEquals("Draft a Poem", com.example.data.AiTaskKind.GENERATE_POEM.label)
+    assertEquals("Hashtags", com.example.data.AiTaskKind.SUGGEST_HASHTAGS.label)
+  }
+
+  @Test
+  fun avatarCatalogAndLiveFollowersAnalytics_workCleanly() {
+    // Color-only encoding & parsing
+    val redKey = com.example.data.encodeAvatarKey("red", null)
+    assertEquals("color:red", redKey)
+    assertEquals("red", com.example.data.parseAvatarColorKey(redKey))
+    assertNull(com.example.data.parseAvatarAnimalKey(redKey))
+
+    // Animal + color encoding & resolution
+    val catGreenKey = com.example.data.encodeAvatarKey("green", "cat")
+    assertEquals("animal:cat:green", catGreenKey)
+    assertEquals("green", com.example.data.parseAvatarColorKey(catGreenKey))
+    assertEquals("cat", com.example.data.parseAvatarAnimalKey(catGreenKey))
+    val resolved = com.example.data.resolveAvatarStyle(catGreenKey, "Ana")
+    assertEquals("cat", resolved.animalKey)
+    assertEquals("🐱", resolved.emoji)
+    assertEquals("green", resolved.colorKey)
+
+    // Legacy presets remain compatible
+    val legacy = com.example.data.resolveAvatarStyle("sampaguita_gold", "Jayson")
+    assertEquals("gold", legacy.colorKey)
+    assertNull(legacy.animalKey)
+
+    // Users with default quill_navy get varied deterministic colors
+    val distinctColors = listOf("Alice", "Ben", "Cara", "Dan", "Elena", "Frank", "Grace", "Hugo")
+      .map { com.example.data.resolveAvatarStyle("quill_navy", it).colorKey }
+      .toSet()
+    assertTrue("Expected varied default avatar colors, got $distinctColors", distinctColors.size >= 3)
+
+    // Catalog includes red, green, yellow, blue and diverse animals
+    val colorKeys = com.example.data.AVATAR_COLOR_OPTIONS.map { it.key }.toSet()
+    assertTrue(colorKeys.containsAll(listOf("red", "green", "yellow", "blue", "purple", "pink", "orange", "teal")))
+    assertTrue(com.example.data.AVATAR_ANIMAL_OPTIONS.size >= 15)
+
+    // Live followerIds overrides stale 0 profile.followersCount & exposes friendsCount
+    val summary = com.example.data.computeCreatorAnalytics(
+      profile = UserProfile(userId = "u1", followersCount = 0L, followingCount = 0L),
+      myPosts = emptyList(),
+      myBooks = emptyList(),
+      actualFollowingCount = 4L,
+      actualFollowersCount = 7L,
+      friendsCount = 3L
+    )
+    assertEquals(7L, summary.followersCount)
+    assertEquals(4L, summary.followingCount)
+    assertEquals(3L, summary.friendsCount)
+  }
 }
 

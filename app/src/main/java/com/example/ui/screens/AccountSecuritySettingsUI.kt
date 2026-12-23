@@ -70,6 +70,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun AccountAndSecuritySettingsCard(
     profile: UserProfile,
+    currentEmail: String = "",
     securityMethod: SecurityMethod,
     savedAccounts: List<SavedAccountEntry>,
     isCurrentAccountSaved: Boolean,
@@ -78,12 +79,14 @@ fun AccountAndSecuritySettingsCard(
     onRemoveSavedAccount: (String) -> Unit,
     onOpenSecuritySetup: () -> Unit,
     onOpenSwitchAccount: () -> Unit,
-    onDeactivateAccount: (isDeleteRequest: Boolean, reason: String) -> Unit = { _, _ -> },
+    onDeactivateAccount: (isDeleteRequest: Boolean, reason: String, onResult: (Result<Unit>) -> Unit) -> Unit = { _, _, cb -> cb(Result.success(Unit)) },
+    onReactivateAccount: (onResult: (Result<Unit>) -> Unit) -> Unit = { cb -> cb(Result.success(Unit)) },
     onSubmitRecoveryInquiry: (inquiryType: String, details: String, proofNote: String) -> Unit = { _, _, _ -> }
 ) {
     var showManageSavedDialog by remember { mutableStateOf(false) }
-    var showDeactivateDialog by remember { mutableStateOf<Boolean?>(null) } // false=deactivate, true=delete request
+    var showLifecycleDialog by remember { mutableStateOf(false) }
     var showInquiryDialog by remember { mutableStateOf(false) }
+    val isCurrentlyHidden = profile.activityStatus == "Deactivated" || profile.activityStatus == "Pending Deletion"
 
     Card(
         shape = RoundedCornerShape(20.dp),
@@ -181,23 +184,20 @@ fun AccountAndSecuritySettingsCard(
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
 
             SettingsMenuRow(
-                icon = Icons.Default.PauseCircleOutline,
-                tint = RosePoetry,
-                title = "Deactivate Account",
-                subtitle = "Temporarily hide your profile — data stays saved & Founder can restore anytime",
-                testTag = "settings_deactivate_account_button",
-                onClick = { showDeactivateDialog = false }
-            )
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
-
-            SettingsMenuRow(
-                icon = Icons.Default.DeleteOutline,
-                tint = RosePoetry,
-                title = "Request Account Deletion",
-                subtitle = "Submits a Founder-verified deletion request (reversible before final approval)",
-                testTag = "settings_delete_request_button",
-                onClick = { showDeactivateDialog = true }
+                icon = if (isCurrentlyHidden) Icons.Default.PauseCircleOutline else Icons.Default.DeleteOutline,
+                tint = if (isCurrentlyHidden) LiteraryGold else RosePoetry,
+                title = if (isCurrentlyHidden) {
+                    "Account Status: ${profile.activityStatus}"
+                } else {
+                    "Deactivate or Delete Account"
+                },
+                subtitle = if (isCurrentlyHidden) {
+                    "Tap to reactivate, manage deactivation, or verify deletion with Gmail & PIN/password"
+                } else {
+                    "Protected by Gmail + PIN/Password confirmation before deactivating or requesting deletion"
+                },
+                testTag = "settings_deactivate_or_delete_account_button",
+                onClick = { showLifecycleDialog = true }
             )
         }
     }
@@ -248,50 +248,15 @@ fun AccountAndSecuritySettingsCard(
         )
     }
 
-    showDeactivateDialog?.let { isDeleteReq ->
-        var reason by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showDeactivateDialog = null },
-            icon = {
-                Icon(
-                    imageVector = if (isDeleteReq) Icons.Default.DeleteOutline else Icons.Default.PauseCircleOutline,
-                    contentDescription = null,
-                    tint = RosePoetry
-                )
-            },
-            title = { Text(if (isDeleteReq) "Request Account Deletion?" else "Deactivate Your Account?") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = if (isDeleteReq) {
-                            "Your profile will be hidden from public search while your posts and records are safely preserved. Staff will verify your request and ONLY the Founder can finalize or restore your account."
-                        } else {
-                            "Your profile will be hidden temporarily. None of your posts, books, or friends are deleted — you can ask Staff & Founder to reactivate anytime."
-                        },
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    OutlinedTextField(
-                        value = reason,
-                        onValueChange = { if (it.length <= 300) reason = it },
-                        label = { Text("Reason (optional)") },
-                        maxLines = 3,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        onDeactivateAccount(isDeleteReq, reason.trim())
-                        showDeactivateDialog = null
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = RosePoetry),
-                    modifier = Modifier.testTag("confirm_deactivate_or_delete_button")
-                ) { Text(if (isDeleteReq) "Submit Delete Request" else "Deactivate Now") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDeactivateDialog = null }) { Text("Cancel") }
-            }
+    if (showLifecycleDialog) {
+        DeactivateOrDeleteAccountDialog(
+            currentEmail = currentEmail,
+            activityStatus = profile.activityStatus,
+            securityMethod = securityMethod,
+            onDismiss = { showLifecycleDialog = false },
+            onOpenSecuritySetup = onOpenSecuritySetup,
+            onDeactivateOrDelete = onDeactivateAccount,
+            onReactivate = onReactivateAccount
         )
     }
 

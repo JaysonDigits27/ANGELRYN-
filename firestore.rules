@@ -63,77 +63,233 @@ service cloud.firestore {
     }
 
     // 3. Entity Validation Helpers
-    function isValidUserProfile(data) {
-      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
-             data.username is string && data.username.size() >= 2 && data.username.size() <= 40 &&
-             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
-             (!('nickname' in data) || (data.nickname is string && data.nickname.size() <= 50)) &&
-             (!('gender' in data) || (data.gender is string && data.gender.size() <= 40)) &&
-             (!('location' in data) || (data.location is string && data.location.size() <= 80)) &&
-             data.bio is string && data.bio.size() <= 400 &&
-             data.favoriteCategory is string && data.favoriteCategory.size() >= 1 && data.favoriteCategory.size() <= 60 &&
-             data.avatarKey is string && data.avatarKey.size() >= 1 && data.avatarKey.size() <= 60 &&
-             (!('avatarData' in data) || (data.avatarData is string && data.avatarData.size() <= 200000)) &&
-             data.coverTheme is string && data.coverTheme.size() >= 1 && data.coverTheme.size() <= 60 &&
-             (!('coverData' in data) || (data.coverData is string && data.coverData.size() <= 300000)) &&
-             data.publicAccount is bool &&
-             data.followersCount is int && data.followersCount >= 0 &&
-             data.followingCount is int && data.followingCount >= 0 &&
-             data.likesReceivedCount is int && data.likesReceivedCount >= 0 &&
-             data.poemsCount is int && data.poemsCount >= 0 &&
-             data.booksCount is int && data.booksCount >= 0 &&
-             data.points is int && data.points >= 0 &&
-             isValidStringList(data.badges, 25) &&
-             data.suspended is bool &&
-             (!('restricted' in data) || data.restricted is bool) &&
-             (!('featured' in data) || data.featured is bool) &&
-             (!('nominatedTitle' in data) || (data.nominatedTitle is string && data.nominatedTitle.size() <= 80)) &&
-             (!('verifiedBadgeTier' in data) || data.verifiedBadgeTier in ['NONE', 'BLUE', 'GOLD']) &&
-             (!('blueBadgeEligible' in data) || data.blueBadgeEligible is bool) &&
-             (!('anonymousRevealUnlocked' in data) || data.anonymousRevealUnlocked is bool) &&
-             (!('nglPrompt' in data) || (data.nglPrompt is string && data.nglPrompt.size() <= 160)) &&
-             (!('allowAnonymousMessages' in data) || data.allowAnonymousMessages is bool) &&
-             (!('nglBlockedWords' in data) || isValidStringList(data.nglBlockedWords, 30)) &&
-             (!('online' in data) || data.online is bool) &&
-             (!('activityStatus' in data) || (data.activityStatus is string && data.activityStatus.size() <= 60)) &&
-             (!('birthMonth' in data) || (data.birthMonth is int && data.birthMonth >= 0 && data.birthMonth <= 12)) &&
-             (!('birthDay' in data) || (data.birthDay is int && data.birthDay >= 0 && data.birthDay <= 31)) &&
-             (!('birthdayVisible' in data) || data.birthdayVisible is bool) &&
-             (!('birthdayNotifyFriends' in data) || data.birthdayNotifyFriends is bool) &&
-             (!('birthdayShowInFeed' in data) || data.birthdayShowInFeed is bool) &&
-             (!('showBirthYear' in data) || data.showBirthYear is bool) &&
-             (!('publicBirthYear' in data) || (data.publicBirthYear is int && (data.publicBirthYear == 0 || (data.publicBirthYear >= 1900 && data.publicBirthYear <= 2100)))) &&
-             (!('profileViewsCount' in data) || (data.profileViewsCount is int && data.profileViewsCount >= 0)) &&
-             (!('profileTheme' in data) || (data.profileTheme is string && data.profileTheme.size() <= 40)) &&
-             (!('favoriteQuote' in data) || (data.favoriteQuote is string && data.favoriteQuote.size() <= 280)) &&
-             (!('featuredPostIds' in data) || isValidStringList(data.featuredPostIds, 6)) &&
-             (!('featuredBookIds' in data) || isValidStringList(data.featuredBookIds, 6)) &&
-             (!('profileMusicVideoId' in data) || (data.profileMusicVideoId is string && data.profileMusicVideoId.size() <= 20)) &&
-             (!('profileMusicTitle' in data) || (data.profileMusicTitle is string && data.profileMusicTitle.size() <= 100)) &&
-             (!('profileMusicArtist' in data) || (data.profileMusicArtist is string && data.profileMusicArtist.size() <= 80)) &&
-             (!('profileMusicStartSec' in data) || (data.profileMusicStartSec is int && data.profileMusicStartSec >= 0 && data.profileMusicStartSec <= 3600)) &&
-             (!('lastActiveAt' in data) || isValidTimestamp(data.lastActiveAt)) &&
-             isValidTimestamp(data.createdAt) &&
-             isValidTimestamp(data.updatedAt);
+    function isValidUserOptionalMediaAndText(d) {
+      return (!('nickname' in d) || (d.nickname is string && d.nickname.size() <= 50)) &&
+             (!('gender' in d) || (d.gender is string && d.gender.size() <= 40)) &&
+             (!('location' in d) || (d.location is string && d.location.size() <= 80)) &&
+             (!('avatarData' in d) || (d.avatarData is string && d.avatarData.size() <= 200000)) &&
+             (!('coverData' in d) || (d.coverData is string && d.coverData.size() <= 300000)) &&
+             (!('nglPrompt' in d) || (d.nglPrompt is string && d.nglPrompt.size() <= 160)) &&
+             (!('activityStatus' in d) || (d.activityStatus is string && d.activityStatus.size() <= 60)) &&
+             (!('profileTheme' in d) || (d.profileTheme is string && d.profileTheme.size() <= 40)) &&
+             (!('favoriteQuote' in d) || (d.favoriteQuote is string && d.favoriteQuote.size() <= 280)) &&
+             (!('profileMusicVideoId' in d) || (d.profileMusicVideoId is string && d.profileMusicVideoId.size() <= 20)) &&
+             (!('profileMusicTitle' in d) || (d.profileMusicTitle is string && d.profileMusicTitle.size() <= 100)) &&
+             (!('profileMusicArtist' in d) || (d.profileMusicArtist is string && d.profileMusicArtist.size() <= 80)) &&
+             (!('nglBlockedWords' in d) || (d.nglBlockedWords is list && d.nglBlockedWords.size() <= 30)) &&
+             (!('featuredPostIds' in d) || (d.featuredPostIds is list && d.featuredPostIds.size() <= 6)) &&
+             (!('featuredBookIds' in d) || (d.featuredBookIds is list && d.featuredBookIds.size() <= 6)) &&
+             (!('birthMonth' in d) || (d.birthMonth is int && d.birthMonth >= 0 && d.birthMonth <= 12)) &&
+             (!('birthDay' in d) || (d.birthDay is int && d.birthDay >= 0 && d.birthDay <= 31)) &&
+             (!('publicBirthYear' in d) || (d.publicBirthYear is int && (d.publicBirthYear == 0 || (d.publicBirthYear >= 1900 && d.publicBirthYear <= 2100)))) &&
+             (!('profileViewsCount' in d) || (d.profileViewsCount is int && d.profileViewsCount >= 0)) &&
+             (!('profileMusicStartSec' in d) || (d.profileMusicStartSec is int && d.profileMusicStartSec >= 0 && d.profileMusicStartSec <= 3600)) &&
+             (!('lastActiveAt' in d) || isValidTimestamp(d.lastActiveAt)) &&
+             d.get('allowAnonymousMessages', true) is bool &&
+             d.get('online', false) is bool &&
+             d.get('birthdayVisible', false) is bool &&
+             d.get('birthdayNotifyFriends', false) is bool &&
+             d.get('birthdayShowInFeed', false) is bool &&
+             d.get('showBirthYear', false) is bool;
     }
 
-    function isValidPrivateAccount(data) {
-      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
-             data.email is string && data.email.size() <= 160 &&
-             isValidStringList(data.blockedUserIds, 200) &&
-             (!('birthYear' in data) || (data.birthYear is int && (data.birthYear == 0 || (data.birthYear >= 1900 && data.birthYear <= 2100)))) &&
-             (!('closeFriendIds' in data) || isValidStringList(data.closeFriendIds, 100)) &&
-             (!('securityConfigured' in data) || data.securityConfigured is bool) &&
-             (!('securityMethod' in data) || data.securityMethod in ['NONE', 'PIN', 'PASSWORD', 'BOTH']) &&
-             (!('pinHash' in data) || (data.pinHash is string && data.pinHash.size() <= 128)) &&
-             (!('pinSalt' in data) || (data.pinSalt is string && data.pinSalt.size() <= 64)) &&
-             (!('passwordHash' in data) || (data.passwordHash is string && data.passwordHash.size() <= 128)) &&
-             (!('passwordSalt' in data) || (data.passwordSalt is string && data.passwordSalt.size() <= 64)) &&
-             (!('failedAttempts' in data) || (data.failedAttempts is int && data.failedAttempts >= 0 && data.failedAttempts <= 50)) &&
-             (!('lockoutUntilMs' in data) || (data.lockoutUntilMs is int && data.lockoutUntilMs >= 0)) &&
-             (!('registrationCompleted' in data) || data.registrationCompleted is bool) &&
-             (!('securityUpdatedAt' in data) || isValidTimestamp(data.securityUpdatedAt)) &&
-             isValidTimestamp(data.updatedAt);
+    function isValidUserCoreFields(d) {
+      return d.username is string && d.username.size() >= 2 && d.username.size() <= 40 &&
+             d.displayName is string && d.displayName.size() >= 1 && d.displayName.size() <= 80 &&
+             d.bio is string && d.bio.size() <= 400 &&
+             d.favoriteCategory is string && d.favoriteCategory.size() >= 1 && d.favoriteCategory.size() <= 60 &&
+             d.avatarKey is string && d.avatarKey.size() >= 1 && d.avatarKey.size() <= 60 &&
+             d.coverTheme is string && d.coverTheme.size() >= 1 && d.coverTheme.size() <= 60 &&
+             d.publicAccount is bool &&
+             d.points is int && d.points >= 0 &&
+             d.badges is list && d.badges.size() <= 25 &&
+             isValidTimestamp(d.createdAt) &&
+             isValidTimestamp(d.updatedAt);
+    }
+
+    function hasValidUserKeys(d) {
+      return d.keys().hasOnly([
+        'userId', 'username', 'displayName', 'nickname', 'gender', 'location',
+        'bio', 'favoriteCategory',
+        'avatarKey', 'avatarData', 'coverTheme', 'coverData', 'publicAccount', 'followersCount',
+        'followingCount', 'likesReceivedCount', 'poemsCount', 'booksCount',
+        'points', 'badges', 'suspended', 'restricted', 'featured', 'nominatedTitle',
+        'verifiedBadgeTier', 'blueBadgeEligible', 'anonymousRevealUnlocked',
+        'nglPrompt', 'allowAnonymousMessages', 'nglBlockedWords',
+        'online', 'activityStatus',
+        'birthMonth', 'birthDay', 'birthdayVisible', 'birthdayNotifyFriends',
+        'birthdayShowInFeed', 'showBirthYear', 'publicBirthYear',
+        'profileViewsCount', 'profileTheme', 'favoriteQuote', 'featuredPostIds', 'featuredBookIds',
+        'profileMusicVideoId', 'profileMusicTitle', 'profileMusicArtist', 'profileMusicStartSec',
+        'lastActiveAt', 'createdAt', 'updatedAt'
+      ]);
+    }
+
+    function canCreateUser(userId, d) {
+      let admin = isAdmin();
+      let badgeTier = d.get('verifiedBadgeTier', 'NONE');
+      let nomTitle = d.get('nominatedTitle', '');
+      return isOwner(userId) && isValidId(userId) &&
+             d.userId == userId &&
+             d.suspended == false &&
+             d.get('restricted', false) == false &&
+             (d.get('featured', false) == false || admin) &&
+             (nomTitle == '' || (admin && nomTitle is string && nomTitle.size() <= 80)) &&
+             (badgeTier == 'NONE' || (badgeTier == 'GOLD' && admin)) &&
+             (d.get('blueBadgeEligible', false) == false || admin) &&
+             d.get('anonymousRevealUnlocked', false) == false &&
+             d.followersCount == 0 &&
+             d.followingCount == 0 &&
+             d.likesReceivedCount == 0 &&
+             d.poemsCount == 0 &&
+             d.booksCount == 0 &&
+             hasValidUserKeys(d) &&
+             isValidUserCoreFields(d) &&
+             isValidUserOptionalMediaAndText(d);
+    }
+
+    function isValidChangedAdminFields(d, c) {
+      return c.hasOnly([
+               'suspended', 'restricted', 'featured', 'nominatedTitle',
+               'badges', 'points', 'verifiedBadgeTier', 'blueBadgeEligible',
+               'anonymousRevealUnlocked', 'updatedAt'
+             ]) &&
+             (!('suspended' in c) || d.suspended is bool) &&
+             (!('restricted' in c) || d.restricted is bool) &&
+             (!('featured' in c) || d.featured is bool) &&
+             (!('nominatedTitle' in c) || (d.nominatedTitle is string && d.nominatedTitle.size() <= 80)) &&
+             (!('badges' in c) || (d.badges is list && d.badges.size() <= 25)) &&
+             (!('points' in c) || (d.points is int && d.points >= 0)) &&
+             (!('verifiedBadgeTier' in c) || d.verifiedBadgeTier in ['NONE', 'BLUE', 'GOLD']) &&
+             (!('blueBadgeEligible' in c) || d.blueBadgeEligible is bool) &&
+             (!('anonymousRevealUnlocked' in c) || d.anonymousRevealUnlocked is bool) &&
+             (!('updatedAt' in c) || isValidTimestamp(d.updatedAt));
+    }
+
+    function isValidChangedOwnerFields(d, c) {
+      return c.hasOnly([
+               'username', 'displayName', 'nickname', 'gender', 'location',
+               'bio', 'favoriteCategory',
+               'avatarKey', 'avatarData', 'coverTheme', 'coverData', 'publicAccount',
+               'badges', 'points', 'poemsCount', 'booksCount',
+               'followingCount', 'nglPrompt', 'allowAnonymousMessages', 'nglBlockedWords',
+               'online', 'activityStatus',
+               'birthMonth', 'birthDay', 'birthdayVisible', 'birthdayNotifyFriends',
+               'birthdayShowInFeed', 'showBirthYear', 'publicBirthYear',
+               'profileTheme', 'favoriteQuote', 'featuredPostIds', 'featuredBookIds',
+               'profileMusicVideoId', 'profileMusicTitle', 'profileMusicArtist', 'profileMusicStartSec',
+               'lastActiveAt', 'updatedAt'
+             ]) &&
+             (!('username' in c) || (d.username is string && d.username.size() >= 2 && d.username.size() <= 40)) &&
+             (!('displayName' in c) || (d.displayName is string && d.displayName.size() >= 1 && d.displayName.size() <= 80)) &&
+             (!('bio' in c) || (d.bio is string && d.bio.size() <= 400)) &&
+             (!('favoriteCategory' in c) || (d.favoriteCategory is string && d.favoriteCategory.size() >= 1 && d.favoriteCategory.size() <= 60)) &&
+             (!('avatarKey' in c) || (d.avatarKey is string && d.avatarKey.size() >= 1 && d.avatarKey.size() <= 60)) &&
+             (!('coverTheme' in c) || (d.coverTheme is string && d.coverTheme.size() >= 1 && d.coverTheme.size() <= 60)) &&
+             (!('publicAccount' in c) || d.publicAccount is bool) &&
+             (!('badges' in c) || (d.badges is list && d.badges.size() <= 25)) &&
+             (!('points' in c) || (d.points is int && d.points >= 0)) &&
+             (!('poemsCount' in c) || (d.poemsCount is int && d.poemsCount >= 0)) &&
+             (!('booksCount' in c) || (d.booksCount is int && d.booksCount >= 0)) &&
+             (!('followingCount' in c) || (d.followingCount is int && d.followingCount >= 0)) &&
+             (!('allowAnonymousMessages' in c) || d.allowAnonymousMessages is bool) &&
+             (!('online' in c) || d.online is bool) &&
+             (!('birthdayVisible' in c) || d.birthdayVisible is bool) &&
+             (!('birthdayNotifyFriends' in c) || d.birthdayNotifyFriends is bool) &&
+             (!('birthdayShowInFeed' in c) || d.birthdayShowInFeed is bool) &&
+             (!('showBirthYear' in c) || d.showBirthYear is bool) &&
+             (!('updatedAt' in c) || isValidTimestamp(d.updatedAt)) &&
+             (!('lastActiveAt' in c) || isValidTimestamp(d.lastActiveAt)) &&
+             (!('nickname' in c) || (d.nickname is string && d.nickname.size() <= 50)) &&
+             (!('gender' in c) || (d.gender is string && d.gender.size() <= 40)) &&
+             (!('location' in c) || (d.location is string && d.location.size() <= 80)) &&
+             (!('avatarData' in c) || (d.avatarData is string && d.avatarData.size() <= 200000)) &&
+             (!('coverData' in c) || (d.coverData is string && d.coverData.size() <= 300000)) &&
+             (!('nglPrompt' in c) || (d.nglPrompt is string && d.nglPrompt.size() <= 160)) &&
+             (!('activityStatus' in c) || (d.activityStatus is string && d.activityStatus.size() <= 60)) &&
+             (!('profileTheme' in c) || (d.profileTheme is string && d.profileTheme.size() <= 40)) &&
+             (!('favoriteQuote' in c) || (d.favoriteQuote is string && d.favoriteQuote.size() <= 280)) &&
+             (!('profileMusicVideoId' in c) || (d.profileMusicVideoId is string && d.profileMusicVideoId.size() <= 20)) &&
+             (!('profileMusicTitle' in c) || (d.profileMusicTitle is string && d.profileMusicTitle.size() <= 100)) &&
+             (!('profileMusicArtist' in c) || (d.profileMusicArtist is string && d.profileMusicArtist.size() <= 80)) &&
+             (!('nglBlockedWords' in c) || (d.nglBlockedWords is list && d.nglBlockedWords.size() <= 30)) &&
+             (!('featuredPostIds' in c) || (d.featuredPostIds is list && d.featuredPostIds.size() <= 6)) &&
+             (!('featuredBookIds' in c) || (d.featuredBookIds is list && d.featuredBookIds.size() <= 6)) &&
+             (!('birthMonth' in c) || (d.birthMonth is int && d.birthMonth >= 0 && d.birthMonth <= 12)) &&
+             (!('birthDay' in c) || (d.birthDay is int && d.birthDay >= 0 && d.birthDay <= 31)) &&
+             (!('publicBirthYear' in c) || (d.publicBirthYear is int && (d.publicBirthYear == 0 || (d.publicBirthYear >= 1900 && d.publicBirthYear <= 2100)))) &&
+             (!('profileMusicStartSec' in c) || (d.profileMusicStartSec is int && d.profileMusicStartSec >= 0 && d.profileMusicStartSec <= 3600));
+    }
+
+    function canUpdateUser(userId, d, e) {
+      let c = d.diff(e).affectedKeys();
+      let admin = isAdmin();
+      return isSignedIn() && isValidId(userId) &&
+             d.userId == e.userId &&
+             d.createdAt == e.createdAt &&
+             (
+               (admin && isValidChangedAdminFields(d, c)) ||
+               (isOwner(userId) && isValidChangedOwnerFields(d, c)) ||
+               (d.suspended == e.suspended &&
+                c.size() <= 3 &&
+                c.hasOnly(['followersCount', 'likesReceivedCount', 'updatedAt']) &&
+                d.followersCount is int && d.followersCount >= 0 &&
+                d.likesReceivedCount is int && d.likesReceivedCount >= 0 &&
+                (d.followersCount - e.followersCount) >= -1 &&
+                (d.followersCount - e.followersCount) <= 1 &&
+                (d.likesReceivedCount - e.likesReceivedCount) >= -1 &&
+                (d.likesReceivedCount - e.likesReceivedCount) <= 1 &&
+                isValidTimestamp(d.updatedAt)) ||
+               (c.size() <= 2 &&
+                c.hasOnly(['profileViewsCount', 'updatedAt']) &&
+                d.profileViewsCount is int && d.profileViewsCount >= 0 &&
+                (d.profileViewsCount - e.get('profileViewsCount', 0)) == 1 &&
+                isValidTimestamp(d.updatedAt))
+             );
+    }
+
+    function isValidPrivateAccount(d) {
+      return d.userId is string && d.userId.size() >= 1 && d.userId.size() <= 128 &&
+             d.email is string && d.email.size() <= 160 &&
+             isValidStringList(d.blockedUserIds, 200) &&
+             d.get('securityConfigured', false) is bool &&
+             d.get('registrationCompleted', false) is bool &&
+             d.get('securityMethod', 'NONE') in ['NONE', 'PIN', 'PASSWORD', 'BOTH'] &&
+             (!('birthYear' in d) || (d.birthYear is int && (d.birthYear == 0 || (d.birthYear >= 1900 && d.birthYear <= 2100)))) &&
+             (!('closeFriendIds' in d) || isValidStringList(d.closeFriendIds, 100)) &&
+             (!('pinHash' in d) || (d.pinHash is string && d.pinHash.size() <= 128)) &&
+             (!('pinSalt' in d) || (d.pinSalt is string && d.pinSalt.size() <= 64)) &&
+             (!('passwordHash' in d) || (d.passwordHash is string && d.passwordHash.size() <= 128)) &&
+             (!('passwordSalt' in d) || (d.passwordSalt is string && d.passwordSalt.size() <= 64)) &&
+             (!('failedAttempts' in d) || (d.failedAttempts is int && d.failedAttempts >= 0 && d.failedAttempts <= 50)) &&
+             (!('lockoutUntilMs' in d) || (d.lockoutUntilMs is int && d.lockoutUntilMs >= 0)) &&
+             (!('securityUpdatedAt' in d) || isValidTimestamp(d.securityUpdatedAt)) &&
+             isValidTimestamp(d.updatedAt);
+    }
+
+    function canCreatePrivateAccount(userId, d) {
+      return isOwner(userId) &&
+             d.userId == userId &&
+             d.keys().hasAll(['userId', 'email', 'blockedUserIds', 'updatedAt']) &&
+             d.keys().hasOnly([
+               'userId', 'email', 'blockedUserIds', 'birthYear', 'closeFriendIds',
+               'securityConfigured', 'securityMethod', 'pinHash', 'pinSalt',
+               'passwordHash', 'passwordSalt', 'failedAttempts', 'lockoutUntilMs',
+               'registrationCompleted', 'securityUpdatedAt', 'updatedAt'
+             ]) &&
+             isValidPrivateAccount(d);
+    }
+
+    function canUpdatePrivateAccount(userId, d, e) {
+      return isOwner(userId) &&
+             d.userId == e.userId &&
+             d.diff(e).affectedKeys().hasOnly([
+               'email', 'blockedUserIds', 'birthYear', 'closeFriendIds',
+               'securityConfigured', 'securityMethod', 'pinHash', 'pinSalt',
+               'passwordHash', 'passwordSalt', 'failedAttempts', 'lockoutUntilMs',
+               'registrationCompleted', 'securityUpdatedAt', 'updatedAt'
+             ]) &&
+             isValidPrivateAccount(d);
     }
 
     function isValidBookmark(data) {
@@ -806,109 +962,20 @@ service cloud.firestore {
 
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && (
-        request.auth.uid == userId || isAdmin() || (resource != null && existing().publicAccount == true)
+        request.auth.uid == userId || isAdmin() || (resource != null && resource.data.get('publicAccount', false) == true)
       );
       allow list: if isSignedIn() && (
         resource.data.publicAccount == true || resource.data.userId == request.auth.uid || isAdmin()
       );
-      allow create: if isOwner(userId) && isValidId(userId) &&
-                       incoming().userId == userId &&
-                       incoming().suspended == false &&
-                       (!('restricted' in incoming()) || incoming().restricted == false) &&
-                       (!('featured' in incoming()) || incoming().featured == false || isAdmin()) &&
-                       (!('nominatedTitle' in incoming()) || incoming().nominatedTitle == '' || isAdmin()) &&
-                       (!('verifiedBadgeTier' in incoming()) || incoming().verifiedBadgeTier == 'NONE' || (incoming().verifiedBadgeTier == 'GOLD' && isAdmin())) &&
-                       (!('blueBadgeEligible' in incoming()) || incoming().blueBadgeEligible == false || isAdmin()) &&
-                       (!('anonymousRevealUnlocked' in incoming()) || incoming().anonymousRevealUnlocked == false) &&
-                       incoming().followersCount == 0 &&
-                       incoming().followingCount == 0 &&
-                       incoming().likesReceivedCount == 0 &&
-                       incoming().poemsCount == 0 &&
-                       incoming().booksCount == 0 &&
-                       incoming().keys().hasAll([
-                         'userId', 'username', 'displayName', 'bio', 'favoriteCategory',
-                         'avatarKey', 'coverTheme', 'publicAccount', 'followersCount',
-                         'followingCount', 'likesReceivedCount', 'poemsCount', 'booksCount',
-                         'points', 'badges', 'suspended', 'createdAt', 'updatedAt'
-                       ]) &&
-                       incoming().keys().hasOnly([
-                         'userId', 'username', 'displayName', 'nickname', 'gender', 'location',
-                         'bio', 'favoriteCategory',
-                         'avatarKey', 'avatarData', 'coverTheme', 'coverData', 'publicAccount', 'followersCount',
-                         'followingCount', 'likesReceivedCount', 'poemsCount', 'booksCount',
-                         'points', 'badges', 'suspended', 'restricted', 'featured', 'nominatedTitle',
-                         'verifiedBadgeTier', 'blueBadgeEligible', 'anonymousRevealUnlocked',
-                         'nglPrompt', 'allowAnonymousMessages', 'nglBlockedWords',
-                         'online', 'activityStatus',
-                         'birthMonth', 'birthDay', 'birthdayVisible', 'birthdayNotifyFriends',
-                         'birthdayShowInFeed', 'showBirthYear', 'publicBirthYear',
-                         'profileViewsCount', 'profileTheme', 'favoriteQuote', 'featuredPostIds', 'featuredBookIds',
-                         'profileMusicVideoId', 'profileMusicTitle', 'profileMusicArtist', 'profileMusicStartSec',
-                         'lastActiveAt', 'createdAt', 'updatedAt'
-                       ]) &&
-                       isValidUserProfile(incoming());
-
-      allow update: if isSignedIn() && isValidId(userId) &&
-                       isValidUserProfile(incoming()) &&
-                       incoming().userId == existing().userId &&
-                       incoming().createdAt == existing().createdAt && (
-                         (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
-                           'suspended', 'restricted', 'featured', 'nominatedTitle',
-                           'badges', 'points', 'verifiedBadgeTier', 'blueBadgeEligible',
-                           'anonymousRevealUnlocked', 'updatedAt'
-                         ])) ||
-                         (isOwner(userId) &&
-                          incoming().suspended == existing().suspended &&
-                          incoming().get('restricted', false) == existing().get('restricted', false) &&
-                          incoming().get('featured', false) == existing().get('featured', false) &&
-                          incoming().get('nominatedTitle', '') == existing().get('nominatedTitle', '') &&
-                          incoming().get('blueBadgeEligible', false) == existing().get('blueBadgeEligible', false) &&
-                          incoming().diff(existing()).affectedKeys().hasOnly([
-                            'username', 'displayName', 'nickname', 'gender', 'location',
-                            'bio', 'favoriteCategory',
-                            'avatarKey', 'avatarData', 'coverTheme', 'coverData', 'publicAccount',
-                            'badges', 'points', 'poemsCount', 'booksCount',
-                            'followingCount', 'nglPrompt', 'allowAnonymousMessages', 'nglBlockedWords',
-                            'online', 'activityStatus',
-                            'birthMonth', 'birthDay', 'birthdayVisible', 'birthdayNotifyFriends',
-                            'birthdayShowInFeed', 'showBirthYear', 'publicBirthYear',
-                            'profileTheme', 'favoriteQuote', 'featuredPostIds', 'featuredBookIds',
-                            'profileMusicVideoId', 'profileMusicTitle', 'profileMusicArtist', 'profileMusicStartSec',
-                            'lastActiveAt', 'updatedAt'
-                          ])) ||
-                         (incoming().suspended == existing().suspended &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['followersCount', 'likesReceivedCount', 'updatedAt']) &&
-                          (incoming().followersCount - existing().followersCount) >= -1 &&
-                          (incoming().followersCount - existing().followersCount) <= 1 &&
-                          (incoming().likesReceivedCount - existing().likesReceivedCount) >= -1 &&
-                          (incoming().likesReceivedCount - existing().likesReceivedCount) <= 1) ||
-                         (incoming().diff(existing()).affectedKeys().hasOnly(['profileViewsCount', 'updatedAt']) &&
-                          (incoming().profileViewsCount - existing().get('profileViewsCount', 0)) == 1)
-                       );
+      allow create: if canCreateUser(userId, request.resource.data);
+      allow update: if canUpdateUser(userId, request.resource.data, resource.data);
       allow delete: if isOwner(userId) || isAdmin();
 
       match /private/{docId} {
         allow get: if isOwner(userId) && isValidId(docId);
         allow list: if isOwner(userId);
-        allow create: if isOwner(userId) && isValidId(docId) &&
-                         incoming().userId == userId &&
-                         incoming().keys().hasAll(['userId', 'email', 'blockedUserIds', 'updatedAt']) &&
-                         incoming().keys().hasOnly([
-                           'userId', 'email', 'blockedUserIds', 'birthYear', 'closeFriendIds',
-                           'securityConfigured', 'securityMethod', 'pinHash', 'pinSalt',
-                           'passwordHash', 'passwordSalt', 'failedAttempts', 'lockoutUntilMs',
-                           'registrationCompleted', 'securityUpdatedAt', 'updatedAt'
-                         ]) &&
-                         isValidPrivateAccount(incoming());
-        allow update: if isOwner(userId) && isValidId(docId) &&
-                         isValidPrivateAccount(incoming()) &&
-                         incoming().userId == existing().userId &&
-                         incoming().diff(existing()).affectedKeys().hasOnly([
-                           'email', 'blockedUserIds', 'birthYear', 'closeFriendIds',
-                           'securityConfigured', 'securityMethod', 'pinHash', 'pinSalt',
-                           'passwordHash', 'passwordSalt', 'failedAttempts', 'lockoutUntilMs',
-                           'registrationCompleted', 'securityUpdatedAt', 'updatedAt'
-                         ]);
+        allow create: if isValidId(docId) && canCreatePrivateAccount(userId, request.resource.data);
+        allow update: if isValidId(docId) && canUpdatePrivateAccount(userId, request.resource.data, resource.data);
         allow delete: if isOwner(userId);
       }
 
@@ -2325,23 +2392,25 @@ service cloud.firestore {
                      );
       allow delete: if isSignedIn() && isValidId(eventId) && (existing().organizerId == request.auth.uid || isAdmin());
     }
+    function isValidUsernameDoc(username, d) {
+      return isValidId(username) &&
+             username.size() >= 3 && username.size() <= 30 &&
+             d.username == username &&
+             d.userId == request.auth.uid &&
+             d.keys().hasAll(['username', 'userId', 'createdAt']) &&
+             d.keys().hasOnly(['username', 'userId', 'createdAt']) &&
+             isValidTimestamp(d.createdAt);
+    }
+
     match /usernames/{username} {
       allow get: if isSignedIn() && isValidId(username);
       allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
-      allow create: if isSignedIn() && isValidId(username) &&
-                       username.size() >= 3 && username.size() <= 30 &&
-                       incoming().username == username &&
-                       incoming().userId == request.auth.uid &&
-                       incoming().keys().hasOnly(['username', 'userId', 'createdAt']) &&
-                       isValidTimestamp(incoming().createdAt);
-      allow update: if isSignedIn() && isValidId(username) &&
-                       existing().userId == request.auth.uid &&
-                       incoming().userId == request.auth.uid &&
-                       incoming().username == username &&
-                       incoming().keys().hasOnly(['username', 'userId', 'createdAt']) &&
-                       isValidTimestamp(incoming().createdAt);
+      allow create: if isSignedIn() && isValidUsernameDoc(username, request.resource.data);
+      allow update: if isSignedIn() &&
+                       resource.data.userId == request.auth.uid &&
+                       isValidUsernameDoc(username, request.resource.data);
       allow delete: if isSignedIn() && isValidId(username) &&
-                       (existing().userId == request.auth.uid || isAdmin());
+                       (resource.data.userId == request.auth.uid || isAdmin());
     }
 
     // ==================== ANGEL AI NATIVE CHAT (STRICTLY SEPARATED FROM HUMAN CHATS) ====================

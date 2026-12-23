@@ -46,6 +46,15 @@ val ACHIEVEMENT_BADGES = listOf(
 )
 
 val AVATAR_PRESETS = listOf(
+    "color:red" to "Red",
+    "color:orange" to "Orange",
+    "color:yellow" to "Yellow",
+    "color:green" to "Green",
+    "color:teal" to "Teal",
+    "color:blue" to "Blue",
+    "color:purple" to "Purple",
+    "color:pink" to "Pink",
+    "color:gold" to "Gold",
     "quill_navy" to "Quill & Ink",
     "crescent_lavender" to "Moonlight Muse",
     "sampaguita_gold" to "Sampaguita Verse",

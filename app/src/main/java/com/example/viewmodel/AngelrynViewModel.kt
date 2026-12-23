@@ -262,6 +262,10 @@ class AngelrynViewModel(
     private val _disabledNotifCategories = MutableStateFlow<Set<String>>(emptySet())
     val disabledNotifCategories: StateFlow<Set<String>> = _disabledNotifCategories.asStateFlow()
 
+    private val _seenFriendRequestIds = MutableStateFlow<Set<String>>(emptySet())
+    private val seenFriendReqsPrefKey: String
+        get() = "seen_friend_requests_${currentUserId.ifBlank { "guest" }}"
+
     init {
         viewModelScope.launch {
             yield()
@@ -272,6 +276,14 @@ class AngelrynViewModel(
             }
             if (savedDisabled.isNotEmpty()) {
                 _disabledNotifCategories.value = savedDisabled
+            }
+            val savedSeenReqs = withContext(Dispatchers.IO) {
+                runCatching {
+                    notifPrefs?.getStringSet(seenFriendReqsPrefKey, emptySet())?.toSet()
+                }.getOrNull() ?: emptySet()
+            }
+            if (savedSeenReqs.isNotEmpty()) {
+                _seenFriendRequestIds.value = savedSeenReqs
             }
             val profileErr = withContext(Dispatchers.IO) {
                 var errMsg: String? = null
@@ -382,6 +394,9 @@ class AngelrynViewModel(
 
     val followingIds: StateFlow<Set<String>> =
         socialRepo.observeFollowingIds().toSafeState(emptySet(), "following")
+
+    val followerIds: StateFlow<Set<String>> =
+        socialRepo.observeFollowerIds().toSafeState(emptySet(), "followers")
 
     val readingLists: StateFlow<List<ReadingProgress>> =
         litRepo.observeReadingLists().toSafeState(emptyList(), "readingLists")
@@ -625,8 +640,25 @@ class AngelrynViewModel(
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
 
     val pendingFriendRequestCount: StateFlow<Int> =
-        incomingFriendRequests.map { it.size }
+        combine(incomingFriendRequests, _seenFriendRequestIds) { reqs, seen ->
+            val currentIds = reqs.map { it.id }.filter { it.isNotBlank() }.toSet()
+            currentIds.count { it !in seen }
+        }
+            .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), 0)
+
+    fun markIncomingRequestsSeen() {
+        val currentIds = incomingFriendRequests.value.map { it.id }.filter { it.isNotBlank() }.toSet()
+        if (currentIds.isEmpty()) return
+        val merged = (_seenFriendRequestIds.value + currentIds)
+        if (merged == _seenFriendRequestIds.value) return
+        _seenFriendRequestIds.value = merged
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                notifPrefs?.edit()?.putStringSet(seenFriendReqsPrefKey, merged)?.apply()
+            }
+        }
+    }
 
     val trendingHashtags: StateFlow<List<Pair<String, Int>>> =
         postsState.map { state ->
@@ -1084,12 +1116,18 @@ class AngelrynViewModel(
         bookTitle: String? = null,
         aiAssisted: Boolean = false,
         visibility: String = "PUBLIC",
-        gameMeta: com.example.games.BrickGamePostMeta? = null
+        gameMeta: com.example.games.BrickGamePostMeta? = null,
+        onResult: (Result<String>) -> Unit = {}
     ) {
-        if (isPublishingPost) return
+        if (isPublishingPost) {
+            onResult(Result.failure(IllegalStateException("Already publishing your post. Please wait a moment.")))
+            return
+        }
         val author = activeUserOrFallback()
         if (author.suspended || author.restricted) {
-            _actionBanner.value = "Your account is currently restricted from publishing."
+            val msg = "Your account is currently restricted from publishing."
+            _actionBanner.value = msg
+            onResult(Result.failure(IllegalStateException(msg)))
             return
         }
         val normalizedMediaType = when (mediaType) {
@@ -1099,7 +1137,7 @@ class AngelrynViewModel(
         isPublishingPost = true
         viewModelScope.launch {
             try {
-                socialRepo.createPost(
+                val res = socialRepo.createPost(
                     author = author,
                     postType = postType,
                     category = category,
@@ -1118,15 +1156,17 @@ class AngelrynViewModel(
                     aiAssisted = aiAssisted,
                     visibility = visibility,
                     gameMeta = gameMeta
-                ).onSuccess {
-                    _actionBanner.value = if (visibility == "PRIVATE") {
-                        "${postType.label} saved privately to your profile."
-                    } else {
-                        "${postType.label} published to ANGELRYN!"
+                )
+                res.onSuccess {
+                    _actionBanner.value = when (visibility.uppercase()) {
+                        "PRIVATE" -> "${postType.label} saved privately to your profile."
+                        "FOLLOWERS" -> "${postType.label} shared with your followers!"
+                        else -> "${postType.label} published to ANGELRYN!"
                     }
                 }.onFailure {
                     _actionBanner.value = it.localizedMessage ?: "Failed to publish post."
                 }
+                onResult(res)
             } finally {
                 isPublishingPost = false
             }
@@ -1923,8 +1963,8 @@ class AngelrynViewModel(
     }
 
     fun runAiAssistant(taskKind: AiTaskKind, inputText: String, targetLanguage: String = "Tagalog") {
-        if (taskKind != AiTaskKind.WRITING_PROMPT && inputText.isBlank()) {
-            _aiState.value = AiUiState.Error("Please enter a poem, draft, or word first.")
+        if (taskKind != AiTaskKind.WRITING_PROMPT && taskKind != AiTaskKind.GENERATE_POEM && inputText.isBlank()) {
+            _aiState.value = AiUiState.Error("Please enter a poem, draft, title, or word first.")
             return
         }
         aiJob?.cancel()
@@ -2667,8 +2707,8 @@ class AngelrynViewModel(
         combine(currentUserProfile, myPosts, myBooks) { p, posts, books -> Triple(p, posts, books) },
         stories,
         bookmarksList,
-        followingIds
-    ) { (profileState, posts, books), allStories, savedBookmarks, following ->
+        combine(followingIds, followerIds, friendIds) { following, followers, friends -> Triple(following, followers, friends) }
+    ) { (profileState, posts, books), allStories, savedBookmarks, (following, followers, friends) ->
         val profile = (profileState as? UiState.Success)?.data
         val uid = profile?.userId ?: currentUserId
         val mineStories = allStories.filter { it.authorId == uid }
@@ -2678,7 +2718,9 @@ class AngelrynViewModel(
             myBooks = books,
             myStories = mineStories,
             myBookmarksCount = savedBookmarks.size.toLong(),
-            actualFollowingCount = following.size.toLong()
+            actualFollowingCount = following.size.toLong(),
+            actualFollowersCount = followers.size.toLong(),
+            friendsCount = friends.size.toLong()
         )
     }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
@@ -4073,22 +4115,51 @@ class AngelrynViewModel(
         }
     }
 
-    fun deactivateMyAccount(isDeleteRequest: Boolean, reason: String) {
-        val repo = staffRecoveryRepo ?: return
+    fun deactivateMyAccount(
+        isDeleteRequest: Boolean,
+        reason: String,
+        onResult: (Result<Unit>) -> Unit = {}
+    ) {
+        val repo = staffRecoveryRepo ?: run {
+            onResult(Result.failure(IllegalStateException("Account service is not ready.")))
+            return
+        }
         val me = (currentUserProfile.value as? UiState.Success)?.data ?: UserProfile(
             userId = currentUserId,
             displayName = currentUserEmail.substringBefore("@").ifBlank { "Writer" }
         )
         viewModelScope.launch {
-            repo.deactivateMyAccount(me, isDeleteRequest, reason)
-                .onSuccess {
-                    _actionBanner.value = if (isDeleteRequest) {
-                        "Deletion request sent! Data is safely preserved until Founder reviews."
-                    } else {
-                        "Account deactivated & hidden. Contact Staff/Founder to restore anytime."
-                    }
+            val res = repo.deactivateMyAccount(me, isDeleteRequest, reason)
+            res.onSuccess {
+                _actionBanner.value = if (isDeleteRequest) {
+                    "Deletion request verified & sent! Your account is hidden until Founder review."
+                } else {
+                    "Account deactivated & hidden. You can reactivate anytime from Settings after verifying."
                 }
-                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not update account status." }
+            }.onFailure {
+                _actionBanner.value = it.localizedMessage ?: "Could not update account status."
+            }
+            onResult(res)
+        }
+    }
+
+    fun reactivateMyAccount(onResult: (Result<Unit>) -> Unit = {}) {
+        val repo = staffRecoveryRepo ?: run {
+            onResult(Result.failure(IllegalStateException("Account service is not ready.")))
+            return
+        }
+        val me = (currentUserProfile.value as? UiState.Success)?.data ?: UserProfile(
+            userId = currentUserId,
+            displayName = currentUserEmail.substringBefore("@").ifBlank { "Writer" }
+        )
+        viewModelScope.launch {
+            val res = repo.reactivateMyAccount(me)
+            res.onSuccess {
+                _actionBanner.value = "Welcome back! Your account is active and visible again."
+            }.onFailure {
+                _actionBanner.value = it.localizedMessage ?: "Could not reactivate account."
+            }
+            onResult(res)
         }
     }
 
