@@ -1,0 +1,146 @@
+package com.example.data
+
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Query
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.tasks.await
+
+class ProfilePyramidRepository(
+    private val db: FirebaseFirestore,
+    private val auth: FirebaseAuth
+) {
+    private fun pyramidDoc(ownerId: String) =
+        db.collection("profile_pyramids").document(ownerId)
+
+    fun observeConfig(ownerId: String): Flow<ProfilePyramidConfig> = callbackFlow {
+        if (ownerId.isBlank()) {
+            trySend(ProfilePyramidConfig())
+            close()
+            return@callbackFlow
+        }
+        val listener = pyramidDoc(ownerId).addSnapshotListener { snap, err ->
+            if (err != null) {
+                handleFirestoreError(err, OperationType.GET, "profile_pyramids/$ownerId")
+                trySend(ProfilePyramidConfig(ownerId = ownerId))
+                return@addSnapshotListener
+            }
+            val cfg = snap?.toObject(
+                ProfilePyramidConfig::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            )?.copy(ownerId = ownerId) ?: ProfilePyramidConfig(ownerId = ownerId)
+            trySend(cfg)
+        }
+        awaitClose { listener.remove() }
+    }
+
+    fun observeMessages(ownerId: String): Flow<List<ProfilePyramidMessage>> = callbackFlow {
+        if (ownerId.isBlank()) {
+            trySend(emptyList())
+            close()
+            return@callbackFlow
+        }
+        val listener = pyramidDoc(ownerId)
+            .collection("messages")
+            .orderBy("createdAt", Query.Direction.ASCENDING)
+            .limitToLast(100)
+            .addSnapshotListener { snap, err ->
+                if (err != null) {
+                    handleFirestoreError(err, OperationType.LIST, "profile_pyramids/$ownerId/messages")
+                    trySend(emptyList())
+                    return@addSnapshotListener
+                }
+                val list = snap?.documents?.mapNotNull { doc ->
+                    doc.toObject(
+                        ProfilePyramidMessage::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )?.copy(id = doc.id)
+                }.orEmpty()
+                trySend(list)
+            }
+        awaitClose { listener.remove() }
+    }
+
+    suspend fun saveConfig(
+        title: String,
+        motto: String,
+        ownerNote: String,
+        layout: ProfilePyramidLayout,
+        theme: ProfilePyramidTheme,
+        pinnedFriendIds: List<String>,
+        chatEnabled: Boolean
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val payload = mapOf(
+            "ownerId" to uid,
+            "title" to title.trim().ifBlank { "Pyramid Connection" }.take(60),
+            "motto" to motto.trim().take(160),
+            "ownerNote" to ownerNote.trim().ifBlank { "Chat" }.take(40),
+            "layout" to layout.name,
+            "theme" to theme.name,
+            "pinnedFriendIds" to pinnedFriendIds.distinct().filter { it.isNotBlank() && it != uid }.take(50),
+            "chatEnabled" to chatEnabled,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        return try {
+            pyramidDoc(uid).set(payload).await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            handleFirestoreError(e, OperationType.WRITE, "profile_pyramids/$uid")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun sendMessage(
+        ownerId: String,
+        sender: UserProfile,
+        text: String,
+        replyToName: String = ""
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val cleanText = text.trim().take(500)
+        if (ownerId.isBlank() || cleanText.isBlank()) {
+            return Result.failure(IllegalArgumentException("Message cannot be empty"))
+        }
+        val payload = mutableMapOf<String, Any>(
+            "ownerId" to ownerId,
+            "senderId" to uid,
+            "senderName" to sender.displayName.ifBlank { "Writer" }.take(80),
+            "senderUsername" to sender.username.ifBlank { "writer" }.take(40),
+            "senderAvatarKey" to sender.avatarKey.ifBlank { "quill_navy" }.take(60),
+            "text" to cleanText,
+            "replyToName" to replyToName.trim().take(80),
+            "createdAt" to FieldValue.serverTimestamp()
+        )
+        sender.avatarData?.takeIf { it.isNotBlank() }?.let {
+            payload["senderAvatarData"] = it.take(195000)
+        }
+        return try {
+            pyramidDoc(ownerId).collection("messages").add(payload).await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            handleFirestoreError(e, OperationType.CREATE, "profile_pyramids/$ownerId/messages")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteMessage(ownerId: String, messageId: String): Result<Unit> {
+        if (ownerId.isBlank() || messageId.isBlank()) {
+            return Result.failure(IllegalArgumentException("Invalid message ID"))
+        }
+        return try {
+            pyramidDoc(ownerId).collection("messages").document(messageId).delete().await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            handleFirestoreError(e, OperationType.DELETE, "profile_pyramids/$ownerId/messages/$messageId")
+            Result.failure(e)
+        }
+    }
+}

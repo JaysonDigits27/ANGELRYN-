@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.GroupAdd
@@ -66,7 +68,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -94,6 +98,10 @@ import com.example.data.Challenge
 import com.example.data.DEFAULT_POETRY_CATEGORIES
 import com.example.data.Post
 import com.example.data.PostType
+import com.example.data.PyramidRoom
+import com.example.data.PyramidStatus
+import com.example.data.formatPyramidDurationLabel
+import com.example.data.isActivelyLiveForFeed
 import com.example.data.ReactionType
 import com.example.data.UiState
 import com.example.data.UserProfile
@@ -115,6 +123,60 @@ import com.example.ui.theme.LiteraryGold
 import com.example.ui.theme.LoraSerifFamily
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.RosePoetry
+
+enum class FeedDiscoveryTab(val label: String) {
+    FOR_YOU("For You"),
+    FOLLOWING("Following"),
+    TRENDING("Trending"),
+    LATEST("Latest")
+}
+
+fun rankFeedPosts(
+    posts: List<Post>,
+    tab: FeedDiscoveryTab,
+    followingIds: Set<String>,
+    currentUserId: String,
+    blockedUserIds: List<String>,
+    contentFilter: String,
+    refreshSeed: Int
+): List<Post> {
+    val deduped = posts
+        .distinctBy { it.id }
+        .filter { post ->
+            if (post.authorId in blockedUserIds) return@filter false
+            if (tab == FeedDiscoveryTab.FOLLOWING && post.authorId !in followingIds && post.authorId != currentUserId) {
+                return@filter false
+            }
+            when (contentFilter) {
+                "Reels" -> post.postType == PostType.VIDEO.name || post.mediaType == "VIDEO"
+                "Photos" -> post.mediaType == "IMAGE"
+                "Featured" -> post.featured
+                "Poems" -> post.postType == PostType.POEM.name || post.postType == PostType.CHALLENGE_ENTRY.name
+                "Quotes" -> post.postType == PostType.QUOTE.name || post.postType == PostType.QUOTE_CARD.name
+                "Stories" -> post.postType == PostType.SHORT_STORY.name
+                "Book Recs" -> post.postType == PostType.BOOK_REC.name
+                else -> true
+            }
+        }
+    return when (tab) {
+        FeedDiscoveryTab.LATEST, FeedDiscoveryTab.FOLLOWING ->
+            deduped.sortedByDescending { it.createdAt?.seconds ?: Long.MAX_VALUE }
+        FeedDiscoveryTab.TRENDING ->
+            deduped.sortedByDescending { post ->
+                (post.likesCount * 3L) + (post.commentsCount * 4L) + (post.sharesCount * 3L) + post.viewsCount
+            }
+        FeedDiscoveryTab.FOR_YOU -> {
+            val ranked = deduped.sortedByDescending { post ->
+                val followBoost = if (post.authorId in followingIds) 20L else 0L
+                val featuredBoost = if (post.featured) 15L else 0L
+                val engagement = (post.likesCount * 2L) + (post.commentsCount * 3L) + (post.sharesCount * 2L)
+                val dayBucket = (post.createdAt?.seconds ?: (System.currentTimeMillis() / 1000L)) / 86_400L
+                followBoost + featuredBoost + engagement + dayBucket
+            }
+            if (refreshSeed > 0) rotateAndShufflePosts(ranked, refreshSeed) else ranked
+        }
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -159,6 +221,7 @@ fun HomeFeedScreen(
     onCopyFeedback: () -> Unit = {},
     onAuthorClick: (String) -> Unit,
     onReact: (Post, ReactionType) -> Unit,
+    onReactionsClick: (Post) -> Unit = {},
     onCommentClick: (Post) -> Unit,
     onBookmarkClick: (Post) -> Unit,
     onShareClick: (Post) -> Unit,
@@ -175,37 +238,47 @@ fun HomeFeedScreen(
     onOpenMemories: () -> Unit = {},
     onTranslatePost: (Post) -> Unit = {},
     onSaveToCollection: (Post) -> Unit = {},
-    seasonalAnimationsEnabled: Boolean = true
+    seasonalAnimationsEnabled: Boolean = true,
+    livePyramidRooms: List<PyramidRoom> = emptyList(),
+    onEnterPyramidRoom: (String) -> Unit = {},
+    onRequestJoinPyramid: (String) -> Unit = {},
+    onPlayBrickGame: (com.example.games.BrickGameType) -> Unit = {}
 ) {
+    val refreshScope = rememberCoroutineScope()
+    var selectedTab by remember { mutableStateOf(FeedDiscoveryTab.FOR_YOU) }
     var selectedFilter by remember { mutableStateOf("All") }
+    var visibleCount by remember { mutableStateOf(12) }
     var readingPost by remember { mutableStateOf<Post?>(null) }
     var editingPost by remember { mutableStateOf<Post?>(null) }
     var showMoodPicker by remember { mutableStateOf(false) }
+    var dismissedPyramidIds by remember { mutableStateOf(setOf<String>()) }
     val listState = rememberLazyListState()
-    val filters = listOf("All", "Reels", "Photos", "Following", "Featured", "Poems", "Quotes", "Stories", "Book Recs")
+    val filters = listOf("All", "Poems", "Photos", "Reels", "Quotes", "Stories", "Book Recs", "Featured")
     val currentUid = currentUser?.userId.orEmpty()
     val rawSuccessPosts = (postsState as? UiState.Success)?.data
-    val displayedPosts = remember(rawSuccessPosts, blockedUserIds, selectedFilter, currentUid, followingIds, feedRefreshSeed) {
-        val base = rawSuccessPosts.orEmpty().filter { post ->
-            if (post.authorId in blockedUserIds) return@filter false
-            when (selectedFilter) {
-                "Reels" -> post.postType == PostType.VIDEO.name || post.mediaType == "VIDEO"
-                "Photos" -> post.mediaType == "IMAGE"
-                "Following" -> post.authorId in followingIds || post.authorId == currentUid
-                "Featured" -> post.featured
-                "Poems" -> post.postType == PostType.POEM.name || post.postType == PostType.CHALLENGE_ENTRY.name
-                "Quotes" -> post.postType == PostType.QUOTE.name || post.postType == PostType.QUOTE_CARD.name
-                "Stories" -> post.postType == PostType.SHORT_STORY.name
-                "Book Recs" -> post.postType == PostType.BOOK_REC.name
-                else -> true
-            }
-        }
-        rotateAndShufflePosts(base, feedRefreshSeed)
+    val displayedPosts = remember(
+        rawSuccessPosts, blockedUserIds, selectedTab, selectedFilter, currentUid, followingIds, feedRefreshSeed
+    ) {
+        rankFeedPosts(
+            posts = rawSuccessPosts.orEmpty(),
+            tab = selectedTab,
+            followingIds = followingIds,
+            currentUserId = currentUid,
+            blockedUserIds = blockedUserIds,
+            contentFilter = selectedFilter,
+            refreshSeed = feedRefreshSeed
+        )
+    }
+    val paginatedPosts = remember(displayedPosts, visibleCount) {
+        displayedPosts.take(visibleCount)
     }
 
     PullToRefreshBox(
         isRefreshing = isRefreshing,
-        onRefresh = onRefreshFeed,
+        onRefresh = {
+            onRefreshFeed()
+            refreshScope.launch { runCatching { listState.animateScrollToItem(0) } }
+        },
         modifier = Modifier.fillMaxSize()
     ) {
         LazyColumn(
@@ -293,7 +366,10 @@ fun HomeFeedScreen(
                         color = MaterialTheme.colorScheme.surfaceVariant,
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .clickable { onRefreshFeed() }
+                            .clickable {
+                                onRefreshFeed()
+                                refreshScope.launch { runCatching { listState.animateScrollToItem(0) } }
+                            }
                             .testTag("home_refresh_feed_button")
                     ) {
                         Box(
@@ -538,24 +614,66 @@ fun HomeFeedScreen(
                 }
             }
 
-            // Feed Filter Pills + Fresh Order Indicator
+            // Discovery Tabs (For You / Following / Trending / Latest) + Content Filters
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = if (feedRefreshSeed > 0) "Refreshed Mix" else "Community Feed",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.secondary
+                            text = if (feedRefreshSeed > 0) "Refreshed Feed" else "News Feed",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = "Pull down or tap ↻ for new order",
+                            text = "${displayedPosts.size} piece${if (displayedPosts.size == 1) "" else "s"}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            FeedDiscoveryTab.entries.forEach { tab ->
+                                val active = selectedTab == tab
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (active) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .minimumInteractiveComponentSize()
+                                        .clickable {
+                                            selectedTab = tab
+                                            visibleCount = 12
+                                        }
+                                        .testTag("feed_tab_${tab.name}")
+                                ) {
+                                    Box(
+                                        modifier = Modifier.padding(vertical = 8.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = tab.label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -564,7 +682,10 @@ fun HomeFeedScreen(
                         filters.forEach { f ->
                             FilterChip(
                                 selected = selectedFilter == f,
-                                onClick = { selectedFilter = f },
+                                onClick = {
+                                    selectedFilter = f
+                                    visibleCount = 12
+                                },
                                 label = { Text(f, style = MaterialTheme.typography.labelMedium) }
                             )
                         }
@@ -597,14 +718,29 @@ fun HomeFeedScreen(
                     if (displayedPosts.isEmpty()) {
                         item {
                             EmptyLiteraryState(
-                                title = "Your Literary Feed Awaits",
-                                subtitle = "Be the first to share an original poem, quote card, photo, or reel in this filter.",
-                                actionLabel = "Write First Piece",
-                                onAction = { onOpenComposer(PostType.POEM) }
+                                title = if (selectedTab == FeedDiscoveryTab.FOLLOWING) {
+                                    "No Posts from Followed Writers Yet"
+                                } else {
+                                    "Your Literary Feed Awaits"
+                                },
+                                subtitle = if (selectedTab == FeedDiscoveryTab.FOLLOWING) {
+                                    "Follow poets and friends to see their newest pieces right here."
+                                } else {
+                                    "Be the first to share an original poem, quote card, photo, or reel in this filter."
+                                },
+                                actionLabel = if (selectedTab == FeedDiscoveryTab.FOLLOWING) "Find Writers" else "Write First Piece",
+                                onAction = {
+                                    if (selectedTab == FeedDiscoveryTab.FOLLOWING) onOpenFriends()
+                                    else onOpenComposer(PostType.POEM)
+                                }
                             )
                         }
                     } else {
-                        items(displayedPosts, key = { it.id }) { post ->
+                        val activePyramidInFeed = livePyramidRooms.firstOrNull {
+                            it.isActivelyLiveForFeed() && it.id !in dismissedPyramidIds
+                        }
+                        val insertPyramidAfterIdx = minOf(1, paginatedPosts.lastIndex)
+                        itemsIndexed(paginatedPosts, key = { _, post -> post.id }) { index, post ->
                             val authorProfile = writersById[post.authorId]
                             val authorBadge = authorProfile?.badgeTier() ?: VerifiedBadgeTier.NONE
                             PostCard(
@@ -621,6 +757,7 @@ fun HomeFeedScreen(
                                 onFollowAuthor = authorProfile?.let { target -> { onFollowWriter(target) } },
                                 onCopyText = onCopyFeedback,
                                 onReact = { r -> onReact(post, r) },
+                                onReactionsClick = { onReactionsClick(post) },
                                 onCommentClick = { onCommentClick(post) },
                                 onBookmarkClick = { onBookmarkClick(post) },
                                 onShareClick = { onShareClick(post) },
@@ -632,8 +769,139 @@ fun HomeFeedScreen(
                                 onChangeVisibility = if (post.authorId == currentUid) ({ vis -> onChangeVisibility(post, vis) }) else null,
                                 onDeleteClick = if (post.authorId == currentUid) ({ onDeletePost(post) }) else null,
                                 onReadFullClick = { readingPost = post },
-                                onWatchReelClick = if (post.postType == PostType.VIDEO.name || post.mediaType == "VIDEO") ({ onOpenVideos() }) else null
+                                onWatchReelClick = if (post.postType == PostType.VIDEO.name || post.mediaType == "VIDEO") ({ onOpenVideos() }) else null,
+                                onPlayBrickGame = onPlayBrickGame
                             )
+                            if (activePyramidInFeed != null && index == insertPyramidAfterIdx) {
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Card(
+                                    shape = RoundedCornerShape(18.dp),
+                                    colors = CardDefaults.cardColors(containerColor = DeepNavy),
+                                    border = BorderStroke(1.5.dp, LiteraryGold),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("feed_live_pyramid_card")
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(
+                                                Brush.horizontalGradient(
+                                                    listOf(DeepNavy, Color(0xFF2E2261))
+                                                )
+                                            )
+                                            .padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Surface(shape = RoundedCornerShape(8.dp), color = RosePoetry) {
+                                                    Text(
+                                                        text = "● LIVE ▲ TATSULOK",
+                                                        color = PureWhite,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                                Text(
+                                                    text = "${activePyramidInFeed.viewerCount.coerceAtLeast(1L)} • ${formatPyramidDurationLabel(activePyramidInFeed.roundDurationSec)}",
+                                                    color = Color(0xFFD5C9FF),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    dismissedPyramidIds = dismissedPyramidIds + activePyramidInFeed.id
+                                                },
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .testTag("feed_dismiss_pyramid_button")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Close,
+                                                    contentDescription = "Hide live Tatsulok card",
+                                                    tint = PureWhite.copy(alpha = 0.8f),
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            WriterAvatar(
+                                                displayName = activePyramidInFeed.hostName,
+                                                avatarKey = activePyramidInFeed.hostAvatarKey,
+                                                avatarData = activePyramidInFeed.hostAvatarData,
+                                                sizeDp = 42,
+                                                isOnline = true
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = activePyramidInFeed.title,
+                                                    color = PureWhite,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "Host / King: ${activePyramidInFeed.hostName} • 12-Seat Voice Arena",
+                                                    color = Color(0xFFD8D0F5),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            OutlinedButton(
+                                                onClick = { onEnterPyramidRoom(activePyramidInFeed.id) },
+                                                border = BorderStroke(1.dp, PureWhite.copy(alpha = 0.65f)),
+                                                modifier = Modifier.weight(1f).testTag("feed_enter_pyramid_button")
+                                            ) {
+                                                Text("Enter Arena", color = PureWhite, maxLines = 1)
+                                            }
+                                            Button(
+                                                onClick = { onRequestJoinPyramid(activePyramidInFeed.id) },
+                                                colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                                                    containerColor = LiteraryGold,
+                                                    contentColor = DeepNavy
+                                                ),
+                                                modifier = Modifier.weight(1.1f).testTag("feed_request_join_pyramid_button")
+                                            ) {
+                                                Text("Request to Join", fontWeight = FontWeight.Bold, maxLines = 1)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (displayedPosts.size > paginatedPosts.size) {
+                            item(key = "load_more_posts_button") {
+                                OutlinedButton(
+                                    onClick = { visibleCount += 12 },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("feed_load_more_button")
+                                ) {
+                                    Text("Load More (${displayedPosts.size - paginatedPosts.size} more)")
+                                }
+                            }
                         }
                     }
                 }
@@ -641,8 +909,23 @@ fun HomeFeedScreen(
         }
     }
 
-    readingPost?.let { post ->
-        PoemReaderDialog(post = post, onDismiss = { readingPost = null })
+    readingPost?.let { selected ->
+        val livePost = rawSuccessPosts?.firstOrNull { it.id == selected.id } ?: selected
+        PoemReaderDialog(
+            post = livePost,
+            isBookmarked = bookmarks.any { it.postId == livePost.id },
+            onAuthorClick = {
+                readingPost = null
+                onAuthorClick(livePost.authorId)
+            },
+            onBookmarkClick = { onBookmarkClick(livePost) },
+            onShareClick = { onShareClick(livePost) },
+            onRepostClick = {
+                readingPost = null
+                onRepostClick(livePost)
+            },
+            onDismiss = { readingPost = null }
+        )
     }
 
     editingPost?.let { post ->
@@ -787,7 +1070,12 @@ fun DiscoverScreen(
     voicePostsCount: Int = 0,
     onOpenEvents: () -> Unit = {},
     onOpenVoice: () -> Unit = {},
-    onOpenCollab: () -> Unit = {}
+    onOpenCollab: () -> Unit = {},
+    wilmaUiState: com.example.data.WilmaSearchUiState = com.example.data.WilmaSearchUiState.Idle,
+    onAskWilma: (query: String, catalogSummary: String) -> Unit = { _, _ -> },
+    onDismissWilma: () -> Unit = {},
+    onOpenAngelAi: () -> Unit = {},
+    onOpenMerlitaPyramid: () -> Unit = {}
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var selectedTag by remember { mutableStateOf<String?>(null) }
@@ -856,17 +1144,64 @@ fun DiscoverScreen(
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
         item {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search") },
-                placeholder = { Text("Search poems, writers, hashtags, or genres...") },
-                singleLine = true,
-                shape = RoundedCornerShape(24.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("discover_search_input")
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search") },
+                    placeholder = { Text("Search poems, writers, hashtags, or type @ for AI...") },
+                    singleLine = true,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        imeAction = androidx.compose.ui.text.input.ImeAction.Search
+                    ),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                        onSearch = {
+                            if (com.example.data.hasWilmaMention(searchQuery)) {
+                                val summary = buildString {
+                                    append("Writers: ").append(popularWriters.take(5).joinToString { "${it.displayName} (@${it.username})" }).append("\n")
+                                    append("Posts: ").append(trendingPosts.take(5).joinToString { "${it.title.ifBlank { it.body.take(30) }} by ${it.authorName}" }).append("\n")
+                                    append("Books: ").append(books.take(4).joinToString { "${it.title} by ${it.authorName}" })
+                                }
+                                onAskWilma(searchQuery, summary)
+                            }
+                        }
+                    ),
+                    shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("discover_search_input")
+                )
+                if (com.example.data.detectAtMentionTrigger(searchQuery)) {
+                    SearchAtAiDirectoryStrip(
+                        onPickAngelAi = onOpenAngelAi,
+                        onPickMerlitaAi = onOpenMerlitaPyramid,
+                        onPickWilmaAi = {
+                            val cleanTopic = com.example.data.stripWilmaMention(searchQuery.replace(Regex("(?:^|\\s)@[a-zA-Z]*$"), " "))
+                            val summary = buildString {
+                                append("Writers: ").append(popularWriters.take(5).joinToString { "${it.displayName} (@${it.username})" }).append("\n")
+                                append("Posts: ").append(trendingPosts.take(5).joinToString { "${it.title.ifBlank { it.body.take(30) }} by ${it.authorName}" }).append("\n")
+                                append("Books: ").append(books.take(4).joinToString { "${it.title} by ${it.authorName}" })
+                            }
+                            searchQuery = cleanTopic
+                            onAskWilma(cleanTopic, summary)
+                        }
+                    )
+                }
+                if (wilmaUiState !is com.example.data.WilmaSearchUiState.Idle) {
+                    WilmaSearchHelperCard(
+                        state = wilmaUiState,
+                        onRetry = { retryQ ->
+                            val summary = buildString {
+                                append("Writers: ").append(popularWriters.take(5).joinToString { "${it.displayName} (@${it.username})" }).append("\n")
+                                append("Posts: ").append(trendingPosts.take(5).joinToString { "${it.title.ifBlank { it.body.take(30) }} by ${it.authorName}" }).append("\n")
+                                append("Books: ").append(books.take(4).joinToString { "${it.title} by ${it.authorName}" })
+                            }
+                            onAskWilma(retryQ, summary)
+                        },
+                        onDismiss = onDismissWilma
+                    )
+                }
+            }
         }
 
         // Personalized Hero Banner
@@ -1436,26 +1771,94 @@ fun BookMiniCard(book: Book, onClick: () -> Unit) {
 }
 
 @Composable
-fun PoemReaderDialog(post: Post, onDismiss: () -> Unit) {
+fun PoemReaderDialog(
+    post: Post,
+    isBookmarked: Boolean = false,
+    onAuthorClick: (() -> Unit)? = null,
+    onBookmarkClick: (() -> Unit)? = null,
+    onShareClick: (() -> Unit)? = null,
+    onRepostClick: (() -> Unit)? = null,
+    onDismiss: () -> Unit
+) {
+    val imageBitmap = MediaUtils.rememberBase64Bitmap(post.mediaData)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            Column {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(post.category, style = MaterialTheme.typography.labelMedium, color = LavenderAccent)
                 Text(post.title.ifBlank { "Untitled Verse" }, style = MaterialTheme.typography.headlineSmall)
-                Text("by ${post.authorName} (@${post.authorUsername})", style = MaterialTheme.typography.bodySmall)
+                Text(
+                    text = "by ${post.authorName} (@${post.authorUsername})",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (onAuthorClick != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = if (onAuthorClick != null) Modifier.clickable { onAuthorClick() } else Modifier
+                )
             }
         },
         text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (imageBitmap != null) {
+                    Image(
+                        bitmap = imageBitmap.asImageBitmap(),
+                        contentDescription = post.title.ifBlank { "Post image" },
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 240.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                    )
+                }
                 Text(
                     text = post.body,
                     fontFamily = LoraSerifFamily,
                     fontSize = 16.sp,
                     lineHeight = 26.sp
                 )
+                if (post.hashtags.isNotEmpty()) {
+                    Text(
+                        text = post.hashtags.joinToString(" "),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Reactions: ${post.likesCount}  •  Comments: ${post.commentsCount}  •  Shares: ${post.sharesCount}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+                if (onBookmarkClick != null || onShareClick != null || onRepostClick != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (onBookmarkClick != null) {
+                            OutlinedButton(onClick = onBookmarkClick, modifier = Modifier.weight(1f)) {
+                                Text(if (isBookmarked) "Saved" else "Save", maxLines = 1)
+                            }
+                        }
+                        if (onRepostClick != null) {
+                            OutlinedButton(onClick = onRepostClick, modifier = Modifier.weight(1f)) {
+                                Text("Repost", maxLines = 1)
+                            }
+                        }
+                        if (onShareClick != null) {
+                            OutlinedButton(onClick = onShareClick, modifier = Modifier.weight(1f)) {
+                                Text("Share", maxLines = 1)
+                            }
+                        }
+                    }
+                }
                 if (post.aiAssisted) {
-                    Spacer(modifier = Modifier.height(12.dp))
                     Text(
                         text = "Note: Crafted with optional AI Writing Assistant suggestions.",
                         style = MaterialTheme.typography.labelMedium,

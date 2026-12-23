@@ -58,8 +58,10 @@ import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -169,6 +171,7 @@ data class StoryDraftPayload(
     val subtitleText: String,
     val bgTheme: String,
     val visibility: String,
+    val hiddenFromUserIds: List<String> = emptyList(),
     val isHighlight: Boolean,
     val highlightTitle: String
 )
@@ -195,8 +198,11 @@ fun StoriesTray(
     onOpenCloseFriends: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val storyGroups = remember(stories, currentUserId, followingIds) {
-        val visible = stories.filter { it.isActiveNow() && it.canUserView(currentUserId, followingIds) }
+    val viewerHandle = currentUser?.username.orEmpty()
+    val storyGroups = remember(stories, currentUserId, followingIds, viewerHandle) {
+        val visible = stories.filter {
+            it.isActiveNow() && it.canUserView(currentUserId, followingIds, viewerUsername = viewerHandle)
+        }
         groupStoriesByAuthor(visible, currentUserId)
     }
     Column(modifier = modifier.fillMaxWidth()) {
@@ -579,7 +585,20 @@ fun CreateStoryDialog(
     val selectedStickers = remember { mutableStateListOf<String>() }
     var showStickerPanel by remember { mutableStateOf(false) }
 
+    // Hide Story From (optional privacy exclusion list)
+    var hideFromInput by remember { mutableStateOf("") }
+    val hiddenFromIds = remember { mutableStateListOf<String>() }
+
+    // ANGEL AI Story Assistant (strictly opt-in on explicit user tap; never auto-publishes)
+    val storyAiRepo = remember { com.example.data.StoryAiAssistantRepository() }
+    var showAiAssistantPanel by remember { mutableStateOf(false) }
+    var aiOccasionHint by remember { mutableStateOf("Everyday") }
+    var isAiGenerating by remember { mutableStateOf(false) }
+    var aiSuggestions by remember { mutableStateOf<com.example.data.StoryAiSuggestions?>(null) }
+    var aiError by remember { mutableStateOf<String?>(null) }
+
     var isLoadingMedia by remember { mutableStateOf(false) }
+    var isPublishing by remember { mutableStateOf(false) }
     var helperNotice by remember { mutableStateOf<String?>(null) }
 
     val isVideoMode = mediaType == "VIDEO" && !videoUri.isNullOrBlank()
@@ -1215,6 +1234,161 @@ fun CreateStoryDialog(
                         .testTag("story_text_input")
                 )
 
+                // ANGEL AI Story Assistant (Opt-in only, never auto-publishes)
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showAiAssistantPanel = !showAiAssistantPanel }
+                                .testTag("story_ai_assistant_toggle"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.AutoAwesome,
+                                    contentDescription = "ANGEL AI Story Assistant",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = "ANGEL AI Story Assistant",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "Optional caption, emoji & greeting ideas",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Text(
+                                text = if (showAiAssistantPanel) "Hide" else "Open",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+
+                        if (showAiAssistantPanel) {
+                            val occasions = listOf("Everyday", "Birthday", "Christmas", "Poetry", "Celebration")
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                occasions.forEach { occ ->
+                                    FilterChip(
+                                        selected = aiOccasionHint == occ,
+                                        onClick = { aiOccasionHint = occ },
+                                        label = { Text(occ, style = MaterialTheme.typography.labelSmall) }
+                                    )
+                                }
+                            }
+                            Button(
+                                onClick = {
+                                    isAiGenerating = true
+                                    aiError = null
+                                    scope.launch {
+                                        val activeBase64 = if (isVideoMode) videoThumb else photos.getOrNull(previewPhotoIndex)
+                                        val activeBitmap = activeBase64?.let { MediaUtils.decodeBase64BitmapAsync(it) }
+                                        storyAiRepo.suggestStoryCaptions(
+                                            photoBitmap = activeBitmap,
+                                            occasionHint = aiOccasionHint,
+                                            currentDraft = text
+                                        ).onSuccess { res ->
+                                            aiSuggestions = res
+                                        }.onFailure { err ->
+                                            aiError = err.localizedMessage ?: "ANGEL AI couldn't generate suggestions right now."
+                                        }
+                                        isAiGenerating = false
+                                    }
+                                },
+                                enabled = !isAiGenerating,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("story_ai_generate_button")
+                            ) {
+                                if (isAiGenerating) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Creating ideas...")
+                                } else {
+                                    Icon(Icons.Default.AutoAwesome, null, Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(if (!isVideoMode && photos.isNotEmpty()) "Analyze Photo & Suggest Captions" else "Suggest Story Captions")
+                                }
+                            }
+                            Text(
+                                text = "Privacy: ANGEL AI analyzes only general mood, objects, or lighting when you tap above — never identifies people or auto-posts.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            aiError?.let { err ->
+                                Text(err, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                            }
+                            aiSuggestions?.let { result ->
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    result.captions.forEach { idea ->
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = MaterialTheme.colorScheme.surface,
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { text = idea.take(1200) }
+                                        ) {
+                                            Text(
+                                                text = "$idea  (Tap to use)",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                modifier = Modifier.padding(10.dp)
+                                            )
+                                        }
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        AssistChip(
+                                            onClick = { text = (text.trim() + " " + result.emojiRow).trim().take(1200) },
+                                            label = { Text("Add ${result.emojiRow}") }
+                                        )
+                                        if (!isVideoMode && result.stickerIdea.isNotBlank()) {
+                                            AssistChip(
+                                                onClick = {
+                                                    if (result.stickerIdea !in selectedStickers) {
+                                                        selectedStickers.add(result.stickerIdea.take(30))
+                                                    }
+                                                },
+                                                label = { Text("+ ${result.stickerIdea}") }
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = "Placement tip: ${result.styleTip}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Text("Who can see this story?", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -1224,7 +1398,7 @@ fun CreateStoryDialog(
                         selected = visibility == "PUBLIC",
                         onClick = { visibility = "PUBLIC" },
                         leadingIcon = { Icon(Icons.Default.Public, null, Modifier.size(16.dp)) },
-                        label = { Text("Public") }
+                        label = { Text("Everyone") }
                     )
                     FilterChip(
                         selected = visibility == "FOLLOWERS",
@@ -1238,6 +1412,44 @@ fun CreateStoryDialog(
                         leadingIcon = { Icon(Icons.Default.Star, null, Modifier.size(16.dp), tint = EmeraldSuccess) },
                         label = { Text("Close Friends ($closeFriendsCount)") }
                     )
+                }
+
+                if (visibility != "CLOSE_FRIENDS") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = hideFromInput,
+                            onValueChange = { hideFromInput = it.take(40) },
+                            label = { Text("Hide story from (@username or ID)") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = {
+                                val cleaned = hideFromInput.trim().removePrefix("@")
+                                if (cleaned.isNotEmpty() && hiddenFromIds.none { it.equals(cleaned, ignoreCase = true) }) {
+                                    hiddenFromIds.add(cleaned)
+                                    hideFromInput = ""
+                                }
+                            }
+                        ) { Text("Hide") }
+                    }
+                    if (hiddenFromIds.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            hiddenFromIds.toList().forEach { uid ->
+                                AssistChip(
+                                    onClick = { hiddenFromIds.remove(uid) },
+                                    label = { Text("Hidden: $uid ✕", style = MaterialTheme.typography.labelSmall) }
+                                )
+                            }
+                        }
+                    }
                 }
 
                 Row(
@@ -1263,6 +1475,8 @@ fun CreateStoryDialog(
 
                 Button(
                     onClick = {
+                        if (isPublishing) return@Button
+                        isPublishing = true
                         val (safeStart, safeEnd) = clampStoryTrim(trimStart, trimEnd, maxTrimCeiling.toLong())
                         val primaryData = if (isVideoMode) videoThumb else photos.firstOrNull()
                         val extras = if (isVideoMode) emptyList() else photos.drop(1)
@@ -1290,13 +1504,14 @@ fun CreateStoryDialog(
                                 subtitleText = if (isVideoMode) subtitleText.trim() else "",
                                 bgTheme = bgTheme,
                                 visibility = visibility,
+                                hiddenFromUserIds = hiddenFromIds.toList(),
                                 isHighlight = isHighlight,
                                 highlightTitle = highlightTitle
                             )
                         )
                         onDismiss()
                     },
-                    enabled = canPublish,
+                    enabled = canPublish && !isPublishing,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)
@@ -1434,9 +1649,11 @@ fun StoryViewerDialog(
         goNextSlideOrUser()
     }
 
-    // Flush pending reaction batch when switching slide or closing viewer
+    // Flush pending reaction batch strictly once when switching slide or closing viewer
     DisposableEffect(story.id) {
         onDispose {
+            flushJob?.cancel()
+            flushJob = null
             val snapshot = pendingFlushCounts.toMap()
             pendingFlushCounts.clear()
             if (snapshot.isNotEmpty()) {
@@ -1527,6 +1744,7 @@ fun StoryViewerDialog(
                         factory = { ctx ->
                             VideoView(ctx).apply {
                                 setVideoURI(videoPlayUri)
+                                setOnErrorListener { _, _, _ -> true }
                                 setOnPreparedListener { mp ->
                                     mp.isLooping = true
                                     if (story.musicVideoId.isNotBlank()) mp.setVolume(0.25f, 0.25f)
@@ -1867,15 +2085,47 @@ fun StoryViewerDialog(
                                 if (story.viewerIds.isEmpty()) {
                                     item { Text("No views yet.", color = PureWhite.copy(alpha = 0.7f), style = MaterialTheme.typography.bodySmall) }
                                 } else {
-                                    items(story.viewerIds) { vid ->
+                                    items(story.viewerIds.distinct()) { vid ->
                                         val w = writersById[vid]
                                         val combined = formatReactionSummaryReadable(story.reactionsByUser[vid])
                                             .ifBlank { story.reactions[vid].orEmpty() }
                                         Row(
-                                            modifier = Modifier.fillMaxWidth(),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 2.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
-                                            Text(w?.displayName ?: "Writer", color = PureWhite, style = MaterialTheme.typography.bodySmall)
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                WriterAvatar(
+                                                    displayName = w?.displayName ?: "Writer",
+                                                    avatarKey = w?.avatarKey ?: "quill_navy",
+                                                    avatarData = w?.avatarData,
+                                                    sizeDp = 28
+                                                )
+                                                Column {
+                                                    Text(
+                                                        text = w?.displayName ?: "Writer",
+                                                        color = PureWhite,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        fontWeight = FontWeight.Medium,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    if (!w?.username.isNullOrBlank()) {
+                                                        Text(
+                                                            text = "@${w?.username}",
+                                                            color = PureWhite.copy(alpha = 0.65f),
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            maxLines = 1
+                                                        )
+                                                    }
+                                                }
+                                            }
                                             if (combined.isNotBlank()) {
                                                 Text(combined, color = LavenderSoft, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                                             }

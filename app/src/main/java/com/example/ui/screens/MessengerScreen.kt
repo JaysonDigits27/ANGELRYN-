@@ -107,11 +107,16 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.example.R
 import com.example.data.Book
 import com.example.data.CollaborativePoem
 import com.example.data.Conversation
@@ -264,7 +269,8 @@ fun MessagesScreen(
     onDeleteAngelAiThread: (AngelAiThread) -> Unit = {},
     onHideAngelAiFromInbox: () -> Unit = {},
     onRefreshAngelAiHistory: () -> Unit = {},
-    onAngelAiCopyFeedback: (String) -> Unit = {}
+    onAngelAiCopyFeedback: (String) -> Unit = {},
+    angelAiGroupTypingConvId: String? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -829,10 +835,11 @@ fun MessagesScreen(
                 }
 
                 items(displayedMessages, key = { it.id }) { msg ->
-                    val isMine = msg.senderId == currentUserId
-                    val senderProfile = writersById[msg.senderId]
-                    val senderUsername = msg.senderUsername.ifBlank { senderProfile?.username.orEmpty() }
-                    val senderDisplay = liveConv.memberDisplayName(msg.senderId, writersById, msg.senderName)
+                    val isAiMsg = msg.isAiAssistant || msg.senderUsername == "angel_ai"
+                    val isMine = !isAiMsg && msg.senderId == currentUserId
+                    val senderProfile = if (isAiMsg) null else writersById[msg.senderId]
+                    val senderUsername = if (isAiMsg) "angel_ai" else msg.senderUsername.ifBlank { senderProfile?.username.orEmpty() }
+                    val senderDisplay = if (isAiMsg) ANGEL_AI_DISPLAY_NAME else liveConv.memberDisplayName(msg.senderId, writersById, msg.senderName)
                     val seenAvatarUids = remember(latestSeenMsgByUser, msg.id) {
                         latestSeenMsgByUser.filterValues { it == msg.id }.keys.toList()
                     }
@@ -843,7 +850,7 @@ fun MessagesScreen(
                     val isVoicePlaying = playingAudioId == msg.id
 
                     val openSenderPreview: () -> Unit = {
-                        if (msg.senderId.isNotBlank()) {
+                        if (!isAiMsg && msg.senderId.isNotBlank()) {
                             profilePreviewUser = senderProfile ?: UserProfile(
                                 userId = msg.senderId,
                                 displayName = senderDisplay,
@@ -865,15 +872,24 @@ fun MessagesScreen(
                             if (!isMine) {
                                 Box(
                                     modifier = Modifier
-                                        .clickable(enabled = msg.senderId.isNotBlank()) { openSenderPreview() }
+                                        .clickable(enabled = !isAiMsg && msg.senderId.isNotBlank()) { openSenderPreview() }
                                 ) {
-                                    WriterAvatar(
-                                        displayName = senderDisplay,
-                                        avatarKey = msg.senderAvatarKey.ifBlank { senderProfile?.avatarKey ?: "quill_navy" },
-                                        avatarData = msg.senderAvatarData ?: senderProfile?.avatarData,
-                                        sizeDp = 32,
-                                        isOnline = senderProfile?.isCurrentlyOnline() == true
-                                    )
+                                    if (isAiMsg) {
+                                        Image(
+                                            painter = painterResource(id = R.drawable.img_angel_ai_avatar_1797681702419),
+                                            contentDescription = ANGEL_AI_DISPLAY_NAME,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.size(32.dp).clip(CircleShape)
+                                        )
+                                    } else {
+                                        WriterAvatar(
+                                            displayName = senderDisplay,
+                                            avatarKey = msg.senderAvatarKey.ifBlank { senderProfile?.avatarKey ?: "quill_navy" },
+                                            avatarData = msg.senderAvatarData ?: senderProfile?.avatarData,
+                                            sizeDp = 32,
+                                            isOnline = senderProfile?.isCurrentlyOnline() == true
+                                        )
+                                    }
                                 }
                                 Spacer(Modifier.width(8.dp))
                             }
@@ -882,16 +898,36 @@ fun MessagesScreen(
                                 horizontalAlignment = if (isMine) Alignment.End else Alignment.Start
                             ) {
                                 if (!isMine) {
-                                    Text(
-                                        text = senderDisplay,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = LavenderAccent,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                                         modifier = Modifier
                                             .padding(horizontal = 4.dp, vertical = 2.dp)
-                                            .clickable(enabled = msg.senderId.isNotBlank()) { openSenderPreview() }
-                                    )
+                                            .clickable(enabled = !isAiMsg && msg.senderId.isNotBlank()) { openSenderPreview() }
+                                    ) {
+                                        Text(
+                                            text = senderDisplay,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isAiMsg) MaterialTheme.colorScheme.primary else LavenderAccent,
+                                            fontWeight = if (isAiMsg) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (isAiMsg) {
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = LavenderAccent.copy(alpha = 0.22f)
+                                            ) {
+                                                Text(
+                                                    text = "AI",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = LavenderAccent,
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
 
                                 Surface(
@@ -1124,8 +1160,23 @@ fun MessagesScreen(
                                             !(msg.messageType == "VIDEO" && msg.text.startsWith("🎬 Sent a video")) &&
                                             !(msg.messageType == "DOCUMENT" && msg.text.startsWith("📎 "))
                                         ) {
+                                            val mentionTint = if (isMine) LiteraryGold else LavenderAccent
+                                            val styledMsg = remember(msg.text, mentionTint) {
+                                                buildAnnotatedString {
+                                                    val regex = Regex("""(?i)(@angel[\s_]*ai\b|@[A-Za-z0-9_]+)""")
+                                                    var last = 0
+                                                    regex.findAll(msg.text).forEach { m ->
+                                                        append(msg.text.substring(last, m.range.first))
+                                                        withStyle(SpanStyle(color = mentionTint, fontWeight = FontWeight.Bold)) {
+                                                            append(m.value)
+                                                        }
+                                                        last = m.range.last + 1
+                                                    }
+                                                    if (last < msg.text.length) append(msg.text.substring(last))
+                                                }
+                                            }
                                             Text(
-                                                text = msg.text,
+                                                text = styledMsg,
                                                 color = if (isMine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                                                 style = MaterialTheme.typography.bodyMedium
                                             )
@@ -1511,6 +1562,155 @@ fun MessagesScreen(
                     }
                 }
 
+                // ANGEL AI typing status inside group chat when tagged with @Angel AI
+                if (isGroup && angelAiGroupTypingConvId == liveConv.id) {
+                    Surface(
+                        color = LavenderAccent.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.img_angel_ai_avatar_1797681702419),
+                                contentDescription = ANGEL_AI_DISPLAY_NAME,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.size(20.dp).clip(CircleShape)
+                            )
+                            Text(
+                                text = "ANGEL AI is replying...",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = LavenderAccent
+                            )
+                        }
+                    }
+                }
+
+                // Inline @ Mention Autocomplete Popup in Group Chats (@Angel AI + Friends)
+                val activeMentionMatch = remember(draft, isGroup) {
+                    if (!isGroup) null
+                    else Regex("""(?:^|\s)@([A-Za-z0-9_ ]*)$""").find(draft)
+                }
+                if (isGroup && activeMentionMatch != null) {
+                    val query = activeMentionMatch.groupValues[1].trim().lowercase()
+                    val showAngelOption = query.isEmpty() ||
+                        "angel ai".contains(query) ||
+                        "angelai".contains(query) ||
+                        query.startsWith("an") ||
+                        query == "ai"
+                    val matchingMembers = remember(liveConv.participantIds, writersById, currentUserId, query) {
+                        liveConv.participantIds
+                            .filter { it != currentUserId }
+                            .distinct()
+                            .map { uid ->
+                                val w = writersById[uid] ?: UserProfile(
+                                    userId = uid,
+                                    displayName = liveConv.participantNames[uid] ?: "Writer",
+                                    username = "writer"
+                                )
+                                val shortName = liveConv.memberDisplayName(uid, writersById, w.displayName)
+                                w to shortName
+                            }
+                            .filter { (w, shortName) ->
+                                query.isEmpty() ||
+                                    shortName.lowercase().contains(query) ||
+                                    w.displayName.lowercase().contains(query) ||
+                                    w.username.lowercase().contains(query)
+                            }
+                            .take(5)
+                    }
+                    if (showAngelOption || matchingMembers.isNotEmpty()) {
+                        val replaceTrailingMention: (String) -> Unit = { insertion ->
+                            val startIdx = activeMentionMatch.value.indexOf('@')
+                                .let { if (it >= 0) activeMentionMatch.range.first + it else draft.length }
+                            draft = draft.substring(0, startIdx) + insertion
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            tonalElevation = 6.dp,
+                            shadowElevation = 4.dp,
+                            border = BorderStroke(1.dp, LavenderAccent.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                                .testTag("group_mention_popup")
+                        ) {
+                            Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                                if (showAngelOption) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .minimumInteractiveComponentSize()
+                                            .clickable { replaceTrailingMention("@Angel AI ") }
+                                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                                            .testTag("group_mention_angel_ai"),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Image(
+                                            painter = painterResource(id = R.drawable.img_angel_ai_avatar_1797681702419),
+                                            contentDescription = ANGEL_AI_DISPLAY_NAME,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.size(34.dp).clip(CircleShape)
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Text("@Angel AI", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                                Surface(shape = RoundedCornerShape(6.dp), color = LavenderAccent.copy(alpha = 0.22f)) {
+                                                    Text(
+                                                        "AI",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = LavenderAccent,
+                                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                    )
+                                                }
+                                            }
+                                            Text(
+                                                "Tag for help inside this group chat",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                                matchingMembers.forEach { (w, shortName) ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .minimumInteractiveComponentSize()
+                                            .clickable {
+                                                replaceTrailingMention("@${w.username} ")
+                                                if (mentionedUsers.none { it.userId == w.userId }) mentionedUsers.add(w)
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        WriterAvatar(
+                                            displayName = shortName,
+                                            avatarKey = w.avatarKey,
+                                            avatarData = w.avatarData,
+                                            sizeDp = 32,
+                                            isOnline = w.isCurrentlyOnline()
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(shortName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text("@${w.username}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Compose Input Row
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
@@ -1519,7 +1719,12 @@ fun MessagesScreen(
                     OutlinedTextField(
                         value = draft,
                         onValueChange = { draft = it },
-                        placeholder = { Text("Message $threadTitle...") },
+                        placeholder = {
+                            Text(
+                                if (isGroup) "Message or type @Angel AI / @friend..."
+                                else "Message $threadTitle..."
+                            )
+                        },
                         modifier = Modifier.weight(1f).testTag("messenger_draft_input"),
                         maxLines = 3
                     )
@@ -1624,10 +1829,36 @@ fun MessagesScreen(
         if (showMentionPicker && isGroup) {
             AlertDialog(
                 onDismissRequest = { showMentionPicker = false },
-                title = { Text("Mention Group Member") },
+                title = { Text("Mention in Group Chat") },
                 text = {
-                    LazyColumn(modifier = Modifier.heightIn(max = 260.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(liveConv.participantIds.filter { it != currentUserId }, key = { "m_$it" }) { uid ->
+                    LazyColumn(modifier = Modifier.heightIn(max = 280.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        item(key = "m_angel_ai") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(LavenderAccent.copy(alpha = 0.12f))
+                                    .clickable {
+                                        draft = if (draft.isBlank()) "@Angel AI " else "$draft @Angel AI "
+                                        showMentionPicker = false
+                                    }
+                                    .padding(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.img_angel_ai_avatar_1797681702419),
+                                    contentDescription = ANGEL_AI_DISPLAY_NAME,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.size(32.dp).clip(CircleShape)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("@Angel AI", fontWeight = FontWeight.Bold)
+                                    Text("Ask for help in this group", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                        items(liveConv.participantIds.filter { it != currentUserId }.distinct(), key = { "m_$it" }) { uid ->
                             val w = writersById[uid] ?: UserProfile(userId = uid, displayName = liveConv.participantNames[uid] ?: "Writer", username = "writer")
                             Row(
                                 modifier = Modifier.fillMaxWidth().clickable {
@@ -1640,7 +1871,10 @@ fun MessagesScreen(
                                 val shortName = liveConv.memberDisplayName(uid, writersById, w.displayName)
                                 WriterAvatar(displayName = shortName, avatarKey = w.avatarKey, avatarData = w.avatarData, sizeDp = 32)
                                 Spacer(Modifier.width(8.dp))
-                                Text(shortName, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(shortName, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("@${w.username}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                             }
                         }
                     }

@@ -91,6 +91,10 @@ val ACTIVITY_MOOD_PRESETS = listOf(
     "Quote studio mood 🎨" to "Quote studio mood 🎨"
 )
 
+const val PAYMENTS_TEMPORARILY_LOCKED = true
+const val PAYMENTS_LOCKED_MESSAGE =
+    "Payments are temporarily unavailable. ANGELRYN is preparing its official payment system. Please check again later."
+
 enum class PostType(val label: String) {
     POEM("Poem"),
     QUOTE("Quote"),
@@ -111,11 +115,18 @@ enum class ReactionType(val label: String, val emoji: String) {
     HEART("Love", "❤️"),
     INSPIRED("Inspired", "✨"),
     TEARS("Moved", "🥹"),
-    APPLAUSE("Applause", "👏");
+    APPLAUSE("Applause", "👏"),
+    LIKE("Like", "👍"),
+    CARE("Care", "🤗"),
+    HAHA("Haha", "😂"),
+    WOW("Wow", "😮"),
+    SAD("Sad", "😢");
 
     companion object {
         fun fromRaw(raw: String): ReactionType =
             entries.firstOrNull { it.name == raw } ?: HEART
+
+        val feedPickerReactions: List<ReactionType> = listOf(LIKE, HEART, CARE, HAHA, WOW, SAD)
     }
 }
 
@@ -390,6 +401,17 @@ data class Post(
     val sharesCount: Long = 0L,
     val viewsCount: Long = 0L,
     val closeFriendAllowedIds: List<String> = emptyList(),
+    val gameType: String? = null,
+    val gameScore: Long = 0L,
+    val gameBestScore: Long = 0L,
+    val gameLevel: Int = 0,
+    val gameMode: String? = null,
+    val gameOpponentName: String? = null,
+    val gameOpponentScore: Long? = null,
+    val gameRecordedFrames: Int = 0,
+    val gamePreviewGrid: String? = null,
+    val gameVoiceAudio: String? = null,
+    val gameVoiceSec: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -402,6 +424,8 @@ data class Comment(
     val authorId: String = "",
     val authorName: String = "",
     val authorUsername: String = "",
+    val authorAvatarKey: String = "quill_navy",
+    val authorAvatarData: String? = null,
     val parentCommentId: String? = null,
     val body: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null
@@ -427,6 +451,21 @@ data class LikedPost(
     val postId: String = "",
     val reactionType: String = ReactionType.HEART.name,
     @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class PostReaction(
+    @DocumentId val id: String = "",
+    val postId: String = "",
+    val userId: String = "",
+    val userName: String = "",
+    val userUsername: String = "",
+    val userAvatarKey: String = "quill_navy",
+    val userAvatarData: String? = null,
+    val reactionType: String = ReactionType.HEART.name,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
 @Keep
@@ -648,6 +687,7 @@ data class DirectMessage(
     val sharedPostId: String? = null,
     val sharedPostTitle: String? = null,
     val sharedPostExcerpt: String? = null,
+    val isAiAssistant: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

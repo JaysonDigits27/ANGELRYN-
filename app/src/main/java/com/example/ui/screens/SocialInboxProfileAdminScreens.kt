@@ -630,7 +630,40 @@ fun ProfileScreen(
     onOpenAnalytics: () -> Unit = {},
     onOpenMemories: () -> Unit = {},
     onOpenCollections: () -> Unit = {},
-    onUpdateProfileMusic: (videoId: String, title: String, artist: String, startSec: Long) -> Unit = { _, _, _, _ -> }
+    onUpdateProfileMusic: (videoId: String, title: String, artist: String, startSec: Long) -> Unit = { _, _, _, _ -> },
+    onReactionsClick: (Post) -> Unit = {},
+    pyramidConfig: com.example.data.ProfilePyramidConfig = com.example.data.ProfilePyramidConfig(),
+    pyramidMessages: List<com.example.data.ProfilePyramidMessage> = emptyList(),
+    writersById: Map<String, UserProfile> = emptyMap(),
+    friendIds: Set<String> = emptySet(),
+    onOpenFriendProfile: (String) -> Unit = {},
+    onMessageFriend: (UserProfile) -> Unit = {},
+    onUnfriendFromPyramid: (UserProfile) -> Unit = {},
+    onBlockFromPyramid: (UserProfile) -> Unit = {},
+    onSavePyramidConfig: (
+        title: String,
+        motto: String,
+        ownerNote: String,
+        layout: com.example.data.ProfilePyramidLayout,
+        theme: com.example.data.ProfilePyramidTheme,
+        pinnedIds: List<String>,
+        chatEnabled: Boolean
+    ) -> Unit = { _, _, _, _, _, _, _ -> },
+    onSendPyramidMessage: (text: String, replyToName: String) -> Unit = { _, _ -> },
+    onDeletePyramidMessage: (messageId: String) -> Unit = {},
+    impostorGames: List<com.example.data.ImpostorGameRoom> = emptyList(),
+    selectedImpostorGameId: String? = null,
+    impostorMessages: List<com.example.data.ImpostorGameMessage> = emptyList(),
+    isImpostorBusy: Boolean = false,
+    impostorError: String? = null,
+    onSelectImpostorGame: (String?) -> Unit = {},
+    onStartImpostorGame: (List<UserProfile>, String) -> Unit = { _, _ -> },
+    onAcceptImpostorInvite: (com.example.data.ImpostorGameRoom) -> Unit = {},
+    onStartImpostorRound: (com.example.data.ImpostorGameRoom, String) -> Unit = { _, _ -> },
+    onVoteImpostor: (com.example.data.ImpostorGameRoom, String) -> Unit = { _, _ -> },
+    onLeaveImpostorGame: (com.example.data.ImpostorGameRoom) -> Unit = {},
+    onSendImpostorMessage: (com.example.data.ImpostorGameRoom, String) -> Unit = { _, _ -> },
+    onClearImpostorError: () -> Unit = {}
 ) {
     var showAvatarDialog by remember { mutableStateOf(false) }
     var showCoverDialog by remember { mutableStateOf(false) }
@@ -1009,6 +1042,39 @@ fun ProfileScreen(
             }
         }
 
+        // Profile Pyramid Friends Connection (Customizable + Direct Pyramid Chat + Stalk Friends)
+        item {
+            ProfilePyramidConnectionCard(
+                ownerProfile = profile,
+                currentUserId = profile.userId,
+                isOwner = true,
+                config = pyramidConfig,
+                messages = pyramidMessages,
+                writersById = writersById,
+                fallbackFriendIds = friendIds,
+                onOpenFriendProfile = onOpenFriendProfile,
+                onMessageFriend = onMessageFriend,
+                onUnfriend = onUnfriendFromPyramid,
+                onBlockUser = onBlockFromPyramid,
+                onSaveConfig = onSavePyramidConfig,
+                onSendMessage = onSendPyramidMessage,
+                onDeleteMessage = onDeletePyramidMessage,
+                impostorGames = impostorGames,
+                selectedImpostorGameId = selectedImpostorGameId,
+                impostorMessages = impostorMessages,
+                isImpostorBusy = isImpostorBusy,
+                impostorError = impostorError,
+                onSelectImpostorGame = onSelectImpostorGame,
+                onStartImpostorGame = onStartImpostorGame,
+                onAcceptImpostorInvite = onAcceptImpostorInvite,
+                onStartImpostorRound = onStartImpostorRound,
+                onVoteImpostor = onVoteImpostor,
+                onLeaveImpostorGame = onLeaveImpostorGame,
+                onSendImpostorMessage = onSendImpostorMessage,
+                onClearImpostorError = onClearImpostorError
+            )
+        }
+
         // Live Writing Mood & Presence Card
         item {
             Card(
@@ -1186,6 +1252,7 @@ fun ProfileScreen(
                                 onAuthorClick = {},
                                 onCopyText = onCopyFeedback,
                                 onReact = { r -> onReact(p, r) },
+                                onReactionsClick = { onReactionsClick(p) },
                                 onCommentClick = { onCommentClick(p) },
                                 onBookmarkClick = { onBookmarkClick(p) },
                                 onShareClick = { onShareClick(p) },
@@ -2010,7 +2077,29 @@ fun WriterPortfolioDialog(
     onCopyFeedback: () -> Unit = {},
     onWatchReel: () -> Unit = {},
     onBadgeClick: (VerifiedBadgeTier, UserProfile) -> Unit = { _, _ -> },
-    onSendAnonymousWhisper: (UserProfile) -> Unit = {}
+    onSendAnonymousWhisper: (UserProfile) -> Unit = {},
+    onReactionsClick: (Post) -> Unit = {},
+    pyramidConfig: com.example.data.ProfilePyramidConfig = com.example.data.ProfilePyramidConfig(),
+    pyramidMessages: List<com.example.data.ProfilePyramidMessage> = emptyList(),
+    writersById: Map<String, UserProfile> = emptyMap(),
+    onOpenFriendProfile: (String) -> Unit = {},
+    onMessageFriend: (UserProfile) -> Unit = {},
+    onBlockFromPyramid: (UserProfile) -> Unit = {},
+    onSendPyramidMessage: (text: String, replyToName: String) -> Unit = { _, _ -> },
+    onDeletePyramidMessage: (messageId: String) -> Unit = {},
+    impostorGames: List<com.example.data.ImpostorGameRoom> = emptyList(),
+    selectedImpostorGameId: String? = null,
+    impostorMessages: List<com.example.data.ImpostorGameMessage> = emptyList(),
+    isImpostorBusy: Boolean = false,
+    impostorError: String? = null,
+    onSelectImpostorGame: (String?) -> Unit = {},
+    onStartImpostorGame: (List<UserProfile>, String) -> Unit = { _, _ -> },
+    onAcceptImpostorInvite: (com.example.data.ImpostorGameRoom) -> Unit = {},
+    onStartImpostorRound: (com.example.data.ImpostorGameRoom, String) -> Unit = { _, _ -> },
+    onVoteImpostor: (com.example.data.ImpostorGameRoom, String) -> Unit = { _, _ -> },
+    onLeaveImpostorGame: (com.example.data.ImpostorGameRoom) -> Unit = {},
+    onSendImpostorMessage: (com.example.data.ImpostorGameRoom, String) -> Unit = { _, _ -> },
+    onClearImpostorError: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val writerIsOnline = isOnline || writer.isCurrentlyOnline()
@@ -2335,6 +2424,37 @@ fun WriterPortfolioDialog(
                         }
                     }
 
+                    // Visited User's Pyramid Friends Connection (Stalk Friends + Public Pyramid Chat)
+                    item {
+                        ProfilePyramidConnectionCard(
+                            ownerProfile = writer,
+                            currentUserId = currentUserId,
+                            isOwner = currentUserId == writer.userId,
+                            config = pyramidConfig,
+                            messages = pyramidMessages,
+                            writersById = writersById,
+                            fallbackFriendIds = emptySet(),
+                            onOpenFriendProfile = onOpenFriendProfile,
+                            onMessageFriend = onMessageFriend,
+                            onBlockUser = onBlockFromPyramid,
+                            onSendMessage = onSendPyramidMessage,
+                            onDeleteMessage = onDeletePyramidMessage,
+                            impostorGames = impostorGames,
+                            selectedImpostorGameId = selectedImpostorGameId,
+                            impostorMessages = impostorMessages,
+                            isImpostorBusy = isImpostorBusy,
+                            impostorError = impostorError,
+                            onSelectImpostorGame = onSelectImpostorGame,
+                            onStartImpostorGame = onStartImpostorGame,
+                            onAcceptImpostorInvite = onAcceptImpostorInvite,
+                            onStartImpostorRound = onStartImpostorRound,
+                            onVoteImpostor = onVoteImpostor,
+                            onLeaveImpostorGame = onLeaveImpostorGame,
+                            onSendImpostorMessage = onSendImpostorMessage,
+                            onClearImpostorError = onClearImpostorError
+                        )
+                    }
+
                     // Section Tabs
                     item {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2381,6 +2501,7 @@ fun WriterPortfolioDialog(
                                         onFollowAuthor = onToggleFollow,
                                         onCopyText = onCopyFeedback,
                                         onReact = { r -> onReact(p, r) },
+                                        onReactionsClick = { onReactionsClick(p) },
                                         onCommentClick = { onCommentClick(p) },
                                         onBookmarkClick = { onBookmarkClick(p) },
                                         onShareClick = { onSharePost(p) },

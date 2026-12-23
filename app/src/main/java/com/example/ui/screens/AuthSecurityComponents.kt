@@ -78,25 +78,40 @@ fun PinDotsIndicator(
     isError: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    Row(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
-        verticalAlignment = Alignment.CenterVertically
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = DeepNavy.copy(alpha = 0.88f),
+        border = BorderStroke(
+            width = 1.5.dp,
+            color = if (isError) RosePoetry else Color.White.copy(alpha = 0.55f)
+        ),
+        modifier = modifier
     ) {
-        repeat(maxDigits) { index ->
-            val filled = index < filledCount
-            val dotColor = when {
-                isError -> RosePoetry
-                filled -> DeepNavy
-                else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+        Row(
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            repeat(maxDigits) { index ->
+                val filled = index < filledCount
+                val fillColor = when {
+                    isError -> RosePoetry
+                    filled -> Color.White
+                    else -> Color.Transparent
+                }
+                val ringColor = when {
+                    isError -> RosePoetry
+                    filled -> Color.White
+                    else -> Color.White.copy(alpha = 0.78f)
+                }
+                Box(
+                    modifier = Modifier
+                        .size(if (filled) 20.dp else 18.dp)
+                        .clip(CircleShape)
+                        .background(fillColor)
+                        .border(width = 2.5.dp, color = ringColor, shape = CircleShape)
+                )
             }
-            Box(
-                modifier = Modifier
-                    .size(if (filled) 16.dp else 14.dp)
-                    .clip(CircleShape)
-                    .background(if (filled) dotColor else Color.Transparent)
-                    .border(2.dp, dotColor, CircleShape)
-            )
         }
     }
 }

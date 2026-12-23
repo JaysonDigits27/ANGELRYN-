@@ -2,12 +2,21 @@ package com.example.ui.components
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -119,14 +128,21 @@ import com.example.data.AiTaskKind
 import com.example.data.BRAND_IDENTITY
 import com.example.data.Comment
 import com.example.data.DeveloperProfile
+import com.example.data.detectPostLanguage
+import com.example.data.formatPostDateLabel
 import com.example.data.FOUNDER_DISPLAY_CREDIT
 import com.example.data.FOUNDER_NAME
 import com.example.data.FOUNDER_PRIMARY_EMAIL
 import com.example.data.FOUNDER_ROLE
 import com.example.data.FOUNDER_USERNAME
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import com.example.data.Post
+import com.example.data.PostReaction
 import com.example.data.PostType
 import com.example.data.ReactionType
+import com.example.data.UserProfile
 import com.example.data.VerifiedBadgeTier
 import com.example.data.formatMmSs
 import com.example.data.relativeTimeLabel
@@ -532,6 +548,7 @@ fun PostCard(
     onFollowAuthor: (() -> Unit)? = null,
     onCopyText: (() -> Unit)? = null,
     onReact: (ReactionType) -> Unit,
+    onReactionsClick: (() -> Unit)? = null,
     onCommentClick: () -> Unit,
     onBookmarkClick: () -> Unit,
     onShareClick: () -> Unit,
@@ -544,6 +561,7 @@ fun PostCard(
     onWatchReelClick: (() -> Unit)? = null,
     onTranslateClick: (() -> Unit)? = null,
     onSaveToCollectionClick: (() -> Unit)? = null,
+    onPlayBrickGame: ((com.example.games.BrickGameType) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -553,6 +571,15 @@ fun PostCard(
     var showReactionBar by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showEngagementSummary by remember { mutableStateOf(false) }
+    val reactionScale by animateFloatAsState(
+        targetValue = if (userReaction != null) 1.15f else 1.0f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "post_reaction_scale"
+    )
     val isPrivate = post.visibility == "PRIVATE"
 
     Card(
@@ -609,13 +636,28 @@ fun PostCard(
                             )
                         }
                     }
+                    val detectedLang = remember(post.title, post.body) {
+                        detectPostLanguage("${post.title} ${post.body}")
+                    }
                     Text(
-                        text = "@${post.authorUsername} • ${post.category} • ${post.createdAt.relativeTimeLabel()}",
+                        text = "@${post.authorUsername} • ${post.category} • ${formatPostDateLabel(post.createdAt)}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f)
+                    ) {
+                        Text(
+                            text = "${detectedLang.flag} ${detectedLang.label}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                        )
+                    }
                 }
 
                 if (post.authorId != currentUserId && !isFollowingAuthor && onFollowAuthor != null) {
@@ -944,6 +986,18 @@ fun PostCard(
                 }
             }
 
+            val brickGame = remember(post.id, post.gameType, post.category, post.title, post.body) {
+                com.example.ui.screens.resolvePostBrickGame(post)
+            }
+            if (brickGame != null && onPlayBrickGame != null) {
+                Spacer(modifier = Modifier.height(12.dp))
+                com.example.ui.screens.BrickFeedResultCard(
+                    post = post,
+                    gameType = brickGame,
+                    onPlayGame = onPlayBrickGame
+                )
+            }
+
             if (decodedImage != null) {
                 Spacer(modifier = Modifier.height(12.dp))
                 Box(
@@ -995,7 +1049,7 @@ fun PostCard(
                                 .padding(10.dp)
                         ) {
                             Text(
-                                text = "▶ REEL • ${post.videoDurationSec.formatMmSs()}",
+                                text = if (post.videoDurationSec > 0L) "▶ REEL • ${post.videoDurationSec.formatMmSs()}" else "▶ REEL",
                                 color = PureWhite,
                                 style = MaterialTheme.typography.labelMedium,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -1027,7 +1081,7 @@ fun PostCard(
                                     style = MaterialTheme.typography.titleSmall
                                 )
                                 Text(
-                                    text = "Duration ${post.videoDurationSec.formatMmSs()} • Tap to watch in Reels",
+                                    text = if (post.videoDurationSec > 0L) "Duration ${post.videoDurationSec.formatMmSs()} • Tap to watch in Reels" else "Tap to watch video",
                                     color = Color(0xFFD5C9FF),
                                     style = MaterialTheme.typography.bodySmall
                                 )
@@ -1080,23 +1134,58 @@ fun PostCard(
                 }
             }
 
-            if (showReactionBar) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    tonalElevation = 2.dp
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 6.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+            AnimatedVisibility(
+                visible = showReactionBar,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
+            ) {
+                Column(modifier = Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        tonalElevation = 3.dp,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
                     ) {
-                        ReactionType.entries.forEach { r ->
+                        Row(
+                            modifier = Modifier
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            ReactionType.feedPickerReactions.forEach { r ->
+                                val isSelected = userReaction == r.name
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                                    border = if (isSelected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clickable {
+                                            onReact(r)
+                                            showReactionBar = false
+                                        }
+                                        .testTag("reaction_pick_${r.name}_${post.id}")
+                                ) {
+                                    Text(
+                                        text = "${r.emoji} ${r.label}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(ReactionType.INSPIRED, ReactionType.TEARS, ReactionType.APPLAUSE).forEach { r ->
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surface,
+                                color = if (userReaction == r.name) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
                                     .clickable {
@@ -1107,7 +1196,7 @@ fun PostCard(
                                 Text(
                                     text = "${r.emoji} ${r.label}",
                                     style = MaterialTheme.typography.labelSmall,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
                                 )
                             }
                         }
@@ -1115,7 +1204,58 @@ fun PostCard(
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            val displayReactionCount = if (post.likesCount == 0L && userReaction != null) 1L else post.likesCount
+            val hasEngagement = displayReactionCount > 0L || post.commentsCount > 0L || post.sharesCount > 0L || post.viewsCount > 0L
+            if (hasEngagement) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .padding(top = 6.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            if (displayReactionCount > 0L && onReactionsClick != null) {
+                                onReactionsClick()
+                            } else {
+                                showEngagementSummary = true
+                            }
+                        }
+                        .padding(horizontal = 4.dp, vertical = 4.dp)
+                        .testTag("post_engagement_summary_${post.id}"),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val activeEmoji = userReaction?.let { ReactionType.fromRaw(it).emoji } ?: "❤️"
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text(
+                            text = if (displayReactionCount > 0L) {
+                                "$activeEmoji $displayReactionCount like${if (displayReactionCount == 1L) "" else "s"} / reaction${if (displayReactionCount == 1L) "" else "s"}"
+                            } else {
+                                "🤍 0 reactions"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (displayReactionCount > 0L) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (displayReactionCount > 0L && onReactionsClick != null) {
+                            Text(
+                                text = "• See who",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    if (post.viewsCount > 0L) {
+                        Text(
+                            text = "${post.viewsCount} view${if (post.viewsCount == 1L) "" else "s"}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
             Spacer(modifier = Modifier.height(2.dp))
 
@@ -1132,21 +1272,39 @@ fun PostCard(
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .clickable { onReact(activeReaction ?: ReactionType.HEART) }
+                            .testTag("post_react_button_${post.id}")
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = if (activeReaction != null) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                                contentDescription = "Like post",
-                                tint = if (activeReaction != null) RosePoetry else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
+                            if (activeReaction != null) {
+                                Text(
+                                    text = activeReaction.emoji,
+                                    fontSize = 16.sp,
+                                    modifier = Modifier.graphicsLayer {
+                                        scaleX = reactionScale
+                                        scaleY = reactionScale
+                                    }
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.FavoriteBorder,
+                                    contentDescription = "React to post",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = if (activeReaction != null) "${activeReaction.emoji} ${post.likesCount}" else "${post.likesCount}",
+                                text = buildString {
+                                    append(activeReaction?.label ?: "Like")
+                                    if (displayReactionCount > 0L) {
+                                        append(" • $displayReactionCount")
+                                    }
+                                },
                                 style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (displayReactionCount > 0L) FontWeight.SemiBold else FontWeight.Medium,
                                 color = if (activeReaction != null) RosePoetry else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -1157,6 +1315,7 @@ fun PostCard(
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .clickable { showReactionBar = !showReactionBar }
+                            .testTag("post_reaction_picker_toggle_${post.id}")
                     ) {
                         Text(
                             text = if (showReactionBar) "Close" else "Mood+",
@@ -1165,6 +1324,36 @@ fun PostCard(
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp)
                         )
                     }
+                }
+
+                if (showEngagementSummary) {
+                    AlertDialog(
+                        onDismissRequest = { showEngagementSummary = false },
+                        title = { Text("Post Activity", style = MaterialTheme.typography.titleLarge) },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = "Real recorded totals for this post:",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text("Reactions: ${post.likesCount}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                Text("Comments: ${post.commentsCount}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                Text("Reposts & Shares: ${post.sharesCount}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                Text("Views: ${post.viewsCount}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                if (activeReaction != null) {
+                                    Text(
+                                        text = "Your reaction: ${activeReaction.emoji} ${activeReaction.label}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(onClick = { showEngagementSummary = false }) { Text("Close") }
+                        }
+                    )
                 }
 
                 Surface(
@@ -1289,23 +1478,251 @@ fun PostCard(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+fun PostReactionsBottomSheet(
+    post: Post,
+    reactions: List<PostReaction>,
+    writersById: Map<String, UserProfile> = emptyMap(),
+    onDismiss: () -> Unit,
+    onUserClick: (String) -> Unit
+) {
+    var selectedFilter by remember { mutableStateOf("ALL") }
+    val groupedCounts = remember(reactions) {
+        reactions.groupingBy { ReactionType.fromRaw(it.reactionType).name }
+            .eachCount()
+            .entries
+            .sortedByDescending { it.value }
+    }
+    val filtered = remember(reactions, selectedFilter) {
+        if (selectedFilter == "ALL") reactions
+        else reactions.filter { ReactionType.fromRaw(it.reactionType).name == selectedFilter }
+    }
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Reactions",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "${post.likesCount.coerceAtLeast(reactions.size.toLong())} total reaction${if (post.likesCount == 1L && reactions.size <= 1) "" else "s"} • Tap a name to visit profile",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Default.Close, contentDescription = "Close reactions")
+                }
+            }
+
+            if (groupedCounts.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = selectedFilter == "ALL",
+                        onClick = { selectedFilter = "ALL" },
+                        label = { Text("All (${reactions.size})") },
+                        modifier = Modifier.testTag("reaction_filter_ALL")
+                    )
+                    groupedCounts.forEach { (typeKey, count) ->
+                        val rt = ReactionType.fromRaw(typeKey)
+                        FilterChip(
+                            selected = selectedFilter == typeKey,
+                            onClick = { selectedFilter = typeKey },
+                            label = { Text("${rt.emoji} $count") },
+                            modifier = Modifier.testTag("reaction_filter_$typeKey")
+                        )
+                    }
+                }
+            }
+
+            if (filtered.isEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = if (post.likesCount > 0L) {
+                            "Earlier reactions were counted before reaction profiles were enabled. New reactions will appear right here with clickable accounts."
+                        } else {
+                            "No reactions yet on this post."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp)
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(filtered, key = { "rx_${it.userId.ifBlank { it.id }}" }) { item ->
+                        val profile = writersById[item.userId]
+                        val displayName = profile?.displayName?.ifBlank { item.userName } ?: item.userName.ifBlank { "Writer" }
+                        val username = profile?.username?.ifBlank { item.userUsername } ?: item.userUsername.ifBlank { "writer" }
+                        val rt = ReactionType.fromRaw(item.reactionType)
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = item.userId.isNotBlank()) {
+                                    onDismiss()
+                                    onUserClick(item.userId)
+                                }
+                                .testTag("reaction_user_row_${item.userId}")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Box {
+                                    WriterAvatar(
+                                        displayName = displayName,
+                                        avatarKey = item.userAvatarKey.ifBlank { profile?.avatarKey ?: "quill_navy" },
+                                        avatarData = item.userAvatarData ?: profile?.avatarData,
+                                        sizeDp = 42
+                                    )
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.surface,
+                                        shadowElevation = 2.dp,
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .size(20.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(rt.emoji, fontSize = 11.sp)
+                                        }
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = displayName,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "@$username • ${rt.label}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Text(
+                                    text = "View",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if (post.likesCount > reactions.size.toLong() && reactions.isNotEmpty()) {
+                Text(
+                    text = "Showing ${reactions.size} of ${post.likesCount} reactions (older likes don't store profiles).",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
 fun CommentsBottomSheet(
     post: Post,
     comments: List<Comment>,
     highlightedCommentId: String? = null,
+    writersById: Map<String, UserProfile> = emptyMap(),
+    currentUserId: String = "",
+    onAuthorClick: (String) -> Unit = {},
+    onDeleteComment: ((Comment) -> Unit)? = null,
     onDismiss: () -> Unit,
-    onSendComment: (String, String?) -> Unit
+    onSendComment: (String, String?, String?) -> Unit
 ) {
     var draft by remember { mutableStateOf("") }
     var replyingTo by remember { mutableStateOf<Comment?>(null) }
+    var replyingRootId by remember { mutableStateOf<String?>(null) }
+    val expandedThreadIds = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
     val listState = rememberLazyListState()
 
-    LaunchedEffect(highlightedCommentId, comments.size) {
-        if (!highlightedCommentId.isNullOrBlank() && comments.isNotEmpty()) {
-            val idx = comments.indexOfFirst { it.id == highlightedCommentId }
-            if (idx >= 0) {
-                listState.animateScrollToItem(idx)
+    val rootComments = remember(comments) {
+        val allIds = comments.map { it.id }.toSet()
+        comments
+            .filter { it.parentCommentId.isNullOrBlank() || it.parentCommentId !in allIds }
+            .distinctBy { it.id }
+            .sortedBy { it.createdAt?.seconds ?: Long.MAX_VALUE }
+    }
+    val repliesByRoot = remember(comments, rootComments) {
+        val rootSet = rootComments.map { it.id }.toSet()
+        val parentMap = comments.associate { it.id to it.parentCommentId }
+        fun findRoot(comment: Comment): String {
+            var cur: String? = comment.parentCommentId
+            var guard = 0
+            while (!cur.isNullOrBlank() && guard < 10) {
+                if (cur in rootSet) return cur
+                cur = parentMap[cur]
+                guard++
             }
+            return comment.parentCommentId.orEmpty()
+        }
+        comments
+            .filter { it.id !in rootSet && !it.parentCommentId.isNullOrBlank() }
+            .distinctBy { it.id }
+            .groupBy { findRoot(it) }
+            .mapValues { (_, list) -> list.sortedBy { it.createdAt?.seconds ?: Long.MAX_VALUE } }
+    }
+
+    LaunchedEffect(highlightedCommentId, rootComments.size, repliesByRoot.size) {
+        if (!highlightedCommentId.isNullOrBlank() && rootComments.isNotEmpty()) {
+            val rootIdx = rootComments.indexOfFirst { root ->
+                root.id == highlightedCommentId ||
+                    repliesByRoot[root.id].orEmpty().any { it.id == highlightedCommentId }
+            }
+            if (rootIdx >= 0) {
+                val targetRoot = rootComments[rootIdx]
+                expandedThreadIds[targetRoot.id] = true
+                listState.animateScrollToItem(rootIdx)
+            }
+        }
+    }
+
+    fun startReply(comment: Comment, rootId: String) {
+        replyingTo = comment
+        replyingRootId = rootId
+        val firstTag = "@${comment.authorName.substringBefore(' ').ifBlank { comment.authorUsername }} "
+        if (!draft.startsWith("@")) {
+            draft = firstTag
         }
     }
 
@@ -1316,69 +1733,128 @@ fun CommentsBottomSheet(
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 24.dp)
         ) {
-            Text(
-                text = "Reflections on ${post.title.ifBlank { "this piece" }}",
-                style = MaterialTheme.typography.titleLarge
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Comments (${comments.size})",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Tap any profile to visit • Tap Reply to chat in a thread",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Default.Close, contentDescription = "Close comments")
+                }
+            }
             Spacer(modifier = Modifier.height(10.dp))
 
-            if (comments.isEmpty()) {
+            if (rootComments.isEmpty()) {
                 Text(
                     text = "Be the first reader to leave a thoughtful reflection.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 20.dp)
+                    modifier = Modifier.padding(vertical = 24.dp)
                 )
             } else {
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 320.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        .heightIn(max = 390.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    items(comments, key = { it.id }) { comment ->
-                        val isReply = !comment.parentCommentId.isNullOrBlank()
-                        val isHighlighted = !highlightedCommentId.isNullOrBlank() && comment.id == highlightedCommentId
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = if (isReply) 24.dp else 0.dp),
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (isHighlighted) {
-                                LavenderAccent.copy(alpha = 0.22f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant
-                            },
-                            border = if (isHighlighted) BorderStroke(1.5.dp, LavenderAccent) else null
-                        ) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                if (isHighlighted) {
-                                    Text(
-                                        text = "★ Highlighted comment",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = LavenderAccent,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Spacer(Modifier.height(2.dp))
-                                }
+                    items(rootComments, key = { it.id }) { root ->
+                        val threadReplies = repliesByRoot[root.id].orEmpty()
+                        val showAllReplies = expandedThreadIds[root.id] == true || threadReplies.size <= 2
+                        val visibleReplies = if (showAllReplies) threadReplies else threadReplies.takeLast(2)
+                        val hiddenCount = (threadReplies.size - visibleReplies.size).coerceAtLeast(0)
+
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            ThreadedCommentItem(
+                                comment = root,
+                                isReply = false,
+                                isHighlighted = !highlightedCommentId.isNullOrBlank() && root.id == highlightedCommentId,
+                                writerProfile = writersById[root.authorId],
+                                canDelete = onDeleteComment != null && (root.authorId == currentUserId || post.authorId == currentUserId),
+                                onProfileClick = {
+                                    if (root.authorId.isNotBlank()) {
+                                        onDismiss()
+                                        onAuthorClick(root.authorId)
+                                    }
+                                },
+                                onReplyClick = { startReply(root, root.id) },
+                                onDeleteClick = { onDeleteComment?.invoke(root) }
+                            )
+
+                            if (threadReplies.isNotEmpty()) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 20.dp)
                                 ) {
-                                    Text(
-                                        text = "${comment.authorName} • ${comment.createdAt.relativeTimeLabel()}",
-                                        style = MaterialTheme.typography.labelLarge
+                                    // Subtle vertical thread connector line
+                                    Box(
+                                        modifier = Modifier
+                                            .width(2.dp)
+                                            .heightIn(min = 28.dp)
+                                            .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.28f))
                                     )
-                                    TextButton(onClick = { replyingTo = comment }) {
-                                        Text("Reply", style = MaterialTheme.typography.labelMedium)
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        if (hiddenCount > 0) {
+                                            Text(
+                                                text = "View $hiddenCount earlier repl${if (hiddenCount == 1) "y" else "ies"}",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .clickable { expandedThreadIds[root.id] = true }
+                                                    .padding(vertical = 4.dp)
+                                            )
+                                        }
+                                        visibleReplies.forEach { reply ->
+                                            ThreadedCommentItem(
+                                                comment = reply,
+                                                isReply = true,
+                                                isHighlighted = !highlightedCommentId.isNullOrBlank() && reply.id == highlightedCommentId,
+                                                writerProfile = writersById[reply.authorId],
+                                                canDelete = onDeleteComment != null && (reply.authorId == currentUserId || post.authorId == currentUserId),
+                                                onProfileClick = {
+                                                    if (reply.authorId.isNotBlank()) {
+                                                        onDismiss()
+                                                        onAuthorClick(reply.authorId)
+                                                    }
+                                                },
+                                                onReplyClick = { startReply(reply, root.id) },
+                                                onDeleteClick = { onDeleteComment?.invoke(reply) }
+                                            )
+                                        }
+                                        if (threadReplies.size > 2 && showAllReplies) {
+                                            Text(
+                                                text = "Hide earlier replies",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier
+                                                    .clickable { expandedThreadIds[root.id] = false }
+                                                    .padding(vertical = 2.dp)
+                                            )
+                                        }
                                     }
                                 }
-                                Text(
-                                    text = comment.body,
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
                             }
                         }
                     }
@@ -1387,10 +1863,35 @@ fun CommentsBottomSheet(
 
             Spacer(modifier = Modifier.height(10.dp))
             replyingTo?.let { target ->
-                AssistChip(
-                    onClick = { replyingTo = null },
-                    label = { Text("Replying to ${target.authorName} (tap to cancel)") }
-                )
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Replying to ${target.authorName}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        IconButton(
+                            onClick = {
+                                replyingTo = null
+                                replyingRootId = null
+                            },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = "Cancel reply", modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
                 Spacer(modifier = Modifier.height(6.dp))
             }
 
@@ -1401,22 +1902,160 @@ fun CommentsBottomSheet(
                 OutlinedTextField(
                     value = draft,
                     onValueChange = { draft = it },
-                    placeholder = { Text("Write a kind reflection...") },
-                    modifier = Modifier.weight(1f),
+                    placeholder = {
+                        Text(
+                            if (replyingTo != null) "Write a reply to ${replyingTo?.authorName}..."
+                            else "Write a comment..."
+                        )
+                    },
+                    shape = RoundedCornerShape(22.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("comment_draft_input"),
                     maxLines = 3
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 IconButton(
                     onClick = {
-                        if (draft.trim().isNotEmpty()) {
-                            onSendComment(draft, replyingTo?.id)
+                        val trimmed = draft.trim()
+                        if (trimmed.isNotEmpty()) {
+                            val targetParentId = replyingRootId ?: replyingTo?.id
+                            onSendComment(trimmed, targetParentId, replyingTo?.authorId)
                             draft = ""
                             replyingTo = null
+                            replyingRootId = null
                         }
                     },
-                    modifier = Modifier.minimumInteractiveComponentSize()
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("comment_send_button")
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Post comment")
+                    Icon(
+                        Icons.AutoMirrored.Filled.Send,
+                        contentDescription = "Post comment",
+                        tint = if (draft.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThreadedCommentItem(
+    comment: Comment,
+    isReply: Boolean,
+    isHighlighted: Boolean,
+    writerProfile: UserProfile?,
+    canDelete: Boolean,
+    onProfileClick: () -> Unit,
+    onReplyClick: () -> Unit,
+    onDeleteClick: () -> Unit
+) {
+    val displayName = writerProfile?.displayName?.ifBlank { comment.authorName } ?: comment.authorName.ifBlank { "Reader" }
+    val avatarKey = comment.authorAvatarKey.ifBlank { writerProfile?.avatarKey ?: "quill_navy" }
+    val avatarData = writerProfile?.avatarData ?: comment.authorAvatarData
+    val mentionColor = MaterialTheme.colorScheme.primary
+
+    val formattedBody = remember(comment.body, mentionColor) {
+        buildAnnotatedString {
+            val regex = Regex("""(@[A-Za-z0-9_]+)""")
+            var lastIdx = 0
+            regex.findAll(comment.body).forEach { match ->
+                append(comment.body.substring(lastIdx, match.range.first))
+                withStyle(SpanStyle(color = mentionColor, fontWeight = FontWeight.SemiBold)) {
+                    append(match.value)
+                }
+                lastIdx = match.range.last + 1
+            }
+            if (lastIdx < comment.body.length) {
+                append(comment.body.substring(lastIdx))
+            }
+        }
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .padding(top = 2.dp)
+                .clickable { onProfileClick() }
+        ) {
+            WriterAvatar(
+                displayName = displayName,
+                avatarKey = avatarKey,
+                avatarData = avatarData,
+                sizeDp = if (isReply) 28 else 36
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = if (isHighlighted) {
+                    LavenderAccent.copy(alpha = 0.22f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (isReply) 0.72f else 0.92f)
+                },
+                border = if (isHighlighted) BorderStroke(1.5.dp, LavenderAccent) else null
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    if (isHighlighted) {
+                        Text(
+                            text = "★ Highlighted comment",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = LavenderAccent,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Text(
+                        text = displayName,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.clickable { onProfileClick() }
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = formattedBody,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.padding(start = 8.dp, top = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = comment.createdAt.relativeTimeLabel(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "Reply",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clickable { onReplyClick() }
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                        .testTag("comment_reply_${comment.id}")
+                )
+                if (canDelete) {
+                    Text(
+                        text = "Delete",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clickable { onDeleteClick() }
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                    )
                 }
             }
         }
@@ -1912,8 +2551,86 @@ fun PostComposerSheet(
                 Switch(checked = aiAssisted, onCheckedChange = { aiAssisted = it })
             }
 
+            var showFeedPreview by remember { mutableStateOf(false) }
+            if (body.trim().isNotEmpty()) {
+                OutlinedButton(
+                    onClick = { showFeedPreview = !showFeedPreview },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("composer_preview_toggle_button")
+                ) {
+                    Text(if (showFeedPreview) "Hide Feed Preview" else "Preview in News Feed")
+                }
+                if (showFeedPreview) {
+                    val previewBitmap = MediaUtils.rememberBase64Bitmap(pickedMediaData)
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth().testTag("composer_feed_preview_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${postType.label} • $category",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = if (visibility == "PRIVATE") "Only Me" else "Public",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (title.isNotBlank()) {
+                                Text(
+                                    text = title,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Text(
+                                text = body,
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 8,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (previewBitmap != null) {
+                                Image(
+                                    bitmap = previewBitmap.asImageBitmap(),
+                                    contentDescription = "Preview image",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(160.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                )
+                            }
+                            if (hashtagsInput.isNotBlank()) {
+                                Text(
+                                    text = hashtagsInput,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            var isSubmitting by remember { mutableStateOf(false) }
             Button(
                 onClick = {
+                    if (isSubmitting) return@Button
+                    isSubmitting = true
                     val tags = hashtagsInput.split(Regex("[,\\s]+")).filter { it.isNotBlank() }
                     val finalDuration = if (pickedMediaType == "VIDEO") {
                         pickedVideoDurationSec.coerceIn(1L, 3600L)
@@ -1937,14 +2654,14 @@ fun PostComposerSheet(
                         visibility
                     )
                 },
-                enabled = body.trim().isNotEmpty() && !isProcessingMedia,
+                enabled = body.trim().isNotEmpty() && !isProcessingMedia && !isSubmitting,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp)
                     .testTag("publish_post_button"),
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
             ) {
-                Text("Publish ${postType.label}")
+                Text(if (isSubmitting) "Publishing..." else "Publish ${postType.label}")
             }
         }
     }

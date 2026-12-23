@@ -18,11 +18,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -80,6 +82,11 @@ import com.example.data.LiveGiftType
 import com.example.data.LiveRoom
 import com.example.data.LiveRoomStatus
 import com.example.data.LiveRoomType
+import com.example.data.PyramidChatMessage
+import com.example.data.PyramidCheerGift
+import com.example.data.PyramidJoinRequest
+import com.example.data.PyramidRoom
+import com.example.data.PyramidSeat
 import com.example.data.UiState
 import com.example.data.UserProfile
 import com.example.data.formatMmSs
@@ -119,15 +126,68 @@ fun LiveBattleScreen(
     onSendChat: (String, String) -> Unit,
     onAdjustViewerCount: (LiveRoom, Long) -> Unit,
     onAuthorClick: (String) -> Unit,
-    onRetry: () -> Unit = {}
+    onRetry: () -> Unit = {},
+    // --- 12-Seat Voice Pyramid ("Tatsulok") Competition ---
+    pyramidRoomsState: UiState<List<PyramidRoom>> = UiState.Success(emptyList()),
+    selectedPyramidRoomId: String? = null,
+    pyramidSeats: List<PyramidSeat> = emptyList(),
+    pyramidMessages: List<PyramidChatMessage> = emptyList(),
+    onSelectPyramidRoom: (String?) -> Unit = {},
+    onCreatePyramidRoom: (title: String, category: String, roundDurationSec: Long) -> Unit = { _, _, _ -> },
+    onTakePyramidSeat: (roomId: String, seatNumber: Int, previousSeatNumber: Int?) -> Unit = { _, _, _ -> },
+    onLeavePyramidSeat: (roomId: String, seatNumber: Int) -> Unit = { _, _ -> },
+    onUpdatePyramidMicState: (roomId: String, seatNumber: Int, muted: Boolean, speaking: Boolean) -> Unit = { _, _, _, _ -> },
+    onPublishPyramidVoiceClip: (roomId: String, seatNumber: Int, audioBase64: String, durationSec: Long) -> Unit = { _, _, _, _ -> },
+    onCheerPyramidSeat: (PyramidRoom, PyramidSeat, PyramidCheerGift) -> Unit = { _, _, _ -> },
+    onFinishPyramidRound: (PyramidRoom, List<PyramidSeat>) -> Unit = { _, _ -> },
+    onStartNextPyramidRound: (PyramidRoom, List<PyramidSeat>) -> Unit = { _, _ -> },
+    onSendPyramidChat: (String, String) -> Unit = { _, _ -> },
+    onAdjustPyramidViewerCount: (String, Long) -> Unit = { _, _ -> },
+    pyramidJoinRequests: List<PyramidJoinRequest> = emptyList(),
+    pyramidInviteCandidates: List<UserProfile> = emptyList(),
+    onSubmitPyramidJoinRequest: (roomId: String, preferredSeatNumber: Long) -> Unit = { _, _ -> },
+    onRespondPyramidJoinRequest: (roomId: String, request: PyramidJoinRequest, approved: Boolean, seats: List<PyramidSeat>) -> Unit = { _, _, _, _ -> },
+    onInviteFriendToPyramid: (PyramidRoom, UserProfile) -> Unit = { _, _ -> },
+    onEndPyramidRoom: (String) -> Unit = {},
+    onSetPyramidHostActive: (String, Boolean) -> Unit = { _, _ -> },
+    onDeletePyramidRoom: (String) -> Unit = {}
 ) {
     val rooms = (roomsState as? UiState.Success)?.data ?: emptyList()
     val activeRoom = remember(rooms, selectedRoomId) {
         selectedRoomId?.let { id -> rooms.firstOrNull { it.id == id } }
     }
+    val pyrRooms = (pyramidRoomsState as? UiState.Success)?.data.orEmpty()
+    val activePyramidRoom = remember(pyrRooms, selectedPyramidRoomId) {
+        selectedPyramidRoomId?.let { id -> pyrRooms.firstOrNull { it.id == id } }
+    }
 
-    if (activeRoom != null) {
-        ActiveLiveStageView(
+    when {
+        activePyramidRoom != null -> ActivePyramidStageView(
+            room = activePyramidRoom,
+            currentUserId = currentUserId,
+            seats = pyramidSeats,
+            messages = pyramidMessages,
+            writersById = writersById,
+            joinRequests = pyramidJoinRequests,
+            friends = pyramidInviteCandidates,
+            onBack = { onSelectPyramidRoom(null) },
+            onTakeSeat = { seatNum, prev -> onTakePyramidSeat(activePyramidRoom.id, seatNum, prev) },
+            onLeaveSeat = { seatNum -> onLeavePyramidSeat(activePyramidRoom.id, seatNum) },
+            onUpdateMicState = { seatNum, muted, speaking -> onUpdatePyramidMicState(activePyramidRoom.id, seatNum, muted, speaking) },
+            onPublishVoiceClip = { seatNum, b64, dur -> onPublishPyramidVoiceClip(activePyramidRoom.id, seatNum, b64, dur) },
+            onCheerSeat = { seat, gift -> onCheerPyramidSeat(activePyramidRoom, seat, gift) },
+            onFinishRound = { onFinishPyramidRound(activePyramidRoom, pyramidSeats) },
+            onStartNextRound = { onStartNextPyramidRound(activePyramidRoom, pyramidSeats) },
+            onSendChat = { text -> onSendPyramidChat(activePyramidRoom.id, text) },
+            onAdjustViewerCount = { delta -> onAdjustPyramidViewerCount(activePyramidRoom.id, delta) },
+            onAuthorClick = onAuthorClick,
+            onSubmitJoinRequest = { seatNo -> onSubmitPyramidJoinRequest(activePyramidRoom.id, seatNo) },
+            onRespondJoinRequest = { req, ok -> onRespondPyramidJoinRequest(activePyramidRoom.id, req, ok, pyramidSeats) },
+            onInviteFriend = { friend -> onInviteFriendToPyramid(activePyramidRoom, friend) },
+            onEndRoom = { onEndPyramidRoom(activePyramidRoom.id) },
+            onSetHostActive = { active -> onSetPyramidHostActive(activePyramidRoom.id, active) }
+        )
+        activeRoom != null -> ActiveLiveStageView(
             room = activeRoom,
             currentUserId = currentUserId,
             messages = roomMessages,
@@ -143,13 +203,18 @@ fun LiveBattleScreen(
             onAdjustViewerCount = { delta -> onAdjustViewerCount(activeRoom, delta) },
             onAuthorClick = onAuthorClick
         )
-    } else {
-        LiveArenaLobbyView(
+        else -> LiveArenaLobbyView(
+            currentUserId = currentUserId,
             roomsState = roomsState,
+            pyramidRoomsState = pyramidRoomsState,
             categories = categories,
             writersById = writersById,
             onEnterRoom = { room -> onSelectRoom(room.id) },
+            onEnterPyramidRoom = { room -> onSelectPyramidRoom(room.id) },
             onCreateRoom = onCreateRoom,
+            onCreatePyramidRoom = onCreatePyramidRoom,
+            onEndPyramidRoom = onEndPyramidRoom,
+            onDeletePyramidRoom = onDeletePyramidRoom,
             onRetry = onRetry
         )
     }
@@ -157,22 +222,50 @@ fun LiveBattleScreen(
 
 @Composable
 private fun LiveArenaLobbyView(
+    currentUserId: String = "",
     roomsState: UiState<List<LiveRoom>>,
+    pyramidRoomsState: UiState<List<PyramidRoom>> = UiState.Success(emptyList()),
     categories: List<String>,
     writersById: Map<String, UserProfile>,
     onEnterRoom: (LiveRoom) -> Unit,
+    onEnterPyramidRoom: (PyramidRoom) -> Unit = {},
     onCreateRoom: (String, String, LiveRoomType, String, Long) -> Unit,
+    onCreatePyramidRoom: (String, String, Long) -> Unit = { _, _, _ -> },
+    onEndPyramidRoom: (String) -> Unit = {},
+    onDeletePyramidRoom: (String) -> Unit = {},
     onRetry: () -> Unit = {}
 ) {
     var filter by remember { mutableStateOf("All Stages") }
     var showCreateDialog by remember { mutableStateOf(false) }
+    var showCreatePyramidDialog by remember { mutableStateOf(false) }
     var presetRoomType by remember { mutableStateOf(LiveRoomType.PK_BATTLE) }
+
+    if (showCreatePyramidDialog) {
+        CreatePyramidRoomDialog(
+            categories = categories,
+            onDismiss = { showCreatePyramidDialog = false },
+            onCreate = { title, cat, dur ->
+                showCreatePyramidDialog = false
+                onCreatePyramidRoom(title, cat, dur)
+            }
+        )
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        item {
+            PyramidLobbySection(
+                roomsState = pyramidRoomsState,
+                currentUserId = currentUserId,
+                onEnterRoom = onEnterPyramidRoom,
+                onOpenCreate = { showCreatePyramidDialog = true },
+                onEndRoom = { room -> onEndPyramidRoom(room.id) },
+                onDeleteRoom = { room -> onDeletePyramidRoom(room.id) }
+            )
+        }
         item {
             Card(
                 shape = RoundedCornerShape(22.dp),
@@ -534,12 +627,20 @@ private fun ActiveLiveStageView(
     else (room.hostScore.toFloat() / totalPoints.toFloat()).coerceIn(0.12f, 0.88f)
     val animatedRatio by animateFloatAsState(targetValue = rawRatio, label = "pk_bar_ratio")
 
+    val chatListState = rememberLazyListState()
+    LaunchedEffect(messages.size) {
+        if (messages.isNotEmpty()) {
+            runCatching { chatListState.animateScrollToItem(messages.lastIndex) }
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(listOf(Color(0xFF0A1226), Color(0xFF1A163A), Color(0xFF0B1020)))
             )
+            .imePadding()
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -883,6 +984,7 @@ private fun ActiveLiveStageView(
 
         // Live Audience Chat Feed
         LazyColumn(
+            state = chatListState,
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),

@@ -893,4 +893,79 @@ class AngelAiChatRepository(
             }
         }
     }.flowOn(Dispatchers.IO)
+
+    suspend fun generateGroupHelpReply(
+        groupName: String,
+        recentMessages: List<DirectMessage>,
+        requesterName: String,
+        userQuestion: String,
+        config: AngelAiConfig
+    ): Result<String> = withContext(Dispatchers.IO) {
+        if (!config.isAvailableForChat()) {
+            return@withContext Result.failure(
+                IllegalStateException(config.availabilityNotice.ifBlank { "ANGEL AI is currently unavailable." })
+            )
+        }
+        val cleanQuestion = stripAngelAiMention(userQuestion)
+            .ifBlank { userQuestion.trim() }
+            .take(1500)
+        val contextLines = recentMessages
+            .filter { it.text.isNotBlank() && it.messageType != "SYSTEM" }
+            .takeLast(8)
+            .joinToString("\n") { msg ->
+                val who = if (msg.isAiAssistant) "ANGEL AI" else msg.senderName.ifBlank { "Member" }
+                "$who: ${msg.text.replace("\n", " ").take(200)}"
+            }
+        val systemPrompt = buildString {
+            append(config.effectiveSystemInstruction())
+            append("\n\nYou were explicitly tagged with @Angel AI inside a Messenger group chat")
+            if (groupName.isNotBlank()) append(" named \"$groupName\"")
+            append(". Reply directly, warmly, and concisely (1–4 sentences unless more detail is asked).")
+            append(" Match the user's language (Tagalog, Taglish, English, or Ilocano).")
+            append(" Address $requesterName naturally and help the group.")
+            append(" Never invent fake facts or claim actions you cannot perform.")
+        }
+        val prompt = buildString {
+            if (contextLines.isNotBlank()) {
+                append("Recent group messages:\n")
+                append(contextLines)
+                append("\n\n")
+            }
+            append("$requesterName tagged you and asked: $cleanQuestion")
+        }
+        try {
+            val primary = buildModel(CHAT_PRIMARY_MODEL, ThinkingLevel.LOW, systemPrompt, 512)
+            val replyText = try {
+                withTimeout(CHAT_PRIMARY_TIMEOUT_MS) {
+                    primary.generateContent(prompt).text.orEmpty().trim()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!isTransientAiFailure(e) && e !is TimeoutCancellationException) throw e
+                val fallback = buildModel(CHAT_FALLBACK_MODEL, ThinkingLevel.MINIMAL, systemPrompt, 512)
+                withTimeout(CHAT_FALLBACK_TIMEOUT_MS) {
+                    fallback.generateContent(prompt).text.orEmpty().trim()
+                }
+            }
+            if (replyText.isBlank()) {
+                Result.failure(IllegalStateException("ANGEL AI returned an empty response."))
+            } else {
+                Result.success(replyText.take(2800))
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(Exception(friendlyAngelAiErrorMessage(e), e))
+        }
+    }
 }
+
+private val ANGEL_AI_MENTION_REGEX = Regex("""(?i)(^|\s)@angel[\s_]*ai\b""")
+
+fun mentionsAngelAi(text: String): Boolean =
+    text.isNotBlank() && ANGEL_AI_MENTION_REGEX.containsMatchIn(text)
+
+fun stripAngelAiMention(text: String): String =
+    ANGEL_AI_MENTION_REGEX.replace(text, " ").trim().replace(Regex("\\s+"), " ")
+

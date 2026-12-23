@@ -68,6 +68,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -157,6 +158,11 @@ fun ProfileSettingsScreen(
     currentEmail: String = "",
     onSignOutWithOption: ((saveAccount: Boolean) -> Unit)? = null,
     onSwitchAccountTo: ((targetUid: String?, saveCurrentAccount: Boolean) -> Unit)? = null,
+    isPanelStaff: Boolean = false,
+    myRecoveryInquiries: List<com.example.data.AccountRecoveryInquiry> = emptyList(),
+    onOpenStaffDesk: () -> Unit = {},
+    onDeactivateAccount: (isDeleteRequest: Boolean, reason: String) -> Unit = { _, _ -> },
+    onSubmitRecoveryInquiry: (inquiryType: String, details: String, proofNote: String) -> Unit = { _, _, _ -> },
     onSignOut: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -168,6 +174,7 @@ fun ProfileSettingsScreen(
     var showSwitchDialog by remember { mutableStateOf(false) }
     var isSwitchFlow by remember { mutableStateOf(false) }
     var showSecurityDialog by remember { mutableStateOf(false) }
+    var selectedSettingsCategory by remember { mutableStateOf("All") }
     var savedAccounts by remember { mutableStateOf(com.example.auth.SavedAccountsStore.loadAll(context)) }
     var activeSecurityMethod by remember(securityMethodRaw) {
         mutableStateOf(com.example.auth.SecurityMethod.fromRaw(securityMethodRaw))
@@ -208,139 +215,196 @@ fun ProfileSettingsScreen(
             }
         }
 
-        // Personal Details & Bio Editing (moved cleanly into Settings)
         item {
-            Card(
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column(modifier = Modifier.padding(vertical = 6.dp, horizontal = 14.dp)) {
-                    SettingsMenuRow(
-                        icon = Icons.Default.Edit,
-                        tint = MaterialTheme.colorScheme.primary,
-                        title = "Edit Profile & Bio Details",
-                        subtitle = "Display name, nickname, @username, bio, location, gender & privacy",
-                        testTag = "settings_edit_profile_button",
-                        onClick = { showEditDetailsDialog = true }
-                    )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
-                    SettingsMenuRow(
-                        icon = Icons.Default.Cake,
-                        tint = RosePoetry,
-                        title = "Birthday & Privacy",
-                        subtitle = if (profile.hasBirthdaySet()) {
-                            val yearStatus = if (profile.showBirthYear) "year visible" else "year private"
-                            "Saved: ${profile.birthdayDisplayLabel()} ($yearStatus)"
-                        } else {
-                            "Add your birthday for celebration greetings (year stays private)"
-                        },
-                        testTag = "settings_birthday_button",
-                        onClick = { showBirthdayDialog = true }
-                    )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
-                    Row(
+                listOf("All", "Account", "Privacy", "Notifications", "Appearance", "Security").forEach { label ->
+                    val isSelected = selectedSettingsCategory == label
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+                        ),
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                            .minimumInteractiveComponentSize()
+                            .clickable { selectedSettingsCategory = label }
+                            .testTag("settings_category_${label.lowercase()}")
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Default.Celebration, contentDescription = null, tint = LiteraryGold, modifier = Modifier.size(22.dp))
-                            Spacer(Modifier.width(12.dp))
-                            Column {
-                                Text("Seasonal & Holiday Animations", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    "Christmas, New Year, Valentine's, PH holidays & birthdays",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        Switch(
-                            checked = seasonalAnimationsEnabled,
-                            onCheckedChange = onToggleSeasonalAnimations,
-                            modifier = Modifier.testTag("toggle_seasonal_animations")
-                        )
-                    }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Default.NotificationsActive, contentDescription = null, tint = EmeraldSuccess, modifier = Modifier.size(22.dp))
-                            Spacer(Modifier.width(12.dp))
-                            Column {
-                                Text("Birthday & Holiday Alerts", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    "Once-a-day local greeting (battery-friendly)",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        Switch(
-                            checked = celebrationAlertsEnabled,
-                            onCheckedChange = { enable ->
-                                if (enable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                    !CelebrationNotifier.hasNotificationPermission(context)
-                                ) {
-                                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                } else {
-                                    onToggleCelebrationAlerts(enable)
-                                }
-                            },
-                            modifier = Modifier.testTag("toggle_celebration_alerts")
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                            color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                         )
                     }
                 }
             }
         }
 
-        // Account & Security + Saved Accounts
-        item {
-            AccountAndSecuritySettingsCard(
-                profile = profile,
-                securityMethod = activeSecurityMethod,
-                savedAccounts = savedAccounts,
-                isCurrentAccountSaved = savedAccounts.any { it.userId == profile.userId },
-                onSaveCurrentAccount = {
-                    val uid = profile.userId.ifBlank { return@AccountAndSecuritySettingsCard }
-                    com.example.auth.SavedAccountsStore.save(
-                        context,
-                        com.example.auth.SavedAccountEntry(
-                            userId = uid,
-                            displayName = profile.displayName.ifBlank { "ANGELRYN Poet" },
-                            username = profile.username.ifBlank { "poet" },
-                            email = currentEmail,
-                            avatarKey = profile.avatarKey,
-                            avatarData = profile.avatarData,
-                            securityMethod = activeSecurityMethod.name
-                        )
-                    )
-                    savedAccounts = com.example.auth.SavedAccountsStore.loadAll(context)
-                },
-                onRemoveSavedAccount = { targetUid ->
-                    com.example.auth.SavedAccountsStore.remove(context, targetUid)
-                    savedAccounts = com.example.auth.SavedAccountsStore.loadAll(context)
-                },
-                onOpenSecuritySetup = { showSecurityDialog = true },
-                onOpenSwitchAccount = {
-                    savedAccounts = com.example.auth.SavedAccountsStore.loadAll(context)
-                    showSwitchDialog = true
+        // Personal Details, Privacy, Appearance & Notification Controls
+        val showProfileCard = selectedSettingsCategory in listOf("All", "Account", "Privacy", "Appearance", "Notifications")
+        if (showProfileCard) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                ) {
+                    Column(modifier = Modifier.padding(vertical = 6.dp, horizontal = 14.dp)) {
+                        if (selectedSettingsCategory in listOf("All", "Account")) {
+                            SettingsMenuRow(
+                                icon = Icons.Default.Edit,
+                                tint = MaterialTheme.colorScheme.primary,
+                                title = "Edit Profile & Bio Details",
+                                subtitle = "Display name, nickname, @username, bio, location, gender & privacy",
+                                testTag = "settings_edit_profile_button",
+                                onClick = { showEditDetailsDialog = true }
+                            )
+                        }
+                        if (selectedSettingsCategory in listOf("All", "Privacy")) {
+                            if (selectedSettingsCategory == "All") {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+                            }
+                            SettingsMenuRow(
+                                icon = Icons.Default.Cake,
+                                tint = RosePoetry,
+                                title = "Birthday & Privacy",
+                                subtitle = if (profile.hasBirthdaySet()) {
+                                    val yearStatus = if (profile.showBirthYear) "year visible" else "year private"
+                                    "Saved: ${profile.birthdayDisplayLabel()} ($yearStatus)"
+                                } else {
+                                    "Add your birthday for celebration greetings (year stays private)"
+                                },
+                                testTag = "settings_birthday_button",
+                                onClick = { showBirthdayDialog = true }
+                            )
+                        }
+                        if (selectedSettingsCategory in listOf("All", "Appearance")) {
+                            if (selectedSettingsCategory == "All") {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Default.Celebration, contentDescription = null, tint = LiteraryGold, modifier = Modifier.size(22.dp))
+                                    Spacer(Modifier.width(12.dp))
+                                    Column {
+                                        Text("Seasonal & Holiday Animations", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            "Christmas, New Year, Valentine's, PH holidays & birthdays",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Switch(
+                                    checked = seasonalAnimationsEnabled,
+                                    onCheckedChange = onToggleSeasonalAnimations,
+                                    modifier = Modifier.testTag("toggle_seasonal_animations")
+                                )
+                            }
+                        }
+                        if (selectedSettingsCategory in listOf("All", "Notifications")) {
+                            if (selectedSettingsCategory == "All") {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Default.NotificationsActive, contentDescription = null, tint = EmeraldSuccess, modifier = Modifier.size(22.dp))
+                                    Spacer(Modifier.width(12.dp))
+                                    Column {
+                                        Text("Birthday & Holiday Alerts", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            "Once-a-day local greeting (battery-friendly)",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Switch(
+                                    checked = celebrationAlertsEnabled,
+                                    onCheckedChange = { enable ->
+                                        if (enable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                            !CelebrationNotifier.hasNotificationPermission(context)
+                                        ) {
+                                            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        } else {
+                                            onToggleCelebrationAlerts(enable)
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("toggle_celebration_alerts")
+                                )
+                            }
+                        }
+                    }
                 }
-            )
+            }
+        }
+
+        // Account & Security + Saved Accounts
+        if (selectedSettingsCategory in listOf("All", "Account", "Security")) {
+            item {
+                AccountAndSecuritySettingsCard(
+                    profile = profile,
+                    securityMethod = activeSecurityMethod,
+                    savedAccounts = savedAccounts,
+                    isCurrentAccountSaved = savedAccounts.any { it.userId == profile.userId },
+                    myRecoveryInquiries = myRecoveryInquiries,
+                    onSaveCurrentAccount = {
+                        val uid = profile.userId.ifBlank { return@AccountAndSecuritySettingsCard }
+                        val existingLock = savedAccounts.firstOrNull { it.userId == uid }?.requireLockOnLogin ?: false
+                        com.example.auth.SavedAccountsStore.save(
+                            context,
+                            com.example.auth.SavedAccountEntry(
+                                userId = uid,
+                                displayName = profile.displayName.ifBlank { "ANGELRYN Poet" },
+                                username = profile.username.ifBlank { "poet" },
+                                email = currentEmail,
+                                avatarKey = profile.avatarKey,
+                                avatarData = profile.avatarData,
+                                securityMethod = activeSecurityMethod.name,
+                                requireLockOnLogin = existingLock
+                            )
+                        )
+                        savedAccounts = com.example.auth.SavedAccountsStore.loadAll(context)
+                    },
+                    onRemoveSavedAccount = { targetUid ->
+                        com.example.auth.SavedAccountsStore.remove(context, targetUid)
+                        savedAccounts = com.example.auth.SavedAccountsStore.loadAll(context)
+                    },
+                    onOpenSecuritySetup = { showSecurityDialog = true },
+                    onOpenSwitchAccount = {
+                        savedAccounts = com.example.auth.SavedAccountsStore.loadAll(context)
+                        showSwitchDialog = true
+                    },
+                    onDeactivateAccount = onDeactivateAccount,
+                    onSubmitRecoveryInquiry = onSubmitRecoveryInquiry
+                )
+            }
         }
 
         // Founder Account Info & Need Help (Support handled via Angel + Founder)
@@ -424,6 +488,35 @@ fun ProfileSettingsScreen(
                     }
                 }
             }
+        } else if (isPanelStaff) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = LavenderAccent.copy(alpha = 0.16f),
+                    border = BorderStroke(1.2.dp, LavenderAccent),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenStaffDesk() }
+                        .testTag("open_staff_desk_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.SupportAgent, contentDescription = null, tint = LavenderAccent, modifier = Modifier.size(24.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("ANGELRYN Staff Desk", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = "Limited Access: User Inquiries, Verification & Read-Only Analytics",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                    }
+                }
+            }
         }
 
         // Community, Writing & Tools
@@ -462,10 +555,13 @@ fun ProfileSettingsScreen(
                             VerifiedBadgeTier.BLUE -> if (profile.anonymousRevealUnlocked) "Verified & NGL Perks" else "NGL Identity Perks (₱49)"
                             VerifiedBadgeTier.NONE -> if (isBlueBadgeEligible) "Get Blue Verified Badge (₱49)" else "Verification & NGL Perks"
                         },
-                        subtitle = if (profile.badgeTier() == VerifiedBadgeTier.NONE && !isBlueBadgeEligible) {
-                            "Blue Badge locked until recognized • NGL Reveal (₱49) available"
-                        } else {
-                            "Check verification status or submit GCash / StaPay proof"
+                        subtitle = when {
+                            com.example.data.PAYMENTS_TEMPORARILY_LOCKED ->
+                                "Payments temporarily unavailable — view existing badge & request status"
+                            profile.badgeTier() == VerifiedBadgeTier.NONE && !isBlueBadgeEligible ->
+                                "Blue Badge locked until recognized • NGL Reveal (₱49) available"
+                            else ->
+                                "Check verification status or view request history"
                         },
                         testTag = "profile_verification_button",
                         onClick = onOpenVerificationCenter

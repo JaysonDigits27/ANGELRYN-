@@ -210,6 +210,23 @@ fun FounderControlPanelScreen(
     angelAiErrors: List<AngelAiErrorLog> = emptyList(),
     onSaveAngelAiConfig: (AngelAiConfig) -> Unit = {},
     onClearAngelAiErrors: () -> Unit = {},
+    cyberSecurityEvents: List<com.example.data.CyberSecurityEvent> = emptyList(),
+    cyberBlackBoxEntries: List<com.example.data.CyberBlackBoxEntry> = emptyList(),
+    cyberCommandHistory: List<com.example.data.CyberCommandLogEntry> = emptyList(),
+    cyberDiagnosticReport: com.example.data.CyberDiagnosticReport? = null,
+    cyberDiagnosticRunning: Boolean = false,
+    onRunShadowDiagnostics: () -> Unit = {},
+    onReviewShadowEvent: (eventId: String, newStatus: String, note: String) -> Unit = { _, _, _ -> },
+    onLogShadowEvent: (title: String, eventType: String, service: String, risk: com.example.data.CyberRiskLevel, reason: String, targetUserRef: String, simulated: Boolean) -> Unit = { _, _, _, _, _, _, _ -> },
+    onRecordShadowCommand: (action: String, target: String, result: String, simulated: Boolean) -> Unit = { _, _, _, _ -> },
+    panelStaffMembers: List<com.example.data.PanelStaffMember> = emptyList(),
+    recoveryInquiries: List<com.example.data.AccountRecoveryInquiry> = emptyList(),
+    currentStaffName: String = FOUNDER_NAME,
+    onInviteStaff: (UserProfile) -> Unit = {},
+    onRemoveStaff: (String) -> Unit = {},
+    onStaffReplyInquiry: (inquiryId: String, staffName: String, reply: String, escalate: Boolean) -> Unit = { _, _, _, _ -> },
+    onFounderRestoreAccount: (com.example.data.AccountRecoveryInquiry, String) -> Unit = { _, _ -> },
+    onFounderCloseInquiry: (String, String) -> Unit = { _, _ -> },
     onBack: () -> Unit
 ) {
     BackHandler {
@@ -358,7 +375,12 @@ fun FounderControlPanelScreen(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                val pendingRecoveryCount = remember(recoveryInquiries) {
+                    recoveryInquiries.count { it.status == "OPEN" || it.status == "VERIFIED_FOR_FOUNDER" }
+                }
                 val tabs = listOf(
+                    "ShadowCyber" to "Shadow Cyber",
+                    "StaffRecovery" to if (pendingRecoveryCount > 0) "Staff & Recovery ($pendingRecoveryCount)" else "Staff & Recovery",
                     "HelpInbox" to if (openHelpCount > 0) "Tutulungan ($openHelpCount)" else "Help Inbox",
                     "Analytics" to "Analytics",
                     "AngelAI" to if (angelAiErrors.isNotEmpty()) "ANGEL AI (${angelAiErrors.size})" else "ANGEL AI",
@@ -442,6 +464,42 @@ fun FounderControlPanelScreen(
         }
 
         when (section) {
+            "ShadowCyber" -> {
+                item {
+                    ShadowCyberCommandSection(
+                        users = users,
+                        posts = posts,
+                        books = books,
+                        reports = reports,
+                        angelAiErrors = angelAiErrors,
+                        securityEvents = cyberSecurityEvents,
+                        blackBoxEntries = cyberBlackBoxEntries,
+                        commandHistory = cyberCommandHistory,
+                        diagnosticReport = cyberDiagnosticReport,
+                        diagnosticRunning = cyberDiagnosticRunning,
+                        onRunDiagnostics = onRunShadowDiagnostics,
+                        onReviewEvent = onReviewShadowEvent,
+                        onLogFlaggedEvent = onLogShadowEvent,
+                        onRecordCommand = onRecordShadowCommand
+                    )
+                }
+            }
+            "StaffRecovery" -> {
+                item {
+                    FounderStaffAndRecoverySection(
+                        isFounder = true,
+                        currentStaffName = currentStaffName,
+                        allUsers = users,
+                        staffMembers = panelStaffMembers,
+                        inquiries = recoveryInquiries,
+                        onInviteStaff = onInviteStaff,
+                        onRemoveStaff = onRemoveStaff,
+                        onStaffReply = onStaffReplyInquiry,
+                        onFounderRestore = onFounderRestoreAccount,
+                        onFounderClose = onFounderCloseInquiry
+                    )
+                }
+            }
             "HelpInbox" -> {
                 val activeTicket = helpTickets.firstOrNull { it.id == selectedHelpTicketId }
                 if (activeTicket != null) {
@@ -1662,6 +1720,42 @@ fun FounderControlPanelScreen(
             }
 
             "Payments" -> {
+                if (com.example.data.PAYMENTS_TEMPORARILY_LOCKED) {
+                    item {
+                        Card(
+                            shape = RoundedCornerShape(18.dp),
+                            colors = CardDefaults.cardColors(containerColor = LiteraryGold.copy(alpha = 0.16f)),
+                            border = BorderStroke(1.2.dp, LiteraryGold),
+                            modifier = Modifier.testTag("founder_payment_status_card")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.Lock, contentDescription = null, tint = DeepNavy)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = "Payment Integration Status: Temporarily Locked",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = DeepNavy
+                                    )
+                                }
+                                Text(
+                                    text = com.example.data.PAYMENTS_LOCKED_MESSAGE,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = DeepNavy
+                                )
+                                Text(
+                                    text = "Checkout, GCash submissions, QR proof uploads, and paid badge requests are safely disabled in both the UI and Firestore security rules until the official payment gateway is enabled.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFF78350F)
+                                )
+                            }
+                        }
+                    }
+                }
                 item {
                     Card(
                         shape = RoundedCornerShape(18.dp),

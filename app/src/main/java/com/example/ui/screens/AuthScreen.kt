@@ -98,8 +98,10 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private enum class AuthFlowStep {
     LOGIN_HOME,
@@ -142,15 +144,31 @@ fun AuthScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember { CredentialManager.create(context) }
-    val db = remember {
-        FirebaseFirestore.getInstance(context.applicationContext.getString(R.string.firestore_database_id))
-    }
-    val authRepo = remember(db) { AccountAuthRepository(db) }
+    val credentialManagerRef = remember { mutableStateOf<CredentialManager?>(null) }
+    fun getCredentialManager(): CredentialManager =
+        credentialManagerRef.value ?: CredentialManager.create(context).also { credentialManagerRef.value = it }
 
-    var savedAccounts by remember { mutableStateOf(SavedAccountsStore.loadAll(context)) }
-    var reducedAnimations by remember { mutableStateOf(SavedAccountsStore.isReducedLoginAnimations(context)) }
+    val appContext = context.applicationContext
+    val authRepoRef = remember { java.util.concurrent.atomic.AtomicReference<AccountAuthRepository?>(null) }
+    fun getAuthRepo(): AccountAuthRepository =
+        authRepoRef.get() ?: run {
+            val db = FirebaseFirestore.getInstance(appContext.getString(R.string.firestore_database_id))
+            val created = AccountAuthRepository(db)
+            if (authRepoRef.compareAndSet(null, created)) created else authRepoRef.get()!!
+        }
+
+    var savedAccounts by remember { mutableStateOf(SavedAccountsStore.peekCached().orEmpty()) }
+    var reducedAnimations by remember { mutableStateOf(SavedAccountsStore.peekReducedLoginAnimations() ?: false) }
     val activeHoliday = rememberLoginHoliday()
+
+    // Warm local keystore cache and Firestore instance off the main thread after first frame
+    LaunchedEffect(Unit) {
+        val (loadedAccounts, loadedReduced) = withContext(Dispatchers.IO) {
+            SavedAccountsStore.loadAll(context) to SavedAccountsStore.isReducedLoginAnimations(context)
+        }
+        savedAccounts = loadedAccounts
+        reducedAnimations = loadedReduced
+    }
 
     var step by remember { mutableStateOf(AuthFlowStep.LOGIN_HOME) }
     var accountSnapshot by remember { mutableStateOf<AccountIdentitySnapshot?>(null) }
@@ -192,10 +210,10 @@ fun AuthScreen(
             errorMessage = "Please sign in with the Google account linked to that saved profile."
             return
         }
-        // Instant direct login for unlocked saved accounts — no blocking Firestore wait!
+        // Instant direct login for unlocked saved accounts — check cached entries first without blocking main thread
         if (!forcePromptUnlock) {
-            val savedMatch = SavedAccountsStore.findById(context, fbUser.uid)
-            if (savedMatch != null && !savedMatch.requireLockOnLogin) {
+            val cachedMatch = SavedAccountsStore.peekCached()?.firstOrNull { it.userId == fbUser.uid }
+            if (cachedMatch != null && !cachedMatch.requireLockOnLogin) {
                 isBusy = false
                 errorMessage = null
                 infoMessage = null
@@ -208,8 +226,22 @@ fun AuthScreen(
         errorMessage = null
         infoMessage = null
         scope.launch {
+            if (!forcePromptUnlock && SavedAccountsStore.peekCached() == null) {
+                val savedMatch = withContext(Dispatchers.IO) {
+                    SavedAccountsStore.findById(context, fbUser.uid)
+                }
+                savedAccounts = SavedAccountsStore.peekCached().orEmpty()
+                if (savedMatch != null && !savedMatch.requireLockOnLogin) {
+                    isBusy = false
+                    errorMessage = null
+                    infoMessage = null
+                    onAuthUnlocked(fbUser.uid)
+                    return@launch
+                }
+            }
             val res = try {
-                authRepo.fetchAccountSnapshot(fbUser)
+                val repo = withContext(Dispatchers.IO) { getAuthRepo() }
+                repo.fetchAccountSnapshot(fbUser)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 isBusy = false
                 step = AuthFlowStep.LOGIN_HOME
@@ -270,7 +302,7 @@ fun AuthScreen(
         pendingNewPin = null
         pendingNewPassword = null
         signOut(
-            credentialManager = credentialManager,
+            credentialManager = getCredentialManager(),
             scope = scope,
             onSignOutComplete = {
                 isBusy = false
@@ -287,7 +319,7 @@ fun AuthScreen(
         infoMessage = null
         onGoogleSignInClicked(
             context = context,
-            credentialManager = credentialManager,
+            credentialManager = getCredentialManager(),
             scope = scope,
             onAuthSuccess = {
                 isBusy = false
@@ -318,7 +350,8 @@ fun AuthScreen(
         isBusy = true
         errorMessage = null
         scope.launch {
-            when (val res = authRepo.verifyPinOrPassword(uid, secret, usePin)) {
+            val repo = withContext(Dispatchers.IO) { getAuthRepo() }
+            when (val res = repo.verifyPinOrPassword(uid, secret, usePin)) {
                 VerifySecretResult.Success -> {
                     isBusy = false
                     if (disableLockAfterUnlock) {
@@ -524,66 +557,72 @@ fun AuthScreen(
                                     ) {
                                         savedAccounts.forEach { entry ->
                                             val startGoogleForEntry: (forceUnlock: Boolean) -> Unit = { forceUnlock ->
-                                                targetedSavedAccount = entry
-                                                errorMessage = null
-                                                infoMessage = null
-                                                val activeFb = Firebase.auth.currentUser
-                                                if (activeFb != null && activeFb.uid == entry.userId) {
-                                                    routeForSignedInUser(
-                                                        fbUser = activeFb,
-                                                        expectedUid = entry.userId,
-                                                        forcePromptUnlock = forceUnlock
-                                                    )
-                                                } else {
-                                                    // Try silent Credential Manager sign-in first so users do NOT
-                                                    // have to tap their Google account popup when tapping a saved profile!
-                                                    isBusy = true
-                                                    step = AuthFlowStep.LOADING_ACCOUNT
-                                                    attemptSilentSignInForSavedAccount(
-                                                        context = context,
-                                                        credentialManager = credentialManager,
-                                                        scope = scope
-                                                    ) { silentUser ->
-                                                        if (silentUser != null && silentUser.uid == entry.userId) {
-                                                            routeForSignedInUser(
-                                                                fbUser = silentUser,
-                                                                expectedUid = entry.userId,
-                                                                forcePromptUnlock = forceUnlock
-                                                            )
-                                                        } else {
-                                                            // Fallback to Google account picker only if silent auth cannot match
-                                                            step = AuthFlowStep.LOGIN_HOME
-                                                            infoMessage = "Confirm your Google account for @${entry.username}"
-                                                            onGoogleSignInClicked(
-                                                                context = context,
-                                                                credentialManager = credentialManager,
-                                                                scope = scope,
-                                                                onAuthSuccess = {
-                                                                    val fb = Firebase.auth.currentUser
-                                                                    if (fb != null) {
-                                                                        routeForSignedInUser(
-                                                                            fbUser = fb,
-                                                                            expectedUid = entry.userId,
-                                                                            forcePromptUnlock = forceUnlock
-                                                                        )
-                                                                    } else {
+                                                if (!isBusy) {
+                                                    targetedSavedAccount = entry
+                                                    errorMessage = null
+                                                    infoMessage = null
+                                                    val activeFb = Firebase.auth.currentUser
+                                                    if (activeFb != null && activeFb.uid == entry.userId) {
+                                                        routeForSignedInUser(
+                                                            fbUser = activeFb,
+                                                            expectedUid = entry.userId,
+                                                            forcePromptUnlock = forceUnlock || entry.requireLockOnLogin
+                                                        )
+                                                    } else {
+                                                        // Try silent Credential Manager sign-in first so users do NOT
+                                                        // have to tap their Google account popup when tapping a saved profile!
+                                                        isBusy = true
+                                                        step = AuthFlowStep.LOADING_ACCOUNT
+                                                        attemptSilentSignInForSavedAccount(
+                                                            context = context,
+                                                            credentialManager = getCredentialManager(),
+                                                            scope = scope
+                                                        ) { silentUser ->
+                                                            if (silentUser != null && silentUser.uid == entry.userId) {
+                                                                routeForSignedInUser(
+                                                                    fbUser = silentUser,
+                                                                    expectedUid = entry.userId,
+                                                                    forcePromptUnlock = forceUnlock || entry.requireLockOnLogin
+                                                                )
+                                                            } else {
+                                                                // Session is expired or belongs to a different Google account; explain clearly
+                                                                step = AuthFlowStep.LOGIN_HOME
+                                                                infoMessage = if (silentUser != null && silentUser.uid != entry.userId) {
+                                                                    "Please select the Google account linked to @${entry.username} to switch safely."
+                                                                } else {
+                                                                    "Your session for @${entry.username} expired. Re-verify with Google once to restore access."
+                                                                }
+                                                                onGoogleSignInClicked(
+                                                                    context = context,
+                                                                    credentialManager = getCredentialManager(),
+                                                                    scope = scope,
+                                                                    onAuthSuccess = {
+                                                                        val fb = Firebase.auth.currentUser
+                                                                        if (fb != null) {
+                                                                            routeForSignedInUser(
+                                                                                fbUser = fb,
+                                                                                expectedUid = entry.userId,
+                                                                                forcePromptUnlock = forceUnlock || entry.requireLockOnLogin
+                                                                            )
+                                                                        } else {
+                                                                            isBusy = false
+                                                                            disableLockAfterUnlock = false
+                                                                            errorMessage = "Unable to verify selected Google account."
+                                                                        }
+                                                                    },
+                                                                    onAuthError = { msg ->
                                                                         isBusy = false
                                                                         disableLockAfterUnlock = false
-                                                                        errorMessage = "Unable to verify selected Google account."
+                                                                        targetedSavedAccount = null
+                                                                        errorMessage = msg
+                                                                    },
+                                                                    onAuthCancelled = {
+                                                                        isBusy = false
+                                                                        disableLockAfterUnlock = false
+                                                                        targetedSavedAccount = null
                                                                     }
-                                                                },
-                                                                onAuthError = { msg ->
-                                                                    isBusy = false
-                                                                    disableLockAfterUnlock = false
-                                                                    targetedSavedAccount = null
-                                                                    errorMessage = msg
-                                                                },
-                                                                onAuthCancelled = {
-                                                                    isBusy = false
-                                                                    disableLockAfterUnlock = false
-                                                                    targetedSavedAccount = null
-                                                                }
-                                                            )
+                                                                )
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -888,7 +927,7 @@ fun AuthScreen(
                                         isBusy = true
                                         errorMessage = null
                                         scope.launch {
-                                            authRepo.configureSecurityCredentials(fb, pin, pwd)
+                                            getAuthRepo().configureSecurityCredentials(fb, pin, pwd)
                                                 .onSuccess { newMethod ->
                                                     SavedAccountsStore.updateSecurityMethodIfSaved(context, fb.uid, newMethod)
                                                     isBusy = false
@@ -934,14 +973,14 @@ fun AuthScreen(
                                     errorMessage = errorMessage,
                                     onCheckUsernameAvailable = { handle ->
                                         val uid = fb?.uid.orEmpty()
-                                        authRepo.isUsernameAvailable(handle, uid)
+                                        withContext(Dispatchers.IO) { getAuthRepo() }.isUsernameAvailable(handle, uid)
                                     },
                                     onSubmit = { payload ->
                                         if (fb == null) return@ProfileRegistrationContent
                                         isBusy = true
                                         errorMessage = null
                                         scope.launch {
-                                            authRepo.completeNewUserRegistration(
+                                            getAuthRepo().completeNewUserRegistration(
                                                 firebaseUser = fb,
                                                 fullName = payload.fullName,
                                                 rawUsername = payload.username,
@@ -993,7 +1032,7 @@ fun AuthScreen(
                                         isBusy = true
                                         errorMessage = null
                                         scope.launch {
-                                            authRepo.configureSecurityCredentials(fb, pin, pwd)
+                                            getAuthRepo().configureSecurityCredentials(fb, pin, pwd)
                                                 .onSuccess { newMethod ->
                                                     SavedAccountsStore.updateSecurityMethodIfSaved(context, fb.uid, newMethod)
                                                     isBusy = false

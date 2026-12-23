@@ -91,9 +91,13 @@ fun FriendsScreen(
     }
     var unfriendTarget by remember { mutableStateOf<UserProfile?>(null) }
 
+    val uniqueIncoming = remember(incomingRequests) { incomingRequests.distinctBy { it.id } }
+    val uniqueSent = remember(sentRequests) { sentRequests.distinctBy { it.id } }
+
     val writers = remember(writersState, blockedUserIds, currentUserId) {
         ((writersState as? UiState.Success)?.data ?: emptyList())
             .filter { it.userId != currentUserId && it.userId !in blockedUserIds }
+            .distinctBy { it.userId }
     }
     val writersById = remember(writers) { writers.associateBy { it.userId } }
 
@@ -129,8 +133,8 @@ fun FriendsScreen(
             )
     }
 
-    val outgoingMap = remember(sentRequests) { sentRequests.associateBy { it.toUserId } }
-    val incomingMap = remember(incomingRequests) { incomingRequests.associateBy { it.fromUserId } }
+    val outgoingMap = remember(uniqueSent) { uniqueSent.associateBy { it.toUserId } }
+    val incomingMap = remember(uniqueIncoming) { uniqueIncoming.associateBy { it.fromUserId } }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -146,7 +150,7 @@ fun FriendsScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Friends & Circles", style = MaterialTheme.typography.headlineMedium)
                     Text(
-                        text = "${filteredFriends.size} friends • ${incomingRequests.size} pending requests",
+                        text = "${filteredFriends.size} friends • ${uniqueIncoming.size} pending requests",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -199,9 +203,9 @@ fun FriendsScreen(
                     label = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("Requests")
-                            if (incomingRequests.isNotEmpty()) {
+                            if (uniqueIncoming.isNotEmpty()) {
                                 Spacer(Modifier.width(6.dp))
-                                Badge { Text("${incomingRequests.size}") }
+                                Badge { Text("${uniqueIncoming.size}") }
                             }
                         }
                     },
@@ -228,11 +232,11 @@ fun FriendsScreen(
                         )
                     }
                 } else {
-                    if (incomingRequests.isNotEmpty()) {
+                    if (uniqueIncoming.isNotEmpty()) {
                         item {
                             Text("Incoming Requests", style = MaterialTheme.typography.titleMedium)
                         }
-                        items(incomingRequests, key = { "in_${it.id}" }) { req ->
+                        items(uniqueIncoming, key = { "in_${it.id}" }) { req ->
                             val senderProfile = writersById[req.fromUserId]
                             val isOnline = req.fromUserId in onlineWriterIds || (senderProfile?.isCurrentlyOnline() == true)
                             Card(
@@ -285,11 +289,11 @@ fun FriendsScreen(
                         }
                     }
 
-                    if (sentRequests.isNotEmpty()) {
+                    if (uniqueSent.isNotEmpty()) {
                         item {
                             Text("Sent Requests", style = MaterialTheme.typography.titleMedium)
                         }
-                        items(sentRequests, key = { "out_${it.id}" }) { req ->
+                        items(uniqueSent, key = { "out_${it.id}" }) { req ->
                             val targetProfile = writersById[req.toUserId]
                             Card(shape = RoundedCornerShape(16.dp)) {
                                 Row(

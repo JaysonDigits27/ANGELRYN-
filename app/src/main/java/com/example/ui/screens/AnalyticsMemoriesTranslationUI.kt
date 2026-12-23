@@ -91,6 +91,8 @@ import java.util.Locale
 @Composable
 fun CreatorAnalyticsScreen(
     analytics: CreatorAnalyticsSummary,
+    isLoading: Boolean = false,
+    errorMessage: String? = null,
     onOpenPost: (Post) -> Unit,
     onBack: () -> Unit
 ) {
@@ -137,6 +139,36 @@ fun CreatorAnalyticsScreen(
                     }
                 }
             }
+            if (isLoading) {
+                item {
+                    Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
+                        Row(
+                            modifier = Modifier.padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Text("Syncing live analytics from Firebase...", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
+            if (!errorMessage.isNullOrBlank()) {
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Text(
+                            text = errorMessage,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(14.dp)
+                        )
+                    }
+                }
+            }
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -145,11 +177,19 @@ fun CreatorAnalyticsScreen(
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         MetricTile("Followers", analytics.followersCount.toString(), Modifier.weight(1f))
-                        MetricTile("Total Likes", analytics.totalLikes.toString(), Modifier.weight(1f))
+                        MetricTile("Following", analytics.followingCount.toString(), Modifier.weight(1f))
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        MetricTile("Total Likes", analytics.totalLikes.toString(), Modifier.weight(1f))
                         MetricTile("Comments", analytics.totalComments.toString(), Modifier.weight(1f))
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        MetricTile("Story Views", analytics.storyViewsCount.toString(), Modifier.weight(1f))
+                        MetricTile("Reel Views", analytics.reelViewsCount.toString(), Modifier.weight(1f))
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         MetricTile("Reposts", analytics.totalShares.toString(), Modifier.weight(1f))
+                        MetricTile("Saved Bookmarks", analytics.bookmarksCount.toString(), Modifier.weight(1f))
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         MetricTile("Published Posts", analytics.postsCount.toString(), Modifier.weight(1f))

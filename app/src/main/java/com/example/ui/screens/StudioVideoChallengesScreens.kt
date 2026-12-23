@@ -303,6 +303,7 @@ fun VideoHubScreen(
     var showUploadDialog by remember { mutableStateOf(false) }
     var speakingPostId by remember { mutableStateOf<String?>(null) }
     var reelFilter by remember { mutableStateOf("All Reels") }
+    var reelDiscoveryTab by remember { mutableStateOf("For You") }
     var isMuted by remember { mutableStateOf(false) }
 
     var tts by remember { mutableStateOf<TextToSpeech?>(null) }
@@ -332,12 +333,25 @@ fun VideoHubScreen(
             }
     }
 
-    val videoPosts = remember(allCandidateReels, reelFilter) {
-        when (reelFilter) {
+    val videoPosts = remember(allCandidateReels, reelFilter, reelDiscoveryTab, followingIds, currentUserId) {
+        val byType = when (reelFilter) {
             "Video Clips" -> allCandidateReels.filter { it.mediaType == "VIDEO" }
             "Photo Reels" -> allCandidateReels.filter { it.mediaType == "IMAGE" }
             "Spoken Word" -> allCandidateReels.filter { it.postType == PostType.VIDEO.name && it.mediaType == "NONE" }
             else -> allCandidateReels
+        }.distinctBy { it.id }
+        when (reelDiscoveryTab) {
+            "Following" -> byType.filter { it.authorId in followingIds || it.authorId == currentUserId }
+                .sortedByDescending { it.createdAt?.seconds ?: Long.MAX_VALUE }
+            "Trending" -> byType.sortedByDescending {
+                (it.likesCount * 3L) + (it.commentsCount * 4L) + (it.sharesCount * 3L) + it.viewsCount
+            }
+            "Latest" -> byType.sortedByDescending { it.createdAt?.seconds ?: Long.MAX_VALUE }
+            else -> byType.sortedByDescending {
+                (if (it.authorId in followingIds) 20L else 0L) +
+                    (if (it.featured) 15L else 0L) +
+                    (it.likesCount * 2L) + (it.commentsCount * 3L) + it.viewsCount
+            }
         }
     }
 
@@ -378,6 +392,23 @@ fun VideoHubScreen(
                     Spacer(Modifier.width(4.dp))
                     Text("Post Reel")
                 }
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 14.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            listOf("For You", "Following", "Trending", "Latest").forEach { tab ->
+                FilterChip(
+                    selected = reelDiscoveryTab == tab,
+                    onClick = { reelDiscoveryTab = tab },
+                    label = { Text(tab) },
+                    modifier = Modifier.testTag("reels_tab_${tab.lowercase().replace(" ", "_")}")
+                )
             }
         }
 
@@ -1027,7 +1058,7 @@ private fun UploadVideoDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Create Spoken Poetry Reel") },
+        title = { Text("Upload Video / Reel") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -1036,14 +1067,14 @@ private fun UploadVideoDialog(
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
-                    label = { Text("Reel Title") },
+                    label = { Text("Title (optional)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = script,
                     onValueChange = { script = it },
-                    label = { Text("Spoken-Word Verse / Poem Transcript") },
+                    label = { Text("Description / Verse (optional)") },
                     maxLines = 6,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -1102,28 +1133,18 @@ private fun UploadVideoDialog(
                     )
                 }
 
-                Text(
-                    text = "Reel Length (min:sec): ${durationSec.formatMmSs()}",
-                    style = MaterialTheme.typography.titleSmall
-                )
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    listOf(15L to "0:15", 30L to "0:30", 60L to "1:00", 120L to "2:00", 180L to "3:00", 300L to "5:00").forEach { (sec, label) ->
-                        FilterChip(
-                            selected = durationSec == sec,
-                            onClick = { durationSec = sec },
-                            label = { Text(label) }
-                        )
-                    }
+                    Text(
+                        text = "No time limit — post short clips or long videos (even 3+ hours). Title & description are optional.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(10.dp)
+                    )
                 }
-
-                Text(
-                    text = "Tip: Pick a short video clip or background photo, or publish as a Spoken-Word Voice Reel.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
                 Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     categories.forEach { cat ->
                         FilterChip(selected = category == cat, onClick = { category = cat }, label = { Text(cat) })
@@ -1132,21 +1153,27 @@ private fun UploadVideoDialog(
             }
         },
         confirmButton = {
+            val canPublish = !isProcessing && (
+                script.isNotBlank() ||
+                    title.isNotBlank() ||
+                    !pickedMediaData.isNullOrBlank() ||
+                    !pickedVideoUri.isNullOrBlank()
+                )
             Button(
                 onClick = {
                     onUpload(
-                        title,
-                        script,
+                        title.trim(),
+                        script.trim(),
                         category,
                         pickedMediaType,
                         pickedMediaData,
                         pickedVideoUri,
-                        durationSec.coerceIn(5L, 3600L)
+                        0L // No forced duration limit on Reels/Videos
                     )
                 },
-                enabled = script.isNotBlank() && !isProcessing,
+                enabled = canPublish,
                 modifier = Modifier.testTag("confirm_publish_reel_button")
-            ) { Text("Publish Reel") }
+            ) { Text("Publish Video") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )

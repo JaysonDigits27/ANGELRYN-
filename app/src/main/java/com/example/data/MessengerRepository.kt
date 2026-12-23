@@ -430,6 +430,67 @@ class MessengerRepository(
         }
     }
 
+    suspend fun sendAngelAiGroupReply(
+        conversation: Conversation,
+        replyText: String,
+        replyToMessageId: String? = null,
+        replyToText: String? = null,
+        replyToSenderName: String? = null
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (!conversation.isGroup()) {
+            return Result.failure(IllegalStateException("ANGEL AI only replies when tagged inside group chats."))
+        }
+        val cleanText = replyText.trim().take(2900)
+        if (cleanText.isEmpty()) return Result.failure(IllegalArgumentException("Empty AI reply."))
+        val msgId = "ai_${UUID.randomUUID().toString().replace("-", "").take(14)}"
+        val path = "conversations/${conversation.id}/messages/$msgId"
+        return try {
+            val payload = mutableMapOf<String, Any>(
+                "conversationId" to conversation.id,
+                "senderId" to uid,
+                "senderName" to "ANGEL AI",
+                "senderUsername" to "angel_ai",
+                "senderAvatarKey" to "angel_ai",
+                "participantIds" to conversation.participantIds.take(100),
+                "text" to cleanText,
+                "messageType" to "TEXT",
+                "reactions" to emptyMap<String, List<String>>(),
+                "mentionUserIds" to emptyList<String>(),
+                "readBy" to listOf(uid),
+                "pinned" to false,
+                "edited" to false,
+                "isAiAssistant" to true,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (!replyToMessageId.isNullOrBlank()) {
+                payload["replyToMessageId"] = replyToMessageId.take(128)
+                payload["replyToText"] = (replyToText ?: "").take(280)
+                payload["replyToSenderName"] = (replyToSenderName ?: "Member").take(80)
+            }
+            db.collection("conversations").document(conversation.id)
+                .collection("messages").document(msgId)
+                .set(payload).await()
+
+            val unreadRecipients = conversation.participantIds.filter { it != uid && it !in conversation.mutedBy }.take(100)
+            db.collection("conversations").document(conversation.id).update(
+                mapOf(
+                    "lastMessageText" to "ANGEL AI: ${cleanText.take(460)}".take(500),
+                    "lastSenderId" to uid,
+                    "unreadBy" to unreadRecipients,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun toggleMessageReaction(conversationId: String, msg: DirectMessage, emoji: String): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val path = "conversations/$conversationId/messages/${msg.id}"

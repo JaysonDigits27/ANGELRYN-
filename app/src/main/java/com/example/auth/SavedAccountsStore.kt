@@ -101,6 +101,20 @@ object SavedAccountsCodec {
  */
 object SavedAccountsStore {
 
+    private val lock = Any()
+
+    @Volatile
+    private var cachedEntries: List<SavedAccountEntry>? = null
+
+    @Volatile
+    private var cachedReducedAnim: Boolean? = null
+
+    /** Returns already-loaded entries without hitting SharedPreferences or AndroidKeyStore. */
+    fun peekCached(): List<SavedAccountEntry>? = cachedEntries
+
+    /** Returns already-loaded reduced-animation preference without disk I/O. */
+    fun peekReducedLoginAnimations(): Boolean? = cachedReducedAnim
+
     private fun getOrCreateKey(): SecretKey {
         val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
         val existing = ks.getKey(KEY_ALIAS, null) as? SecretKey
@@ -142,15 +156,25 @@ object SavedAccountsStore {
     }
 
     fun loadAll(context: Context): List<SavedAccountEntry> {
-        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val blob = prefs.getString(PREF_KEY_BLOB, null) ?: return emptyList()
-        return try {
-            val json = decrypt(blob)
-            SavedAccountsCodec.decode(json)
-        } catch (e: Exception) {
-            Log.w(TAG, "Unable to decrypt saved accounts list; resetting local cache", e)
-            prefs.edit().remove(PREF_KEY_BLOB).apply()
-            emptyList()
+        cachedEntries?.let { return it }
+        synchronized(lock) {
+            cachedEntries?.let { return it }
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val blob = prefs.getString(PREF_KEY_BLOB, null)
+            if (blob == null) {
+                cachedEntries = emptyList()
+                return emptyList()
+            }
+            val loaded = try {
+                val json = decrypt(blob)
+                SavedAccountsCodec.decode(json)
+            } catch (e: Exception) {
+                Log.w(TAG, "Unable to decrypt saved accounts list; resetting local cache", e)
+                prefs.edit().remove(PREF_KEY_BLOB).apply()
+                emptyList()
+            }
+            cachedEntries = loaded
+            return loaded
         }
     }
 
@@ -190,11 +214,18 @@ object SavedAccountsStore {
     }
 
     fun isReducedLoginAnimations(context: Context): Boolean {
-        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return prefs.getBoolean(PREF_KEY_REDUCED_ANIM, false)
+        cachedReducedAnim?.let { return it }
+        synchronized(lock) {
+            cachedReducedAnim?.let { return it }
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val value = prefs.getBoolean(PREF_KEY_REDUCED_ANIM, false)
+            cachedReducedAnim = value
+            return value
+        }
     }
 
     fun setReducedLoginAnimations(context: Context, reduced: Boolean) {
+        cachedReducedAnim = reduced
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().putBoolean(PREF_KEY_REDUCED_ANIM, reduced).apply()
     }
@@ -220,17 +251,20 @@ object SavedAccountsStore {
     }
 
     private fun persist(context: Context, entries: List<SavedAccountEntry>) {
-        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        try {
-            if (entries.isEmpty()) {
-                prefs.edit().remove(PREF_KEY_BLOB).apply()
-            } else {
-                val json = SavedAccountsCodec.encode(entries)
-                val encrypted = encrypt(json)
-                prefs.edit().putString(PREF_KEY_BLOB, encrypted).apply()
+        synchronized(lock) {
+            cachedEntries = entries
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            try {
+                if (entries.isEmpty()) {
+                    prefs.edit().remove(PREF_KEY_BLOB).apply()
+                } else {
+                    val json = SavedAccountsCodec.encode(entries)
+                    val encrypted = encrypt(json)
+                    prefs.edit().putString(PREF_KEY_BLOB, encrypted).apply()
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to securely persist saved accounts", e)
             }
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to securely persist saved accounts", e)
         }
     }
 }

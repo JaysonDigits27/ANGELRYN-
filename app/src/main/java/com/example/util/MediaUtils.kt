@@ -554,7 +554,12 @@ class VoiceNoteRecorder(private val context: Context) {
     }
 
     fun stopAndEncode(): Pair<String, Long>? {
-        val elapsedSec = ((System.currentTimeMillis() - startedAtMs + 400L) / 1000L).coerceIn(1L, 45L)
+        val rawElapsed = System.currentTimeMillis() - startedAtMs
+        val elapsedSec = ((rawElapsed + 400L) / 1000L).coerceIn(1L, 45L)
+        if (rawElapsed < 350L) {
+            release()
+            return null
+        }
         runCatching { recorder?.stop() }
         runCatching { recorder?.release() }
         recorder = null
@@ -611,10 +616,22 @@ class VoiceNotePlayer {
         return runCatching {
             val mp = withContext(Dispatchers.IO) {
                 MediaPlayer().apply {
+                    setAudioAttributes(
+                        android.media.AudioAttributes.Builder()
+                            .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    setVolume(1.0f, 1.0f)
                     setDataSource(file.absolutePath)
                     setOnCompletionListener {
                         currentPlayingId = null
                         onCompletion()
+                    }
+                    setOnErrorListener { _, what, extra ->
+                        currentPlayingId = null
+                        onError("Audio playback error ($what/$extra).")
+                        true
                     }
                     prepare()
                 }
@@ -654,10 +671,22 @@ class VoiceNotePlayer {
         }
         return runCatching {
             val mp = MediaPlayer().apply {
+                setAudioAttributes(
+                    android.media.AudioAttributes.Builder()
+                        .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                setVolume(1.0f, 1.0f)
                 setDataSource(file.absolutePath)
                 setOnCompletionListener {
                     currentPlayingId = null
                     onCompletion()
+                }
+                setOnErrorListener { _, what, extra ->
+                    currentPlayingId = null
+                    onError("Audio playback error ($what/$extra).")
+                    true
                 }
                 prepare()
                 start()

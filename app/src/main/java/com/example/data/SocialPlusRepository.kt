@@ -83,6 +83,7 @@ class SocialPlusRepository(
         bgTheme: String,
         visibility: String,
         allowedViewerIds: List<String>,
+        hiddenFromUserIds: List<String> = emptyList(),
         isHighlight: Boolean,
         highlightTitle: String
     ): Result<Unit> {
@@ -126,6 +127,11 @@ class SocialPlusRepository(
                 "bgTheme" to bgTheme.ifBlank { "deep_navy" }.take(40),
                 "visibility" to visibility.takeIf { it in listOf("PUBLIC", "FOLLOWERS", "CLOSE_FRIENDS") }.orEmpty().ifBlank { "PUBLIC" },
                 "allowedViewerIds" to allowedViewerIds.distinct().take(100),
+                "hiddenFromUserIds" to hiddenFromUserIds
+                    .map { it.trim().removePrefix("@").take(40) }
+                    .filter { it.isNotEmpty() }
+                    .distinctBy { it.lowercase() }
+                    .take(100),
                 "isHighlight" to isHighlight,
                 "highlightTitle" to highlightTitle.trim().take(40),
                 "viewerIds" to emptyList<String>(),
@@ -157,10 +163,10 @@ class SocialPlusRepository(
     suspend fun markStoryViewed(story: StoryItem) {
         val uid = auth.currentUser?.uid ?: return
         if (story.id.isBlank() || story.authorId == uid || uid in story.viewerIds) return
+        if (story.viewerIds.size >= 200) return
         runCatching {
-            val updated = (story.viewerIds + uid).distinct().takeLast(200)
             db.collection("stories").document(story.id)
-                .update("viewerIds", updated).await()
+                .update("viewerIds", FieldValue.arrayUnion(uid)).await()
         }
     }
 

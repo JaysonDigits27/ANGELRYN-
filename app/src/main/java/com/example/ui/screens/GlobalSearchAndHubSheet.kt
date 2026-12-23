@@ -143,7 +143,12 @@ fun GlobalSearchDialog(
     voicePosts: List<com.example.data.VoicePost> = emptyList(),
     events: List<com.example.data.LiteraryEvent> = emptyList(),
     onOpenVoice: () -> Unit = {},
-    onOpenEvents: () -> Unit = {}
+    onOpenEvents: () -> Unit = {},
+    wilmaUiState: com.example.data.WilmaSearchUiState = com.example.data.WilmaSearchUiState.Idle,
+    onAskWilma: (query: String, catalogSummary: String) -> Unit = { _, _ -> },
+    onDismissWilma: () -> Unit = {},
+    onOpenAngelAi: () -> Unit = {},
+    onOpenMerlitaPyramid: () -> Unit = {}
 ) {
     var query by remember { mutableStateOf("") }
     var activeScope by remember { mutableStateOf("All") }
@@ -277,7 +282,7 @@ fun GlobalSearchDialog(
                             OutlinedTextField(
                                 value = query,
                                 onValueChange = { query = it },
-                                placeholder = { Text("Search any name, @username, poem, book...") },
+                                placeholder = { Text("Search name, poem, book, or type @ for AI...") },
                                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                                 trailingIcon = {
                                     if (query.isNotEmpty()) {
@@ -287,10 +292,69 @@ fun GlobalSearchDialog(
                                     }
                                 },
                                 singleLine = true,
+                                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                    imeAction = androidx.compose.ui.text.input.ImeAction.Search
+                                ),
+                                keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                                    onSearch = {
+                                        if (com.example.data.hasWilmaMention(query)) {
+                                            val summary = buildString {
+                                                append("Writers: ").append(matchingWriters.take(5).joinToString { "${it.displayName} (@${it.username})" }).append("\n")
+                                                append("Posts: ").append(matchingPosts.take(5).joinToString { "${it.title.ifBlank { it.body.take(30) }} by ${it.authorName}" }).append("\n")
+                                                append("Books: ").append(matchingBooks.take(4).joinToString { "${it.title} by ${it.authorName}" }).append("\n")
+                                                append("Groups: ").append(matchingGroups.take(4).joinToString { it.groupName }).append("\n")
+                                                append("Voice: ").append(matchingVoice.take(3).joinToString { it.title }).append("\n")
+                                                append("Events: ").append(matchingEvents.take(3).joinToString { it.title })
+                                            }
+                                            onAskWilma(query, summary)
+                                        }
+                                    }
+                                ),
                                 shape = RoundedCornerShape(24.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("global_search_input")
+                            )
+                        }
+                        if (com.example.data.detectAtMentionTrigger(query)) {
+                            Spacer(Modifier.height(8.dp))
+                            SearchAtAiDirectoryStrip(
+                                onPickAngelAi = {
+                                    onDismiss()
+                                    onOpenAngelAi()
+                                },
+                                onPickMerlitaAi = {
+                                    onDismiss()
+                                    onOpenMerlitaPyramid()
+                                },
+                                onPickWilmaAi = {
+                                    val cleanTopic = com.example.data.stripWilmaMention(query.replace(Regex("(?:^|\\s)@[a-zA-Z]*$"), " "))
+                                    val summary = buildString {
+                                        append("Writers: ").append(matchingWriters.take(5).joinToString { "${it.displayName} (@${it.username})" }).append("\n")
+                                        append("Posts: ").append(matchingPosts.take(5).joinToString { "${it.title.ifBlank { it.body.take(30) }} by ${it.authorName}" }).append("\n")
+                                        append("Books: ").append(matchingBooks.take(4).joinToString { "${it.title} by ${it.authorName}" }).append("\n")
+                                        append("Groups: ").append(matchingGroups.take(4).joinToString { it.groupName }).append("\n")
+                                        append("Voice: ").append(matchingVoice.take(3).joinToString { it.title }).append("\n")
+                                        append("Events: ").append(matchingEvents.take(3).joinToString { it.title })
+                                    }
+                                    query = cleanTopic
+                                    onAskWilma(cleanTopic, summary)
+                                }
+                            )
+                        }
+                        if (wilmaUiState !is com.example.data.WilmaSearchUiState.Idle) {
+                            Spacer(Modifier.height(8.dp))
+                            WilmaSearchHelperCard(
+                                state = wilmaUiState,
+                                onRetry = { retryQ ->
+                                    val summary = buildString {
+                                        append("Writers: ").append(matchingWriters.take(5).joinToString { "${it.displayName} (@${it.username})" }).append("\n")
+                                        append("Posts: ").append(matchingPosts.take(5).joinToString { "${it.title.ifBlank { it.body.take(30) }} by ${it.authorName}" }).append("\n")
+                                        append("Books: ").append(matchingBooks.take(4).joinToString { "${it.title} by ${it.authorName}" })
+                                    }
+                                    onAskWilma(retryQ, summary)
+                                },
+                                onDismiss = onDismissWilma
                             )
                         }
                         Spacer(Modifier.height(8.dp))

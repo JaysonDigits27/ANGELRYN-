@@ -126,6 +126,7 @@ data class StoryItem(
     val bgTheme: String = "deep_navy",
     val visibility: String = "PUBLIC", // PUBLIC, FOLLOWERS, CLOSE_FRIENDS
     val allowedViewerIds: List<String> = emptyList(),
+    val hiddenFromUserIds: List<String> = emptyList(),
     val isHighlight: Boolean = false,
     val highlightTitle: String = "",
     val viewerIds: List<String> = emptyList(),
@@ -159,10 +160,11 @@ fun groupStoriesByAuthor(
 ): List<StoryGroup> {
     if (stories.isEmpty()) return emptyList()
     return stories
+        .distinctBy { it.id }
         .groupBy { it.authorId }
         .entries
         .map { (authorId, list) ->
-            val ordered = list.sortedBy { it.createdAt?.seconds ?: 0L }
+            val ordered = list.sortedBy { it.createdAt?.seconds ?: Long.MAX_VALUE }
             val latest = ordered.last()
             StoryGroup(
                 authorId = authorId,
@@ -244,8 +246,21 @@ fun StoryItem.isActiveNow(nowMillis: Long = System.currentTimeMillis()): Boolean
     return nowMillis <= expiresAtMs
 }
 
-fun StoryItem.canUserView(viewerId: String, followingIds: Set<String>): Boolean {
+fun StoryItem.canUserView(
+    viewerId: String,
+    followingIds: Set<String>,
+    viewerUsername: String = ""
+): Boolean {
     if (authorId == viewerId) return true
+    if (hiddenFromUserIds.isNotEmpty()) {
+        val cleanHandle = viewerUsername.trim().removePrefix("@")
+        val isHidden = hiddenFromUserIds.any { entry ->
+            val e = entry.trim().removePrefix("@")
+            (viewerId.isNotBlank() && e == viewerId) ||
+                (cleanHandle.isNotBlank() && e.equals(cleanHandle, ignoreCase = true))
+        }
+        if (isHidden) return false
+    }
     return when (visibility) {
         "PUBLIC" -> true
         "FOLLOWERS" -> authorId in followingIds
@@ -402,6 +417,10 @@ data class CreatorAnalyticsSummary(
     val totalComments: Long,
     val totalShares: Long,
     val followersCount: Long,
+    val followingCount: Long = 0L,
+    val storyViewsCount: Long = 0L,
+    val reelViewsCount: Long = 0L,
+    val bookmarksCount: Long = 0L,
     val postsCount: Long,
     val booksCount: Long,
     val engagementRatePercent: Double,
@@ -411,28 +430,40 @@ data class CreatorAnalyticsSummary(
 fun computeCreatorAnalytics(
     profile: UserProfile?,
     myPosts: List<Post>,
-    myBooks: List<Book>
+    myBooks: List<Book>,
+    myStories: List<StoryItem> = emptyList(),
+    myBookmarksCount: Long = 0L,
+    actualFollowingCount: Long? = null
 ): CreatorAnalyticsSummary {
-    val totalLikes = myPosts.sumOf { it.likesCount }
-    val totalComments = myPosts.sumOf { it.commentsCount }
-    val totalShares = myPosts.sumOf { it.sharesCount }
-    val rawViews = myPosts.sumOf { it.viewsCount }
+    val activePosts = myPosts.distinctBy { it.id }
+    val totalLikes = activePosts.sumOf { it.likesCount.coerceAtLeast(0L) }
+    val totalComments = activePosts.sumOf { it.commentsCount.coerceAtLeast(0L) }
+    val totalShares = activePosts.sumOf { it.sharesCount.coerceAtLeast(0L) }
+    val rawViews = activePosts.sumOf { it.viewsCount.coerceAtLeast(0L) }
+    val reelViews = activePosts
+        .filter { it.postType == PostType.VIDEO.name || it.mediaType == "VIDEO" }
+        .sumOf { it.viewsCount.coerceAtLeast(0L) }
+    val storyViews = myStories.distinctBy { it.id }.sumOf { it.viewerIds.distinct().size.toLong() }
     val interactions = totalLikes + totalComments + totalShares
     val denom = maxOf(rawViews, interactions, 1L)
-    val rate = if (myPosts.isEmpty() || (rawViews == 0L && interactions == 0L)) 0.0
+    val rate = if (activePosts.isEmpty() || (rawViews == 0L && interactions == 0L)) 0.0
     else (interactions.toDouble() / denom.toDouble() * 100.0).coerceAtMost(100.0)
-    val top = myPosts
+    val top = activePosts
         .sortedByDescending { it.likesCount * 2 + it.commentsCount * 3 + it.sharesCount * 2 + it.viewsCount }
         .take(5)
     return CreatorAnalyticsSummary(
-        profileViews = profile?.profileViewsCount ?: 0L,
+        profileViews = (profile?.profileViewsCount ?: 0L).coerceAtLeast(0L),
         totalPostReach = rawViews,
         totalLikes = totalLikes,
         totalComments = totalComments,
         totalShares = totalShares,
-        followersCount = profile?.followersCount ?: 0L,
-        postsCount = myPosts.size.toLong(),
-        booksCount = myBooks.size.toLong(),
+        followersCount = (profile?.followersCount ?: 0L).coerceAtLeast(0L),
+        followingCount = (actualFollowingCount ?: profile?.followingCount ?: 0L).coerceAtLeast(0L),
+        storyViewsCount = storyViews,
+        reelViewsCount = reelViews,
+        bookmarksCount = myBookmarksCount.coerceAtLeast(0L),
+        postsCount = activePosts.size.toLong(),
+        booksCount = myBooks.distinctBy { it.id }.size.toLong(),
         engagementRatePercent = rate,
         topPosts = top
     )

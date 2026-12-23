@@ -5,6 +5,25 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AiPoetryAssistantRepository
+import com.example.data.CyberBlackBoxEntry
+import com.example.data.CyberCommandLogEntry
+import com.example.data.CyberDiagnosticReport
+import com.example.data.CyberRiskLevel
+import com.example.data.CyberSecurityEvent
+import com.example.data.AccountRecoveryInquiry
+import com.example.data.ImpostorGameMessage
+import com.example.data.ImpostorGameRoom
+import com.example.data.MerlitaImpostorRepository
+import com.example.data.PanelStaffMember
+import com.example.data.ProfilePyramidConfig
+import com.example.data.ProfilePyramidLayout
+import com.example.data.ProfilePyramidMessage
+import com.example.data.ProfilePyramidRepository
+import com.example.data.ProfilePyramidTheme
+import com.example.data.ShadowCyberRepository
+import com.example.data.StaffAndRecoveryRepository
+import com.example.data.WilmaSearchAssistantRepository
+import com.example.data.WilmaSearchUiState
 import com.example.data.AiQuizGame
 import com.example.data.AiTaskKind
 import com.example.data.ANGEL_AI_DEFAULT_THREAD_ID
@@ -58,10 +77,24 @@ import com.example.data.NotificationType
 import com.example.data.PaymentConfig
 import com.example.data.PaymentMethodType
 import com.example.data.PoemPermissionRequest
+import com.example.data.PAYMENTS_LOCKED_MESSAGE
+import com.example.data.PAYMENTS_TEMPORARILY_LOCKED
 import com.example.data.Post
+import com.example.data.PostReaction
 import com.example.data.PostType
 import com.example.data.PrivateAccount
+import com.example.data.PyramidChatMessage
+import com.example.data.PyramidCheerGift
+import com.example.data.PyramidJoinRequest
+import com.example.data.PyramidRepository
+import com.example.data.PyramidRoom
+import com.example.data.PyramidSeat
 import com.example.data.ReactionType
+import com.example.games.BrickGameRepository
+import com.example.games.BrickGameType
+import com.example.games.BrickMatchRoom
+import com.example.data.isGroup
+import com.example.data.mentionsAngelAi
 import com.example.data.ReadingProgress
 import com.example.data.ReportItem
 import com.example.data.SocialFeedRepository
@@ -160,6 +193,13 @@ class AngelrynViewModel(
     private val helpRepo: HelpSupportRepository,
     private val plusRepo: SocialPlusRepository,
     private val angelAiRepo: AngelAiChatRepository,
+    private val pyramidRepo: PyramidRepository? = null,
+    private val brickGameRepo: BrickGameRepository? = null,
+    private val profilePyramidRepo: ProfilePyramidRepository? = null,
+    private val shadowCyberRepo: ShadowCyberRepository? = null,
+    private val merlitaImpostorRepo: MerlitaImpostorRepository? = null,
+    private val staffRecoveryRepo: StaffAndRecoveryRepository? = null,
+    private val wilmaSearchRepo: WilmaSearchAssistantRepository? = null,
     private val notifPrefs: android.content.SharedPreferences? = null,
     val currentUserId: String,
     val currentUserEmail: String,
@@ -173,10 +213,14 @@ class AngelrynViewModel(
     val actionBanner: StateFlow<String?> = _actionBanner.asStateFlow()
 
     private val _selectedPostId = MutableStateFlow<String?>(null)
+    private val _selectedReactionPostId = MutableStateFlow<String?>(null)
     private val _selectedBookId = MutableStateFlow<String?>(null)
     private val _selectedConversationId = MutableStateFlow<String?>(null)
     private val _selectedWriterId = MutableStateFlow<String?>(null)
     private val _selectedLiveRoomId = MutableStateFlow<String?>(null)
+    private val _selectedPyramidRoomId = MutableStateFlow<String?>(null)
+    private val _angelAiGroupTypingConvId = MutableStateFlow<String?>(null)
+    val angelAiGroupTypingConvId: StateFlow<String?> = _angelAiGroupTypingConvId.asStateFlow()
     private val _selectedHelpTicketId = MutableStateFlow<String?>(null)
     val selectedHelpTicketId: StateFlow<String?> = _selectedHelpTicketId.asStateFlow()
 
@@ -419,6 +463,12 @@ class AngelrynViewModel(
             else socialRepo.observeComments(postId)
         }.toSafeState(emptyList(), "comments")
 
+    val selectedPostReactions: StateFlow<List<PostReaction>> =
+        _selectedReactionPostId.flatMapLatest { postId ->
+            if (postId.isNullOrBlank()) flowOf(emptyList())
+            else socialRepo.observePostReactions(postId)
+        }.toSafeState(emptyList(), "postReactions")
+
     val selectedBookChapters = _selectedBookId.flatMapLatest { bookId ->
         if (bookId.isNullOrBlank()) flowOf(emptyList())
         else litRepo.observeBookChapters(bookId)
@@ -486,6 +536,33 @@ class AngelrynViewModel(
             if (roomId.isNullOrBlank()) flowOf(emptyList())
             else liveRepo.observeRoomMessages(roomId)
         }.toSafeState(emptyList(), "liveMessages")
+
+    val pyramidRoomsState: StateFlow<UiState<List<PyramidRoom>>> =
+        retryableUiState("pyramidRooms") {
+            pyramidRepo?.observePyramidRooms() ?: flowOf(emptyList())
+        }
+
+    val selectedPyramidSeats: StateFlow<List<PyramidSeat>> =
+        _selectedPyramidRoomId.flatMapLatest { roomId ->
+            if (roomId.isNullOrBlank() || pyramidRepo == null) flowOf(emptyList())
+            else pyramidRepo.observePyramidSeats(roomId)
+        }.toSafeState(emptyList(), "pyramidSeats")
+
+    val selectedPyramidMessages: StateFlow<List<PyramidChatMessage>> =
+        _selectedPyramidRoomId.flatMapLatest { roomId ->
+            if (roomId.isNullOrBlank() || pyramidRepo == null) flowOf(emptyList())
+            else pyramidRepo.observePyramidMessages(roomId)
+        }.toSafeState(emptyList(), "pyramidMessages")
+
+    val selectedPyramidJoinRequests: StateFlow<List<PyramidJoinRequest>> =
+        _selectedPyramidRoomId.flatMapLatest { roomId ->
+            if (roomId.isNullOrBlank() || pyramidRepo == null) flowOf(emptyList())
+            else pyramidRepo.observeJoinRequests(roomId)
+        }.toSafeState(emptyList(), "pyramidJoinRequests")
+
+    val brickMatchesState: StateFlow<List<BrickMatchRoom>> =
+        (brickGameRepo?.observeMatches() ?: flowOf(emptyList()))
+            .toSafeState(emptyList(), "brickMatches")
 
     val unreadNotificationCount: StateFlow<Int> =
         notificationsState.map { state ->
@@ -814,6 +891,10 @@ class AngelrynViewModel(
         _selectedPostId.value = postId
     }
 
+    fun selectPostForReactions(postId: String?) {
+        _selectedReactionPostId.value = postId
+    }
+
     fun retryAllStreams() {
         _streamRetryTrigger.value = _streamRetryTrigger.value + 1
     }
@@ -848,6 +929,10 @@ class AngelrynViewModel(
 
     fun selectLiveRoom(roomId: String?) {
         _selectedLiveRoomId.value = roomId
+    }
+
+    fun selectPyramidRoom(roomId: String?) {
+        _selectedPyramidRoomId.value = roomId
     }
 
     private fun activeUserOrFallback(): UserProfile {
@@ -978,6 +1063,10 @@ class AngelrynViewModel(
         }
     }
 
+    private var isPublishingPost = false
+    private val inFlightReactionPostIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private var isPublishingStory = false
+
     fun createPost(
         postType: PostType,
         category: String,
@@ -994,8 +1083,10 @@ class AngelrynViewModel(
         bookId: String? = null,
         bookTitle: String? = null,
         aiAssisted: Boolean = false,
-        visibility: String = "PUBLIC"
+        visibility: String = "PUBLIC",
+        gameMeta: com.example.games.BrickGamePostMeta? = null
     ) {
+        if (isPublishingPost) return
         val author = activeUserOrFallback()
         if (author.suspended || author.restricted) {
             _actionBanner.value = "Your account is currently restricted from publishing."
@@ -1005,43 +1096,54 @@ class AngelrynViewModel(
             "IMAGE", "VIDEO", "NONE" -> mediaType
             else -> if (!mediaUri.isNullOrBlank()) "VIDEO" else if (!mediaData.isNullOrBlank()) "IMAGE" else "NONE"
         }
+        isPublishingPost = true
         viewModelScope.launch {
-            socialRepo.createPost(
-                author = author,
-                postType = postType,
-                category = category,
-                title = title,
-                body = body,
-                quoteBackground = quoteBackground,
-                quoteFontStyle = quoteFontStyle,
-                mediaType = normalizedMediaType,
-                mediaData = mediaData,
-                mediaUri = mediaUri,
-                videoDurationSec = videoDurationSec,
-                hashtags = hashtags,
-                challengeId = challengeId,
-                bookId = bookId,
-                bookTitle = bookTitle,
-                aiAssisted = aiAssisted,
-                visibility = visibility
-            ).onSuccess {
-                _actionBanner.value = if (visibility == "PRIVATE") {
-                    "${postType.label} saved privately to your profile."
-                } else {
-                    "${postType.label} published to ANGELRYN!"
+            try {
+                socialRepo.createPost(
+                    author = author,
+                    postType = postType,
+                    category = category,
+                    title = title,
+                    body = body,
+                    quoteBackground = quoteBackground,
+                    quoteFontStyle = quoteFontStyle,
+                    mediaType = normalizedMediaType,
+                    mediaData = mediaData,
+                    mediaUri = mediaUri,
+                    videoDurationSec = videoDurationSec,
+                    hashtags = hashtags,
+                    challengeId = challengeId,
+                    bookId = bookId,
+                    bookTitle = bookTitle,
+                    aiAssisted = aiAssisted,
+                    visibility = visibility,
+                    gameMeta = gameMeta
+                ).onSuccess {
+                    _actionBanner.value = if (visibility == "PRIVATE") {
+                        "${postType.label} saved privately to your profile."
+                    } else {
+                        "${postType.label} published to ANGELRYN!"
+                    }
+                }.onFailure {
+                    _actionBanner.value = it.localizedMessage ?: "Failed to publish post."
                 }
-            }.onFailure {
-                _actionBanner.value = it.localizedMessage ?: "Failed to publish post."
+            } finally {
+                isPublishingPost = false
             }
         }
     }
 
     fun toggleReaction(post: Post, reactionType: ReactionType) {
+        if (!inFlightReactionPostIds.add(post.id)) return
         val existing = likedPostsMap.value[post.id]
         val me = activeUserOrFallback()
         viewModelScope.launch {
-            socialRepo.toggleReaction(post, me, reactionType, existing)
-                .onFailure { _actionBanner.value = it.localizedMessage ?: "Reaction failed." }
+            try {
+                socialRepo.toggleReaction(post, me, reactionType, existing)
+                    .onFailure { _actionBanner.value = it.localizedMessage ?: "Reaction failed." }
+            } finally {
+                inFlightReactionPostIds.remove(post.id)
+            }
         }
     }
 
@@ -1056,15 +1158,28 @@ class AngelrynViewModel(
         }
     }
 
-    fun addComment(post: Post, body: String, parentCommentId: String? = null) {
+    fun addComment(
+        post: Post,
+        body: String,
+        parentCommentId: String? = null,
+        replyToAuthorId: String? = null
+    ) {
         val me = activeUserOrFallback()
         if (me.suspended || me.restricted) {
             _actionBanner.value = "Your account is currently restricted from commenting."
             return
         }
         viewModelScope.launch {
-            socialRepo.addComment(post, me, body, parentCommentId)
+            socialRepo.addComment(post, me, body, parentCommentId, replyToAuthorId)
                 .onFailure { _actionBanner.value = it.localizedMessage ?: "Comment failed." }
+        }
+    }
+
+    fun deleteComment(postId: String, commentId: String) {
+        viewModelScope.launch {
+            socialRepo.deleteComment(postId, commentId)
+                .onSuccess { _actionBanner.value = "Comment deleted." }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not delete comment." }
         }
     }
 
@@ -1457,8 +1572,26 @@ class AngelrynViewModel(
         mentionUsers: List<UserProfile> = emptyList()
     ) {
         val me = activeUserOrFallback()
+        val resolvedMentions = if (conversation.isGroup()) {
+            val lower = text.lowercase()
+            val allWriters = (writersState.value as? UiState.Success)?.data.orEmpty()
+            val byTyping = allWriters.filter { w ->
+                w.userId in conversation.participantIds &&
+                    w.userId != currentUserId &&
+                    w.username.isNotBlank() &&
+                    lower.contains("@${w.username.lowercase()}")
+            }
+            (mentionUsers + byTyping).distinctBy { it.userId }
+        } else {
+            mentionUsers
+        }
+        val shouldTriggerGroupAngelAi = conversation.isGroup() &&
+            messageType == "TEXT" &&
+            mentionsAngelAi(text)
+        val priorContext = if (shouldTriggerGroupAngelAi) selectedMessages.value else emptyList()
+
         viewModelScope.launch {
-            messengerRepo.sendMessage(
+            val sendRes = messengerRepo.sendMessage(
                 conversation = conversation,
                 sender = me,
                 text = text,
@@ -1474,8 +1607,37 @@ class AngelrynViewModel(
                 audioDurationSec = audioDurationSec,
                 voiceTitle = voiceTitle,
                 replyTo = replyTo,
-                mentionUsers = mentionUsers
-            ).onFailure { _actionBanner.value = it.localizedMessage ?: "Message failed." }
+                mentionUsers = resolvedMentions
+            )
+            sendRes.onFailure { _actionBanner.value = it.localizedMessage ?: "Message failed." }
+
+            if (sendRes.isSuccess && shouldTriggerGroupAngelAi) {
+                if (_angelAiGroupTypingConvId.value == conversation.id) return@launch
+                _angelAiGroupTypingConvId.value = conversation.id
+                try {
+                    val replyRes = angelAiRepo.generateGroupHelpReply(
+                        groupName = conversation.groupName,
+                        recentMessages = priorContext,
+                        requesterName = me.displayName.ifBlank { "Friend" },
+                        userQuestion = text,
+                        config = angelAiConfig.value
+                    )
+                    replyRes.onSuccess { aiText ->
+                        messengerRepo.sendAngelAiGroupReply(
+                            conversation = conversation,
+                            replyText = aiText,
+                            replyToText = text.take(240),
+                            replyToSenderName = me.displayName.ifBlank { "Member" }
+                        )
+                    }.onFailure { err ->
+                        _actionBanner.value = err.localizedMessage ?: "ANGEL AI couldn't reply right now."
+                    }
+                } finally {
+                    if (_angelAiGroupTypingConvId.value == conversation.id) {
+                        _angelAiGroupTypingConvId.value = null
+                    }
+                }
+            }
         }
     }
 
@@ -2383,6 +2545,10 @@ class AngelrynViewModel(
         transactionReference: String,
         proofImageData: String
     ) {
+        if (PAYMENTS_TEMPORARILY_LOCKED) {
+            _actionBanner.value = PAYMENTS_LOCKED_MESSAGE
+            return
+        }
         val me = activeUserOrFallback()
         viewModelScope.launch {
             nglRepo.submitVerificationRequest(me, featureType, paymentMethod, transactionReference, proofImageData)
@@ -2498,12 +2664,22 @@ class AngelrynViewModel(
         )
 
     val creatorAnalytics: StateFlow<CreatorAnalyticsSummary> = combine(
-        currentUserProfile,
-        myPosts,
-        myBooks
-    ) { profileState, posts, books ->
+        combine(currentUserProfile, myPosts, myBooks) { p, posts, books -> Triple(p, posts, books) },
+        stories,
+        bookmarksList,
+        followingIds
+    ) { (profileState, posts, books), allStories, savedBookmarks, following ->
         val profile = (profileState as? UiState.Success)?.data
-        computeCreatorAnalytics(profile, posts, books)
+        val uid = profile?.userId ?: currentUserId
+        val mineStories = allStories.filter { it.authorId == uid }
+        computeCreatorAnalytics(
+            profile = profile,
+            myPosts = posts,
+            myBooks = books,
+            myStories = mineStories,
+            myBookmarksCount = savedBookmarks.size.toLong(),
+            actualFollowingCount = following.size.toLong()
+        )
     }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000L),
@@ -2525,36 +2701,43 @@ class AngelrynViewModel(
     }
 
     fun createStory(draft: com.example.ui.screens.StoryDraftPayload) {
+        if (isPublishingStory) return
         val author = activeUserOrFallback()
         val allowed = if (draft.visibility == "CLOSE_FRIENDS") {
             privateAccount.value?.closeFriendIds.orEmpty()
         } else emptyList()
+        isPublishingStory = true
         viewModelScope.launch {
-            plusRepo.createStory(
-                author = author,
-                mediaType = draft.mediaType,
-                text = draft.text,
-                mediaData = draft.mediaData,
-                mediaUri = draft.mediaUri,
-                extraMediaData = draft.extraMediaData,
-                videoDurationSec = draft.videoDurationSec,
-                trimStartSec = draft.trimStartSec,
-                trimEndSec = draft.trimEndSec,
-                musicVideoId = draft.musicVideoId,
-                musicTitle = draft.musicTitle,
-                musicArtist = draft.musicArtist,
-                musicStartSec = draft.musicStartSec,
-                stickers = draft.stickers,
-                subtitleText = draft.subtitleText,
-                bgTheme = draft.bgTheme,
-                visibility = draft.visibility,
-                allowedViewerIds = allowed,
-                isHighlight = draft.isHighlight,
-                highlightTitle = draft.highlightTitle
-            ).onSuccess {
-                _actionBanner.value = "Story shared for 24 hours!"
-            }.onFailure {
-                _actionBanner.value = it.localizedMessage ?: "Could not share story."
+            try {
+                plusRepo.createStory(
+                    author = author,
+                    mediaType = draft.mediaType,
+                    text = draft.text,
+                    mediaData = draft.mediaData,
+                    mediaUri = draft.mediaUri,
+                    extraMediaData = draft.extraMediaData,
+                    videoDurationSec = draft.videoDurationSec,
+                    trimStartSec = draft.trimStartSec,
+                    trimEndSec = draft.trimEndSec,
+                    musicVideoId = draft.musicVideoId,
+                    musicTitle = draft.musicTitle,
+                    musicArtist = draft.musicArtist,
+                    musicStartSec = draft.musicStartSec,
+                    stickers = draft.stickers,
+                    subtitleText = draft.subtitleText,
+                    bgTheme = draft.bgTheme,
+                    visibility = draft.visibility,
+                    allowedViewerIds = allowed,
+                    hiddenFromUserIds = draft.hiddenFromUserIds,
+                    isHighlight = draft.isHighlight,
+                    highlightTitle = draft.highlightTitle
+                ).onSuccess {
+                    _actionBanner.value = "Story shared for 24 hours!"
+                }.onFailure {
+                    _actionBanner.value = it.localizedMessage ?: "Could not share story."
+                }
+            } finally {
+                isPublishingStory = false
             }
         }
     }
@@ -2564,10 +2747,7 @@ class AngelrynViewModel(
     }
 
     fun reactToStory(story: StoryItem, emoji: String) {
-        viewModelScope.launch {
-            plusRepo.reactToStory(story, emoji)
-                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not react." }
-        }
+        reactToStoryBatch(story, mapOf(emoji to 1L))
     }
 
     fun reactToStoryBatch(story: StoryItem, addedCounts: Map<String, Long>) {
@@ -3198,6 +3378,717 @@ class AngelrynViewModel(
             angelAiRepo.adminClearErrorLogs()
                 .onSuccess { _actionBanner.value = "Error monitor cleared." }
                 .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not clear error logs." }
+        }
+    }
+
+    // --- 12-Seat Voice Pyramid ("Tatsulok") Competition Actions ---
+
+    fun createPyramidRoom(
+        title: String,
+        category: String,
+        roundDurationSec: Long,
+        onCreated: (String) -> Unit
+    ) {
+        val repo = pyramidRepo ?: return
+        val me = activeUserOrFallback()
+        viewModelScope.launch {
+            repo.createPyramidRoom(me, title, category, roundDurationSec)
+                .onSuccess { roomId ->
+                    _selectedPyramidRoomId.value = roomId
+                    _actionBanner.value = "Voice Pyramid is LIVE! Seat #1 claimed."
+                    onCreated(roomId)
+                }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not create Voice Pyramid." }
+        }
+    }
+
+    fun takePyramidSeat(roomId: String, seatNumber: Int, previousSeatNumber: Int? = null) {
+        val repo = pyramidRepo ?: return
+        val me = activeUserOrFallback()
+        viewModelScope.launch {
+            repo.takeSeat(roomId, seatNumber, me, previousSeatNumber)
+                .onSuccess { _actionBanner.value = "You're now on Seat #$seatNumber!" }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Seat unavailable." }
+        }
+    }
+
+    fun leavePyramidSeat(roomId: String, seatNumber: Int) {
+        val repo = pyramidRepo ?: return
+        viewModelScope.launch {
+            repo.leaveSeat(roomId, seatNumber)
+                .onSuccess { _actionBanner.value = "Left Seat #$seatNumber." }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not leave seat." }
+        }
+    }
+
+    fun updatePyramidMicState(roomId: String, seatNumber: Int, muted: Boolean, speaking: Boolean) {
+        val repo = pyramidRepo ?: return
+        viewModelScope.launch {
+            repo.updateSeatMicState(roomId, seatNumber, muted, speaking)
+        }
+    }
+
+    fun publishPyramidVoiceClip(roomId: String, seatNumber: Int, audioBase64: String, durationSec: Long) {
+        val repo = pyramidRepo ?: return
+        val me = activeUserOrFallback()
+        viewModelScope.launch {
+            repo.publishVoiceClip(roomId, seatNumber, me, audioBase64, durationSec)
+                .onSuccess { _actionBanner.value = "Voice drop sent to Seat #$seatNumber!" }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not send voice drop." }
+        }
+    }
+
+    fun cheerPyramidSeat(room: PyramidRoom, seat: PyramidSeat, gift: PyramidCheerGift) {
+        val repo = pyramidRepo ?: return
+        val me = activeUserOrFallback()
+        viewModelScope.launch {
+            repo.cheerSeat(room, seat, me, gift)
+                .onSuccess { _actionBanner.value = "Sent ${gift.emoji} +${gift.points} pts to ${seat.displayName}!" }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not send cheer." }
+        }
+    }
+
+    fun finishPyramidRound(room: PyramidRoom, seats: List<PyramidSeat>) {
+        val repo = pyramidRepo ?: return
+        val me = activeUserOrFallback()
+        viewModelScope.launch {
+            repo.finishRound(room, seats, me)
+                .onSuccess { _actionBanner.value = "Round ${room.roundNumber} finished!" }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not finish round." }
+        }
+    }
+
+    fun startNextPyramidRound(room: PyramidRoom, seats: List<PyramidSeat>) {
+        val repo = pyramidRepo ?: return
+        val me = activeUserOrFallback()
+        viewModelScope.launch {
+            repo.startNextRound(room, seats, me)
+                .onSuccess { _actionBanner.value = "Round ${room.roundNumber + 1L} started!" }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not start next round." }
+        }
+    }
+
+    fun adjustPyramidViewerCount(roomId: String, delta: Long) {
+        val repo = pyramidRepo ?: return
+        viewModelScope.launch { repo.adjustViewerCount(roomId, delta) }
+    }
+
+    fun setPyramidHostActive(roomId: String, active: Boolean) {
+        val repo = pyramidRepo ?: return
+        viewModelScope.launch { repo.setHostActive(roomId, active) }
+    }
+
+    fun endPyramidRoom(roomId: String) {
+        val repo = pyramidRepo ?: return
+        val me = activeUserOrFallback()
+        viewModelScope.launch {
+            repo.endPyramidRoom(roomId, me)
+                .onSuccess { _actionBanner.value = "Voice Pyramid ended and removed from News Feed." }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not end Voice Pyramid." }
+        }
+    }
+
+    fun deletePyramidRoom(roomId: String) {
+        val repo = pyramidRepo ?: return
+        viewModelScope.launch {
+            repo.deletePyramidRoom(roomId)
+                .onSuccess { _actionBanner.value = "Voice Pyramid room deleted." }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not delete room." }
+        }
+    }
+
+    fun sendPyramidChat(roomId: String, text: String) {
+        val repo = pyramidRepo ?: return
+        val me = activeUserOrFallback()
+        viewModelScope.launch {
+            repo.sendChatMessage(roomId, me, text)
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Message failed." }
+        }
+    }
+
+    fun submitPyramidJoinRequest(roomId: String, preferredSeatNumber: Long = 0L) {
+        val repo = pyramidRepo ?: return
+        val me = activeUserOrFallback()
+        viewModelScope.launch {
+            repo.submitJoinRequest(roomId, me, preferredSeatNumber)
+                .onSuccess { _actionBanner.value = "Join request sent! Waiting for Host / King approval." }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not send join request." }
+        }
+    }
+
+    fun respondPyramidJoinRequest(
+        roomId: String,
+        request: PyramidJoinRequest,
+        approved: Boolean,
+        seats: List<PyramidSeat>
+    ) {
+        val repo = pyramidRepo ?: return
+        val me = activeUserOrFallback()
+        viewModelScope.launch {
+            repo.respondJoinRequest(roomId, request, me, approved, seats)
+                .onSuccess {
+                    _actionBanner.value = if (approved) {
+                        "${request.displayName} approved to enter the stage!"
+                    } else {
+                        "Request declined."
+                    }
+                }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not update request." }
+        }
+    }
+
+    fun inviteFriendToPyramid(room: PyramidRoom, friend: UserProfile) {
+        val repo = pyramidRepo ?: return
+        val me = activeUserOrFallback()
+        viewModelScope.launch {
+            repo.inviteFriendToPyramid(room, me, friend.userId)
+                .onSuccess { _actionBanner.value = "Voice invite sent to ${friend.displayName}!" }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not send invite." }
+        }
+    }
+
+    // --- Classic 30 Brick Games ("Brick Game 9999") ---
+    fun createBrickMatch(
+        gameType: BrickGameType,
+        invitedFriend: UserProfile? = null,
+        onCreated: (String) -> Unit
+    ) {
+        val repo = brickGameRepo ?: return
+        val me = activeUserOrFallback()
+        viewModelScope.launch {
+            repo.createMatch(me, gameType, invitedFriend)
+                .onSuccess { matchId ->
+                    _actionBanner.value = if (invitedFriend != null) {
+                        "1v1 ${gameType.shortTitle} invite sent to ${invitedFriend.displayName}! Waiting for response."
+                    } else {
+                        "1v1 ${gameType.shortTitle} room ready! Waiting for opponent."
+                    }
+                    onCreated(matchId)
+                }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not create 1v1 match." }
+        }
+    }
+
+    fun joinBrickMatch(match: BrickMatchRoom) {
+        val repo = brickGameRepo ?: return
+        val me = activeUserOrFallback()
+        viewModelScope.launch {
+            repo.joinMatch(match.id, me)
+                .onSuccess { _actionBanner.value = "Accepted 1v1 ${BrickGameType.fromRaw(match.gameType).shortTitle}! Let's play!" }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not join match." }
+        }
+    }
+
+    fun declineBrickMatch(match: BrickMatchRoom) {
+        val repo = brickGameRepo ?: return
+        val me = activeUserOrFallback()
+        viewModelScope.launch {
+            repo.declineMatch(match.id, me)
+                .onSuccess { _actionBanner.value = "Declined 1v1 invite from ${match.hostName}." }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not decline invite." }
+        }
+    }
+
+    fun cancelBrickMatch(matchId: String) {
+        val repo = brickGameRepo ?: return
+        viewModelScope.launch {
+            repo.cancelMatch(matchId)
+                .onSuccess { _actionBanner.value = "1v1 invite cancelled." }
+        }
+    }
+
+    fun updateBrickMatchScore(
+        match: BrickMatchRoom,
+        score: Long,
+        alive: Boolean,
+        grid: String = "",
+        level: Int = 1
+    ) {
+        val repo = brickGameRepo ?: return
+        val isHost = match.hostId == currentUserId
+        viewModelScope.launch {
+            repo.updateScore(match, isHost, score, alive, grid, level)
+        }
+    }
+
+    fun inviteFriendToBrickMatch(friend: UserProfile, matchId: String, game: BrickGameType) {
+        val repo = brickGameRepo ?: return
+        val me = activeUserOrFallback()
+        viewModelScope.launch {
+            repo.inviteFriendToMatch(me, friend.userId, matchId, game)
+                .onSuccess { _actionBanner.value = "Challenge sent to ${friend.displayName}!" }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not send challenge." }
+        }
+    }
+
+    fun publishBrickMatchVoiceClip(match: BrickMatchRoom, audioBase64: String, durationSec: Long) {
+        val repo = brickGameRepo ?: return
+        val isHost = match.hostId == currentUserId
+        viewModelScope.launch {
+            repo.publishVoiceClip(match, isHost, audioBase64, durationSec)
+                .onSuccess { _actionBanner.value = "Voice sent (${durationSec}s)!" }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not send voice clip." }
+        }
+    }
+
+    fun setBrickMatchMuted(match: BrickMatchRoom, muted: Boolean) {
+        val repo = brickGameRepo ?: return
+        val isHost = match.hostId == currentUserId
+        viewModelScope.launch {
+            repo.setMuted(match, isHost, muted)
+        }
+    }
+
+    fun postBrickGameScore(
+        title: String,
+        body: String,
+        gameMeta: com.example.games.BrickGamePostMeta? = null,
+        mediaData: String? = null
+    ) {
+        val hasImage = !mediaData.isNullOrBlank()
+        createPost(
+            postType = PostType.THOUGHT,
+            category = "Brick Games",
+            title = title,
+            body = body,
+            mediaType = if (hasImage) "IMAGE" else "NONE",
+            mediaData = mediaData,
+            hashtags = listOf("#BrickGame9999", "#ANGELRYN", "#Games"),
+            gameMeta = gameMeta
+        )
+    }
+
+    // =========================================================================
+    // Profile Pyramid Friends Connection (Customizable Pyramid + Group Chat)
+    // =========================================================================
+    val myProfilePyramidConfig: StateFlow<ProfilePyramidConfig> =
+        (profilePyramidRepo?.observeConfig(currentUserId) ?: flowOf(ProfilePyramidConfig(ownerId = currentUserId)))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), ProfilePyramidConfig(ownerId = currentUserId))
+
+    val myProfilePyramidMessages: StateFlow<List<ProfilePyramidMessage>> =
+        (profilePyramidRepo?.observeMessages(currentUserId) ?: flowOf(emptyList()))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    private val _viewedPyramidOwnerId = MutableStateFlow<String?>(null)
+
+    val viewedProfilePyramidConfig: StateFlow<ProfilePyramidConfig> =
+        _viewedPyramidOwnerId.flatMapLatest { oid ->
+            if (oid.isNullOrBlank() || profilePyramidRepo == null) flowOf(ProfilePyramidConfig(ownerId = oid.orEmpty()))
+            else profilePyramidRepo.observeConfig(oid)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), ProfilePyramidConfig())
+
+    val viewedProfilePyramidMessages: StateFlow<List<ProfilePyramidMessage>> =
+        _viewedPyramidOwnerId.flatMapLatest { oid ->
+            if (oid.isNullOrBlank() || profilePyramidRepo == null) flowOf(emptyList())
+            else profilePyramidRepo.observeMessages(oid)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    fun selectProfilePyramidOwner(ownerId: String?) {
+        _viewedPyramidOwnerId.value = ownerId?.takeIf { it.isNotBlank() }
+    }
+
+    fun saveMyProfilePyramidConfig(
+        title: String,
+        motto: String,
+        ownerNote: String,
+        layout: ProfilePyramidLayout,
+        theme: ProfilePyramidTheme,
+        pinnedFriendIds: List<String>,
+        chatEnabled: Boolean
+    ) {
+        val repo = profilePyramidRepo ?: return
+        viewModelScope.launch {
+            repo.saveConfig(title, motto, ownerNote, layout, theme, pinnedFriendIds, chatEnabled)
+                .onSuccess { _actionBanner.value = "Pyramid Connection saved!" }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not save Pyramid settings." }
+        }
+    }
+
+    fun sendProfilePyramidMessage(ownerId: String, text: String, replyToName: String = "") {
+        val repo = profilePyramidRepo ?: return
+        val me = (currentUserProfile.value as? UiState.Success)?.data ?: UserProfile(
+            userId = currentUserId,
+            displayName = currentUserEmail.substringBefore("@").ifBlank { "Writer" }
+        )
+        viewModelScope.launch {
+            repo.sendMessage(ownerId, me, text, replyToName)
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not send message." }
+        }
+    }
+
+    fun deleteProfilePyramidMessage(ownerId: String, messageId: String) {
+        val repo = profilePyramidRepo ?: return
+        viewModelScope.launch {
+            repo.deleteMessage(ownerId, messageId)
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not delete message." }
+        }
+    }
+
+    // =========================================================================
+    // Shadow Cyber Command (Founder-Only Defensive Security Intelligence Center)
+    // =========================================================================
+    val cyberSecurityEvents: StateFlow<List<CyberSecurityEvent>> =
+        (if (isAdmin && shadowCyberRepo != null) shadowCyberRepo.observeSecurityEvents() else flowOf(emptyList()))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val cyberBlackBoxEntries: StateFlow<List<CyberBlackBoxEntry>> =
+        (if (isAdmin && shadowCyberRepo != null) shadowCyberRepo.observeBlackBox() else flowOf(emptyList()))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val cyberCommandHistory: StateFlow<List<CyberCommandLogEntry>> =
+        (if (isAdmin && shadowCyberRepo != null) shadowCyberRepo.observeCommandHistory() else flowOf(emptyList()))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    private val _cyberDiagnosticReport = MutableStateFlow<CyberDiagnosticReport?>(null)
+    val cyberDiagnosticReport: StateFlow<CyberDiagnosticReport?> = _cyberDiagnosticReport.asStateFlow()
+
+    private val _cyberDiagnosticRunning = MutableStateFlow(false)
+    val cyberDiagnosticRunning: StateFlow<Boolean> = _cyberDiagnosticRunning.asStateFlow()
+
+    fun runShadowCyberDiagnostics() {
+        if (!isAdmin) return
+        val repo = shadowCyberRepo ?: return
+        if (_cyberDiagnosticRunning.value) return
+        viewModelScope.launch {
+            _cyberDiagnosticRunning.value = true
+            try {
+                _cyberDiagnosticReport.value = repo.runLiveDiagnostic(
+                    users = adminAllUsers.value,
+                    posts = adminAllPosts.value,
+                    books = adminAllBooks.value,
+                    angelAiErrors = founderAngelAiErrors.value
+                )
+            } finally {
+                _cyberDiagnosticRunning.value = false
+            }
+        }
+    }
+
+    fun reviewShadowCyberEvent(eventId: String, newStatus: String, note: String) {
+        if (!isAdmin) return
+        val repo = shadowCyberRepo ?: return
+        viewModelScope.launch {
+            repo.reviewSecurityEvent(eventId, newStatus, note)
+                .onSuccess { _actionBanner.value = "Security event marked $newStatus." }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not update event." }
+        }
+    }
+
+    fun logShadowCyberEvent(
+        title: String,
+        eventType: String,
+        service: String,
+        risk: CyberRiskLevel,
+        reason: String,
+        targetUserRef: String = "",
+        simulated: Boolean = false
+    ) {
+        if (!isAdmin) return
+        val repo = shadowCyberRepo ?: return
+        viewModelScope.launch {
+            repo.logSecurityEvent(title, eventType, service, risk, reason, targetUserRef, simulated)
+                .onSuccess {
+                    _actionBanner.value = if (simulated) "[TEST MODE] Simulation logged." else "Flagged to Threat Timeline."
+                }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not log security event." }
+        }
+    }
+
+    fun recordShadowCyberCommand(
+        action: String,
+        target: String,
+        result: String,
+        simulated: Boolean = false
+    ) {
+        if (!isAdmin) return
+        val repo = shadowCyberRepo ?: return
+        viewModelScope.launch {
+            repo.recordCommandAction(action, target, result, simulated)
+        }
+    }
+
+    // =========================================================================
+    // Merlita AI — "Guess the Impostor" inside Profile Pyramid Connection
+    // =========================================================================
+    private val _selectedImpostorGameId = MutableStateFlow<String?>(null)
+    val selectedImpostorGameId: StateFlow<String?> = _selectedImpostorGameId.asStateFlow()
+
+    val myImpostorGames: StateFlow<List<ImpostorGameRoom>> =
+        (merlitaImpostorRepo?.observeActiveGames(currentUserId) ?: flowOf(emptyList()))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val viewedImpostorGames: StateFlow<List<ImpostorGameRoom>> =
+        _viewedPyramidOwnerId.flatMapLatest { oid ->
+            if (oid.isNullOrBlank() || merlitaImpostorRepo == null) flowOf(emptyList())
+            else merlitaImpostorRepo.observeActiveGames(oid)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val myImpostorMessages: StateFlow<List<ImpostorGameMessage>> =
+        combine(_selectedImpostorGameId, myImpostorGames) { sel, games ->
+            sel?.takeIf { id -> games.any { it.id == id } } ?: games.firstOrNull()?.id
+        }.flatMapLatest { gid ->
+            if (gid.isNullOrBlank() || merlitaImpostorRepo == null) flowOf(emptyList())
+            else merlitaImpostorRepo.observeGameMessages(currentUserId, gid)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val viewedImpostorMessages: StateFlow<List<ImpostorGameMessage>> =
+        combine(_viewedPyramidOwnerId, _selectedImpostorGameId, viewedImpostorGames) { oid, sel, games ->
+            val gid = sel?.takeIf { id -> games.any { it.id == id } } ?: games.firstOrNull()?.id
+            oid to gid
+        }.flatMapLatest { (oid, gid) ->
+            if (oid.isNullOrBlank() || gid.isNullOrBlank() || merlitaImpostorRepo == null) flowOf(emptyList())
+            else merlitaImpostorRepo.observeGameMessages(oid, gid)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    private val _impostorBusy = MutableStateFlow(false)
+    val impostorBusy: StateFlow<Boolean> = _impostorBusy.asStateFlow()
+
+    private val _impostorError = MutableStateFlow<String?>(null)
+    val impostorError: StateFlow<String?> = _impostorError.asStateFlow()
+
+    fun clearImpostorError() {
+        _impostorError.value = null
+    }
+
+    fun selectImpostorGame(gameId: String?) {
+        _selectedImpostorGameId.value = gameId
+        _impostorError.value = null
+    }
+
+    fun startImpostorGame(ownerId: String, invitedFriends: List<UserProfile>, topicHint: String) {
+        val repo = merlitaImpostorRepo ?: return
+        val me = (currentUserProfile.value as? UiState.Success)?.data ?: UserProfile(
+            userId = currentUserId,
+            displayName = currentUserEmail.substringBefore("@").ifBlank { "Host" }
+        )
+        viewModelScope.launch {
+            _impostorBusy.value = true
+            _impostorError.value = null
+            repo.createLobby(ownerId, me, invitedFriends, topicHint)
+                .onSuccess { newId ->
+                    _selectedImpostorGameId.value = newId
+                    _actionBanner.value = "Pyramid Impostor Lobby created! Waiting for friends to Accept (3+ players)."
+                }
+                .onFailure {
+                    val msg = it.localizedMessage ?: "Could not create Impostor lobby."
+                    _impostorError.value = msg
+                    _actionBanner.value = msg
+                }
+            _impostorBusy.value = false
+        }
+    }
+
+    fun acceptImpostorInvite(ownerId: String, game: ImpostorGameRoom) {
+        val repo = merlitaImpostorRepo ?: return
+        viewModelScope.launch {
+            _impostorBusy.value = true
+            _impostorError.value = null
+            repo.acceptInvite(ownerId, game)
+                .onSuccess { _actionBanner.value = "You joined the Pyramid Impostor lobby!" }
+                .onFailure {
+                    val msg = it.localizedMessage ?: "Could not join lobby."
+                    _impostorError.value = msg
+                    _actionBanner.value = msg
+                }
+            _impostorBusy.value = false
+        }
+    }
+
+    fun startImpostorRound(ownerId: String, game: ImpostorGameRoom, topicHint: String = game.topic) {
+        val repo = merlitaImpostorRepo ?: return
+        viewModelScope.launch {
+            _impostorBusy.value = true
+            _impostorError.value = null
+            _actionBanner.value = "Merlita AI is preparing easy secret words..."
+            repo.startRound(ownerId, game, topicHint)
+                .onSuccess { _actionBanner.value = "Round started! Check your secret word in the pyramid." }
+                .onFailure {
+                    val msg = it.localizedMessage ?: "Merlita AI couldn't start the round. Please retry."
+                    _impostorError.value = msg
+                    _actionBanner.value = msg
+                }
+            _impostorBusy.value = false
+        }
+    }
+
+    fun voteImpostor(ownerId: String, game: ImpostorGameRoom, suspectId: String) {
+        val repo = merlitaImpostorRepo ?: return
+        viewModelScope.launch {
+            repo.castVote(ownerId, game, suspectId)
+                .onFailure {
+                    val msg = it.localizedMessage ?: "Could not cast vote."
+                    _impostorError.value = msg
+                    _actionBanner.value = msg
+                }
+        }
+    }
+
+    fun leaveImpostorGame(ownerId: String, game: ImpostorGameRoom) {
+        val repo = merlitaImpostorRepo ?: return
+        viewModelScope.launch {
+            repo.leaveGame(ownerId, game)
+                .onSuccess { _actionBanner.value = "You left the Impostor room." }
+                .onFailure {
+                    val msg = it.localizedMessage ?: "Could not leave game."
+                    _impostorError.value = msg
+                    _actionBanner.value = msg
+                }
+        }
+    }
+
+    fun sendImpostorClueMessage(ownerId: String, game: ImpostorGameRoom, text: String) {
+        val repo = merlitaImpostorRepo ?: return
+        val me = (currentUserProfile.value as? UiState.Success)?.data ?: UserProfile(
+            userId = currentUserId,
+            displayName = currentUserEmail.substringBefore("@").ifBlank { "Player" }
+        )
+        viewModelScope.launch {
+            repo.sendClueMessage(ownerId, game, me, text)
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not send clue." }
+        }
+    }
+
+    // =========================================================================
+    // Wilma AI — Calm, Non-Pushy Search Helper (`@Wilma AI` in Search bars)
+    // =========================================================================
+    private val _wilmaUiState = MutableStateFlow<WilmaSearchUiState>(WilmaSearchUiState.Idle)
+    val wilmaUiState: StateFlow<WilmaSearchUiState> = _wilmaUiState.asStateFlow()
+    private var wilmaJob: Job? = null
+
+    fun askWilmaSearch(query: String, catalogSummary: String) {
+        val repo = wilmaSearchRepo ?: return
+        val displayQuery = com.example.data.stripWilmaMention(query).ifBlank { "Explore ANGELRYN" }
+        wilmaJob?.cancel()
+        wilmaJob = viewModelScope.launch {
+            _wilmaUiState.value = WilmaSearchUiState.Loading(displayQuery)
+            try {
+                var finalText = ""
+                repo.streamSearchHelp(query, catalogSummary).collect { streamed ->
+                    finalText = streamed
+                    _wilmaUiState.value = WilmaSearchUiState.Streaming(displayQuery, streamed)
+                }
+                _wilmaUiState.value = WilmaSearchUiState.Success(displayQuery, finalText)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _wilmaUiState.value = WilmaSearchUiState.Error(
+                    displayQuery,
+                    friendlyAngelAiErrorMessage(e).ifBlank { "Wilma AI couldn't respond right now. Please try again." }
+                )
+            }
+        }
+    }
+
+    fun dismissWilma() {
+        wilmaJob?.cancel()
+        _wilmaUiState.value = WilmaSearchUiState.Idle
+    }
+
+    // =========================================================================
+    // Limited Staff Desk & Account Recovery / Deactivation
+    // =========================================================================
+    val myStaffRole: StateFlow<PanelStaffMember?> =
+        (staffRecoveryRepo?.observeMyStaffStatus(currentUserId) ?: flowOf(null))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+    val panelStaffMembers: StateFlow<List<PanelStaffMember>> =
+        (if (isAdmin && staffRecoveryRepo != null) staffRecoveryRepo.observeStaffMembers() else flowOf(emptyList()))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val recoveryInquiries: StateFlow<List<AccountRecoveryInquiry>> =
+        combine(myStaffRole, flowOf(isAdmin)) { staff, admin -> admin || staff != null }
+            .flatMapLatest { allowed ->
+                if (allowed && staffRecoveryRepo != null) staffRecoveryRepo.observeAllInquiries()
+                else flowOf(emptyList())
+            }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val myRecoveryInquiries: StateFlow<List<AccountRecoveryInquiry>> =
+        (staffRecoveryRepo?.observeMyInquiries(currentUserId) ?: flowOf(emptyList()))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    fun invitePanelStaff(targetUser: UserProfile) {
+        if (!isAdmin) return
+        val repo = staffRecoveryRepo ?: return
+        viewModelScope.launch {
+            repo.inviteStaff(targetUser)
+                .onSuccess { _actionBanner.value = "${targetUser.displayName} invited as limited Staff." }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not invite staff." }
+        }
+    }
+
+    fun removePanelStaff(userId: String) {
+        if (!isAdmin) return
+        val repo = staffRecoveryRepo ?: return
+        viewModelScope.launch {
+            repo.removeStaff(userId)
+                .onSuccess { _actionBanner.value = "Staff access removed." }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not remove staff." }
+        }
+    }
+
+    fun submitAccountInquiry(inquiryType: String, details: String, proofNote: String) {
+        val repo = staffRecoveryRepo ?: return
+        val me = (currentUserProfile.value as? UiState.Success)?.data ?: UserProfile(
+            userId = currentUserId,
+            displayName = currentUserEmail.substringBefore("@").ifBlank { "Writer" }
+        )
+        viewModelScope.launch {
+            repo.submitUserInquiry(me, inquiryType, details, proofNote)
+                .onSuccess { _actionBanner.value = "Inquiry submitted! Staff & Founder will review it." }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not submit inquiry." }
+        }
+    }
+
+    fun staffReplyInquiry(inquiryId: String, staffName: String, reply: String, escalate: Boolean) {
+        val repo = staffRecoveryRepo ?: return
+        viewModelScope.launch {
+            repo.staffReplyAndEscalate(inquiryId, staffName, reply, escalate)
+                .onSuccess {
+                    _actionBanner.value = if (escalate) "Verified & forwarded to Founder!" else "Reply sent to user."
+                }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not update inquiry." }
+        }
+    }
+
+    fun founderRestoreUserAccount(inquiry: AccountRecoveryInquiry, note: String) {
+        if (!isAdmin) return
+        val repo = staffRecoveryRepo ?: return
+        viewModelScope.launch {
+            repo.founderRestoreAccount(inquiry, note)
+                .onSuccess {
+                    _actionBanner.value = "Account restored for ${inquiry.displayName}!"
+                    shadowCyberRepo?.recordCommandAction("RESTORE_ACCOUNT", inquiry.userId, "RESTORED", false)
+                }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not restore account." }
+        }
+    }
+
+    fun founderCloseInquiry(inquiryId: String, note: String) {
+        if (!isAdmin) return
+        val repo = staffRecoveryRepo ?: return
+        viewModelScope.launch {
+            repo.founderCloseInquiry(inquiryId, note)
+                .onSuccess { _actionBanner.value = "Inquiry closed." }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not close inquiry." }
+        }
+    }
+
+    fun deactivateMyAccount(isDeleteRequest: Boolean, reason: String) {
+        val repo = staffRecoveryRepo ?: return
+        val me = (currentUserProfile.value as? UiState.Success)?.data ?: UserProfile(
+            userId = currentUserId,
+            displayName = currentUserEmail.substringBefore("@").ifBlank { "Writer" }
+        )
+        viewModelScope.launch {
+            repo.deactivateMyAccount(me, isDeleteRequest, reason)
+                .onSuccess {
+                    _actionBanner.value = if (isDeleteRequest) {
+                        "Deletion request sent! Data is safely preserved until Founder reviews."
+                    } else {
+                        "Account deactivated & hidden. Contact Staff/Founder to restore anytime."
+                    }
+                }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not update account status." }
         }
     }
 

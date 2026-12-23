@@ -497,6 +497,9 @@ class NglAndVerificationRepository(
         transactionReference: String,
         proofImageData: String
     ): Result<Unit> {
+        if (PAYMENTS_TEMPORARILY_LOCKED) {
+            return Result.failure(IllegalStateException(PAYMENTS_LOCKED_MESSAGE))
+        }
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val cleanRef = transactionReference.trim().take(80)
         if (cleanRef.length < 3) {

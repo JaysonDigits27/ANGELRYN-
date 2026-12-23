@@ -100,6 +100,8 @@ import com.example.data.DEFAULT_NGL_PROMPT
 import com.example.data.FOUNDER_NAME
 import com.example.data.FOUNDER_PRIMARY_EMAIL
 import com.example.data.FOUNDER_USERNAME
+import com.example.data.PAYMENTS_LOCKED_MESSAGE
+import com.example.data.PAYMENTS_TEMPORARILY_LOCKED
 import com.example.data.PaymentConfig
 import com.example.data.PaymentMethodType
 import com.example.data.UiState
@@ -1053,6 +1055,45 @@ fun VerificationCenterScreen(
             }
         }
 
+        if (PAYMENTS_TEMPORARILY_LOCKED) {
+            item {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("payments_temporarily_locked_banner"),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = GoldBadgeBg.copy(alpha = 0.55f)),
+                    border = BorderStroke(1.2.dp, LiteraryGold)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Lock,
+                            contentDescription = "Payments temporarily unavailable",
+                            tint = DeepNavy,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "Payments Temporarily Unavailable",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = DeepNavy
+                            )
+                            Text(
+                                text = PAYMENTS_LOCKED_MESSAGE,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DeepNavy
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Official Gold Founder Seal Info
         item {
             Card(
@@ -1121,7 +1162,11 @@ fun VerificationCenterScreen(
                 } else {
                     "Get Verified (₱49)"
                 },
-                onOpenPayment = { activePaymentFeature = VerificationFeatureType.BLUE_BADGE }
+                onOpenPayment = {
+                    if (!PAYMENTS_TEMPORARILY_LOCKED) {
+                        activePaymentFeature = VerificationFeatureType.BLUE_BADGE
+                    }
+                }
             )
         }
 
@@ -1152,21 +1197,27 @@ fun VerificationCenterScreen(
                 } else {
                     "Unlock Separate Feature (₱49)"
                 },
-                onOpenPayment = { activePaymentFeature = VerificationFeatureType.ANON_IDENTITY_REVEAL }
+                onOpenPayment = {
+                    if (!PAYMENTS_TEMPORARILY_LOCKED) {
+                        activePaymentFeature = VerificationFeatureType.ANON_IDENTITY_REVEAL
+                    }
+                }
             )
         }
     }
 
-    activePaymentFeature?.let { feature ->
-        PaymentSubmissionDialog(
-            feature = feature,
-            paymentConfig = paymentConfig,
-            onDismiss = { activePaymentFeature = null },
-            onSubmit = { method, ref, proofData ->
-                onSubmitRequest(feature, method, ref, proofData)
-                activePaymentFeature = null
-            }
-        )
+    if (!PAYMENTS_TEMPORARILY_LOCKED) {
+        activePaymentFeature?.let { feature ->
+            PaymentSubmissionDialog(
+                feature = feature,
+                paymentConfig = paymentConfig,
+                onDismiss = { activePaymentFeature = null },
+                onSubmit = { method, ref, proofData ->
+                    onSubmitRequest(feature, method, ref, proofData)
+                    activePaymentFeature = null
+                }
+            )
+        }
     }
 }
 
@@ -1347,13 +1398,25 @@ private fun VerificationFeatureCard(
                             }
                         }
                     }
-                    Button(
-                        onClick = onOpenPayment,
-                        modifier = Modifier.fillMaxWidth().testTag(ctaTestTag)
-                    ) {
-                        Icon(Icons.Default.QrCode2, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(ctaLabel)
+                    if (PAYMENTS_TEMPORARILY_LOCKED) {
+                        OutlinedButton(
+                            onClick = {},
+                            enabled = false,
+                            modifier = Modifier.fillMaxWidth().testTag(ctaTestTag)
+                        ) {
+                            Icon(Icons.Default.Lock, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Payments Temporarily Unavailable")
+                        }
+                    } else {
+                        Button(
+                            onClick = onOpenPayment,
+                            modifier = Modifier.fillMaxWidth().testTag(ctaTestTag)
+                        ) {
+                            Icon(Icons.Default.QrCode2, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(ctaLabel)
+                        }
                     }
                 }
             }

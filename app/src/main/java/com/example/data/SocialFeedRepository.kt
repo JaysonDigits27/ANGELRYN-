@@ -517,10 +517,27 @@ class SocialFeedRepository(
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(Comment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .distinctBy { it.id }
                         .sortedBy { it.createdAt?.seconds ?: Long.MAX_VALUE }
                 }
                 .flowOn(Dispatchers.Default)
                 .logAndRethrow(OperationType.LIST, "posts/$postId/comments", uid)
+        )
+    }
+
+    fun observePostReactions(postId: String): Flow<List<PostReaction>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("posts").document(postId).collection("reactions")
+                .whereEqualTo("postId", postId)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(PostReaction::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .distinctBy { it.userId.ifBlank { it.id } }
+                        .sortedByDescending { it.updatedAt?.seconds ?: it.createdAt?.seconds ?: 0L }
+                }
+                .flowOn(Dispatchers.Default)
+                .logAndRethrow(OperationType.LIST, "posts/$postId/reactions", uid)
         )
     }
 
@@ -557,7 +574,8 @@ class SocialFeedRepository(
         bookId: String? = null,
         bookTitle: String? = null,
         aiAssisted: Boolean = false,
-        visibility: String = "PUBLIC"
+        visibility: String = "PUBLIC",
+        gameMeta: com.example.games.BrickGamePostMeta? = null
     ): Result<String> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val postId = "post_${UUID.randomUUID().toString().replace("-", "").take(16)}"
@@ -570,7 +588,7 @@ class SocialFeedRepository(
             }.filter { it.length > 1 }.distinct().take(10)
             val normalizedVisibility = if (visibility == "PRIVATE") "PRIVATE" else "PUBLIC"
 
-            val payload = mutableMapOf<String, Any?>(
+            val payloadMap = mutableMapOf<String, Any?>(
                 "authorId" to uid,
                 "authorName" to author.displayName.ifBlank { "Poet" }.take(80),
                 "authorUsername" to author.username.ifBlank { "poet" }.take(40),
@@ -584,7 +602,7 @@ class SocialFeedRepository(
                 "mediaType" to mediaType,
                 "mediaData" to mediaData?.take(290000),
                 "mediaUri" to mediaUri?.take(990),
-                "videoDurationSec" to videoDurationSec.coerceIn(0L, 3600L),
+                "videoDurationSec" to videoDurationSec.coerceIn(0L, 86400L),
                 "hashtags" to cleanTags,
                 "challengeId" to challengeId?.take(128),
                 "bookId" to bookId?.take(128),
@@ -597,7 +615,29 @@ class SocialFeedRepository(
                 "sharesCount" to 0L,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
-            ).filterValues { it != null } as Map<String, Any>
+            )
+            if (gameMeta != null) {
+                payloadMap["gameType"] = gameMeta.gameType.name
+                payloadMap["gameScore"] = gameMeta.score.coerceAtLeast(0L)
+                payloadMap["gameBestScore"] = gameMeta.bestScore.coerceAtLeast(0L)
+                payloadMap["gameLevel"] = gameMeta.level.coerceIn(0, com.example.games.MAX_BRICK_LEVEL)
+                payloadMap["gameMode"] = gameMeta.mode.name
+                if (!gameMeta.opponentName.isNullOrBlank()) {
+                    payloadMap["gameOpponentName"] = gameMeta.opponentName.take(80)
+                }
+                if (gameMeta.opponentScore != null) {
+                    payloadMap["gameOpponentScore"] = gameMeta.opponentScore.coerceAtLeast(0L)
+                }
+                payloadMap["gameRecordedFrames"] = gameMeta.recordedFrames.coerceIn(0, 1000)
+                if (gameMeta.previewGrid.isNotBlank()) {
+                    payloadMap["gamePreviewGrid"] = gameMeta.previewGrid.take(256)
+                }
+                if (!gameMeta.voiceAudioBase64.isNullOrBlank() && gameMeta.voiceAudioBase64.length <= 255_000) {
+                    payloadMap["gameVoiceAudio"] = gameMeta.voiceAudioBase64
+                    payloadMap["gameVoiceSec"] = gameMeta.voiceDurationSec.coerceIn(1L, 60L)
+                }
+            }
+            val payload = payloadMap.filterValues { it != null } as Map<String, Any>
 
             db.collection("posts").document(postId).set(payload).await()
 
@@ -622,8 +662,8 @@ class SocialFeedRepository(
             }
             db.collection("users").document(uid).update(
                 mapOf(
-                    "poemsCount" to newPoemsCount,
-                    "points" to (author.points + 25L),
+                    "poemsCount" to FieldValue.increment(1L),
+                    "points" to FieldValue.increment(25L),
                     "badges" to newBadges.take(20),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -646,6 +686,7 @@ class SocialFeedRepository(
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val likeDocRef = db.collection("users").document(uid).collection("liked_posts").document(post.id)
+        val postReactionRef = db.collection("posts").document(post.id).collection("reactions").document(uid)
         val postRef = db.collection("posts").document(post.id)
         return try {
             val likeSnap = likeDocRef.get().await()
@@ -656,6 +697,7 @@ class SocialFeedRepository(
             }
             if (liveExisting == reactionType.name) {
                 likeDocRef.delete().await()
+                runCatching { postReactionRef.delete().await() }
                 val postSnap = postRef.get().await()
                 val currentLikes = postSnap.getLong("likesCount") ?: post.likesCount
                 if (currentLikes > 0L) {
@@ -681,6 +723,33 @@ class SocialFeedRepository(
                 }
             } else if (liveExisting != null) {
                 likeDocRef.update("reactionType", reactionType.name).await()
+                val reactionPayload = mutableMapOf<String, Any>(
+                    "postId" to post.id,
+                    "userId" to uid,
+                    "userName" to currentUser.displayName.ifBlank { "Writer" }.take(80),
+                    "userUsername" to currentUser.username.ifBlank { "writer" }.take(40),
+                    "userAvatarKey" to currentUser.avatarKey.ifBlank { "quill_navy" }.take(60),
+                    "reactionType" to reactionType.name,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                currentUser.avatarData?.takeIf { it.isNotBlank() }?.let {
+                    reactionPayload["userAvatarData"] = it.take(195000)
+                }
+                runCatching { postReactionRef.set(reactionPayload).await() }
+                    .onFailure { handleFirestoreError(it, OperationType.WRITE, "posts/${post.id}/reactions/$uid") }
+                // Repair case where user had a liked_posts entry from older version while post likesCount stayed 0
+                val postSnap = runCatching { postRef.get().await() }.getOrNull()
+                if (postSnap != null && (postSnap.getLong("likesCount") ?: 0L) == 0L) {
+                    runCatching {
+                        postRef.update(
+                            mapOf(
+                                "likesCount" to FieldValue.increment(1L),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    }
+                }
             } else {
                 likeDocRef.set(
                     mapOf(
@@ -690,6 +759,21 @@ class SocialFeedRepository(
                         "createdAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
+                val reactionPayload = mutableMapOf<String, Any>(
+                    "postId" to post.id,
+                    "userId" to uid,
+                    "userName" to currentUser.displayName.ifBlank { "Writer" }.take(80),
+                    "userUsername" to currentUser.username.ifBlank { "writer" }.take(40),
+                    "userAvatarKey" to currentUser.avatarKey.ifBlank { "quill_navy" }.take(60),
+                    "reactionType" to reactionType.name,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                currentUser.avatarData?.takeIf { it.isNotBlank() }?.let {
+                    reactionPayload["userAvatarData"] = it.take(195000)
+                }
+                runCatching { postReactionRef.set(reactionPayload).await() }
+                    .onFailure { handleFirestoreError(it, OperationType.WRITE, "posts/${post.id}/reactions/$uid") }
                 postRef.update(
                     mapOf(
                         "likesCount" to FieldValue.increment(1L),
@@ -760,22 +844,25 @@ class SocialFeedRepository(
         post: Post,
         author: UserProfile,
         body: String,
-        parentCommentId: String? = null
+        parentCommentId: String? = null,
+        replyToAuthorId: String? = null
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val commentId = "c_${UUID.randomUUID().toString().replace("-", "").take(14)}"
         val path = "posts/${post.id}/comments/$commentId"
         return try {
             require(body.trim().isNotEmpty()) { "Comment cannot be empty." }
-            val payload = mutableMapOf<String, Any?>(
+            val payload = mutableMapOf<String, Any>(
                 "postId" to post.id,
                 "authorId" to uid,
                 "authorName" to author.displayName.ifBlank { "Poet" }.take(80),
                 "authorUsername" to author.username.ifBlank { "poet" }.take(40),
-                "parentCommentId" to parentCommentId?.take(128),
+                "authorAvatarKey" to author.avatarKey.ifBlank { "quill_navy" }.take(60),
                 "body" to body.trim().take(1500),
                 "createdAt" to FieldValue.serverTimestamp()
-            ).filterValues { it != null } as Map<String, Any>
+            )
+            parentCommentId?.takeIf { it.isNotBlank() }?.let { payload["parentCommentId"] = it.take(128) }
+            author.avatarData?.takeIf { it.isNotBlank() }?.let { payload["authorAvatarData"] = it.take(195000) }
 
             db.collection("posts").document(post.id)
                 .collection("comments").document(commentId)
@@ -796,8 +883,22 @@ class SocialFeedRepository(
                     actorUsername = author.username,
                     actorAvatarKey = author.avatarKey,
                     actorAvatarData = author.avatarData,
-                    type = if (parentCommentId != null) NotificationType.REPLY else NotificationType.COMMENT,
-                    message = "${author.displayName} commented on \"${post.title.ifBlank { "your poem" }}\": \"${body.trim().take(60)}\"",
+                    type = if (!parentCommentId.isNullOrBlank()) NotificationType.REPLY else NotificationType.COMMENT,
+                    message = "${author.displayName} ${if (!parentCommentId.isNullOrBlank()) "replied" else "commented"} on \"${post.title.ifBlank { "your piece" }}\": \"${body.trim().take(60)}\"",
+                    targetId = post.id,
+                    secondaryTargetId = commentId
+                )
+            }
+            if (!replyToAuthorId.isNullOrBlank() && replyToAuthorId != uid && replyToAuthorId != post.authorId) {
+                createNotificationInternal(
+                    recipientId = replyToAuthorId,
+                    actorId = uid,
+                    actorName = author.displayName.ifBlank { "A reader" },
+                    actorUsername = author.username,
+                    actorAvatarKey = author.avatarKey,
+                    actorAvatarData = author.avatarData,
+                    type = NotificationType.REPLY,
+                    message = "${author.displayName} replied to your comment: \"${body.trim().take(60)}\"",
                     targetId = post.id,
                     secondaryTargetId = commentId
                 )
@@ -807,6 +908,33 @@ class SocialFeedRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteComment(postId: String, commentId: String): Result<Unit> {
+        val commentRef = db.collection("posts").document(postId).collection("comments").document(commentId)
+        val postRef = db.collection("posts").document(postId)
+        return try {
+            requireUserId()
+            commentRef.delete().await()
+            runCatching {
+                val postSnap = postRef.get().await()
+                val cur = postSnap.getLong("commentsCount") ?: 0L
+                if (cur > 0L) {
+                    postRef.update(
+                        mapOf(
+                            "commentsCount" to FieldValue.increment(-1L),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, commentRef.path)
             Result.failure(e)
         }
     }
@@ -873,7 +1001,7 @@ class SocialFeedRepository(
                 "mediaType" to originalPost.mediaType.takeIf { it in listOf("NONE", "IMAGE", "VIDEO") }.orEmpty().ifBlank { "NONE" },
                 "mediaData" to originalPost.mediaData?.take(290000),
                 "mediaUri" to originalPost.mediaUri?.take(990),
-                "videoDurationSec" to originalPost.videoDurationSec.coerceIn(0L, 3600L),
+                "videoDurationSec" to originalPost.videoDurationSec.coerceIn(0L, 86400L),
                 "hashtags" to cleanTags,
                 "challengeId" to originalPost.challengeId?.take(128),
                 "bookId" to originalPost.bookId?.take(128),
