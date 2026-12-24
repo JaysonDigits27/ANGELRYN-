@@ -37,6 +37,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Reply
@@ -47,6 +48,7 @@ import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -78,6 +80,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -241,6 +244,7 @@ fun MessagesScreen(
     onRequestMessageToPoem: (Conversation, DirectMessage) -> Unit = { _, _ -> },
     onRespondPoemRequest: (PoemPermissionRequest, Boolean) -> Unit = { _, _ -> },
     onOpenPoemDraftFromMessage: (String) -> Unit = {},
+    onOpenNoteForm: (String) -> Unit = {},
     onReportUser: (String) -> Unit,
     onReportGroup: (Conversation) -> Unit = {},
     onCopyFeedback: () -> Unit = {},
@@ -369,6 +373,7 @@ fun MessagesScreen(
         var editingMessagePair by remember { mutableStateOf<Pair<DirectMessage, Boolean>?>(null) }
         var fullscreenImageBase64 by remember { mutableStateOf<String?>(null) }
         var previewTextDoc by remember { mutableStateOf<Pair<String, String>?>(null) }
+        var seenByDialogMsg by remember { mutableStateOf<DirectMessage?>(null) }
 
         val listState = rememberLazyListState()
 
@@ -875,17 +880,20 @@ fun MessagesScreen(
                                         .clickable(enabled = !isAiMsg && msg.senderId.isNotBlank()) { openSenderPreview() }
                                 ) {
                                     if (isAiMsg) {
-                                        Image(
-                                            painter = painterResource(id = R.drawable.img_angel_ai_avatar_1797681702419),
-                                            contentDescription = ANGEL_AI_DISPLAY_NAME,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.size(32.dp).clip(CircleShape)
+                                        com.example.ui.components.AngelAiMascotAvatar(
+                                            sizeDp = 32,
+                                            showHaloRing = false,
+                                            contentDescription = ANGEL_AI_DISPLAY_NAME
                                         )
                                     } else {
                                         WriterAvatar(
                                             displayName = senderDisplay,
-                                            avatarKey = msg.senderAvatarKey.ifBlank { senderProfile?.avatarKey ?: "quill_navy" },
-                                            avatarData = msg.senderAvatarData ?: senderProfile?.avatarData,
+                                            avatarKey = com.example.data.resolveLiveAvatarKey(senderProfile?.avatarKey, msg.senderAvatarKey),
+                                            avatarData = com.example.data.resolveLiveAvatarData(
+                                                hasLiveProfile = senderProfile != null,
+                                                liveAvatarData = senderProfile?.avatarData,
+                                                snapshotAvatarData = msg.senderAvatarData
+                                            ),
                                             sizeDp = 32,
                                             isOnline = senderProfile?.isCurrentlyOnline() == true
                                         )
@@ -1154,7 +1162,43 @@ fun MessagesScreen(
                                             }
                                         }
 
-                                        if (msg.text.isNotBlank() &&
+                                        val noteFormLink = remember(msg.text) {
+                                            com.example.data.parseNoteFormShareMessage(msg.text)
+                                        }
+                                        if (noteFormLink != null) {
+                                            Surface(
+                                                shape = RoundedCornerShape(14.dp),
+                                                color = if (isMine) PureWhite.copy(alpha = 0.16f) else LavenderAccent.copy(alpha = 0.14f),
+                                                border = BorderStroke(1.dp, if (isMine) PureWhite.copy(alpha = 0.32f) else LavenderAccent.copy(alpha = 0.45f)),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable { onOpenNoteForm(noteFormLink.first) }
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier.padding(12.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "📋 Private Notes Form",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (isMine) LiteraryGold else LavenderAccent
+                                                    )
+                                                    Text(
+                                                        text = noteFormLink.second,
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (isMine) PureWhite else MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                    Button(
+                                                        onClick = { onOpenNoteForm(noteFormLink.first) },
+                                                        modifier = Modifier.heightIn(min = 48.dp)
+                                                    ) {
+                                                        Text("Answer Form")
+                                                    }
+                                                }
+                                            }
+                                        } else if (msg.text.isNotBlank() &&
                                             !(msg.messageType == "VOICE" && msg.text.startsWith("🎤 Voice note")) &&
                                             !(msg.messageType == "IMAGE" && msg.text == "📷 Sent a photo") &&
                                             !(msg.messageType == "VIDEO" && msg.text.startsWith("🎬 Sent a video")) &&
@@ -1238,8 +1282,12 @@ fun MessagesScreen(
                                 ) {
                                     WriterAvatar(
                                         displayName = senderDisplay,
-                                        avatarKey = msg.senderAvatarKey.ifBlank { senderProfile?.avatarKey ?: "quill_navy" },
-                                        avatarData = msg.senderAvatarData ?: senderProfile?.avatarData,
+                                        avatarKey = com.example.data.resolveLiveAvatarKey(senderProfile?.avatarKey, msg.senderAvatarKey),
+                                        avatarData = com.example.data.resolveLiveAvatarData(
+                                            hasLiveProfile = senderProfile != null,
+                                            liveAvatarData = senderProfile?.avatarData,
+                                            snapshotAvatarData = msg.senderAvatarData
+                                        ),
                                         sizeDp = 28,
                                         isOnline = true
                                     )
@@ -1247,32 +1295,32 @@ fun MessagesScreen(
                             }
                         }
 
-                        // Seen profile picture avatars ONLY (no names) right below the latest message each member has seen
-                        if (seenAvatarUids.isNotEmpty()) {
+                        // Seen avatars & group "Seen by X" indicator right below the latest message each member has seen
+                        val groupSeenUids = if (isGroup) msg.readBy.filter { it != msg.senderId && it in liveConv.participantIds }.distinct() else emptyList()
+                        val showGroupSeenBadge = isGroup && groupSeenUids.isNotEmpty() && (seenAvatarUids.isNotEmpty() || msg.id == messages.lastOrNull()?.id)
+                        if (seenAvatarUids.isNotEmpty() || showGroupSeenBadge) {
                             Row(
                                 modifier = Modifier
                                     .padding(
                                         top = 3.dp,
                                         start = if (isMine) 0.dp else 40.dp,
                                         end = if (isMine) 36.dp else 0.dp
-                                    ),
-                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                    )
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { seenByDialogMsg = msg }
+                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                                    .testTag("messenger_seen_row_${msg.id}"),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                seenAvatarUids.take(6).forEach { viewerUid ->
+                                val displaySeenUids = if (isGroup) seenAvatarUids.ifEmpty { groupSeenUids } else seenAvatarUids
+                                displaySeenUids.take(6).forEach { viewerUid ->
                                     val viewer = writersById[viewerUid]
                                     val viewerName = liveConv.memberDisplayName(viewerUid, writersById)
                                     Box(
                                         modifier = Modifier
                                             .border(1.dp, MaterialTheme.colorScheme.surface, CircleShape)
                                             .clip(CircleShape)
-                                            .clickable {
-                                                profilePreviewUser = viewer ?: UserProfile(
-                                                    userId = viewerUid,
-                                                    displayName = viewerName,
-                                                    username = "writer"
-                                                )
-                                            }
                                     ) {
                                         WriterAvatar(
                                             displayName = viewerName,
@@ -1283,7 +1331,7 @@ fun MessagesScreen(
                                         )
                                     }
                                 }
-                                if (seenAvatarUids.size > 6) {
+                                if (displaySeenUids.size > 6) {
                                     Surface(
                                         shape = CircleShape,
                                         color = MaterialTheme.colorScheme.surfaceVariant,
@@ -1291,12 +1339,19 @@ fun MessagesScreen(
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Text(
-                                                text = "+${seenAvatarUids.size - 6}",
+                                                text = "+${displaySeenUids.size - 6}",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
                                     }
+                                }
+                                if (isGroup && groupSeenUids.isNotEmpty()) {
+                                    Text(
+                                        text = "Seen by ${groupSeenUids.size}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
                             }
                         }
@@ -1576,11 +1631,10 @@ fun MessagesScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Image(
-                                painter = painterResource(id = R.drawable.img_angel_ai_avatar_1797681702419),
-                                contentDescription = ANGEL_AI_DISPLAY_NAME,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.size(20.dp).clip(CircleShape)
+                            com.example.ui.components.AngelAiMascotAvatar(
+                                sizeDp = 20,
+                                showHaloRing = false,
+                                contentDescription = ANGEL_AI_DISPLAY_NAME
                             )
                             Text(
                                 text = "ANGEL AI is replying...",
@@ -1653,11 +1707,10 @@ fun MessagesScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
-                                        Image(
-                                            painter = painterResource(id = R.drawable.img_angel_ai_avatar_1797681702419),
-                                            contentDescription = ANGEL_AI_DISPLAY_NAME,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.size(34.dp).clip(CircleShape)
+                                        com.example.ui.components.AngelAiMascotAvatar(
+                                            sizeDp = 34,
+                                            showHaloRing = false,
+                                            contentDescription = ANGEL_AI_DISPLAY_NAME
                                         )
                                         Column(modifier = Modifier.weight(1f)) {
                                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1845,11 +1898,10 @@ fun MessagesScreen(
                                     .padding(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Image(
-                                    painter = painterResource(id = R.drawable.img_angel_ai_avatar_1797681702419),
-                                    contentDescription = ANGEL_AI_DISPLAY_NAME,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.size(32.dp).clip(CircleShape)
+                                com.example.ui.components.AngelAiMascotAvatar(
+                                    sizeDp = 32,
+                                    showHaloRing = false,
+                                    contentDescription = ANGEL_AI_DISPLAY_NAME
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Column(modifier = Modifier.weight(1f)) {
@@ -2018,6 +2070,123 @@ fun MessagesScreen(
             )
         }
 
+        seenByDialogMsg?.let { targetMsg ->
+            val seenMembers = remember(targetMsg.readBy, targetMsg.senderId, liveConv.participantIds) {
+                if (isGroup) {
+                    liveConv.participantIds.filter { it != targetMsg.senderId && it in targetMsg.readBy }.distinct()
+                } else {
+                    targetMsg.readBy.filter { it != targetMsg.senderId }.distinct()
+                }
+            }
+            val unseenMembers = remember(seenMembers, targetMsg.senderId, liveConv.participantIds, isGroup) {
+                if (isGroup) {
+                    liveConv.participantIds.filter { it != targetMsg.senderId && it !in seenMembers }.distinct()
+                } else {
+                    emptyList()
+                }
+            }
+            AlertDialog(
+                onDismissRequest = { seenByDialogMsg = null },
+                title = { Text(if (isGroup) "Seen by (${seenMembers.size}/${(liveConv.participantIds.size - 1).coerceAtLeast(seenMembers.size)})" else "Seen Status") },
+                text = {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Seen (${seenMembers.size})",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = EmeraldSuccess,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (seenMembers.isEmpty()) {
+                            Text("No one has seen this message yet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        } else {
+                            seenMembers.forEach { memberUid ->
+                                val memberProfile = writersById[memberUid]
+                                val memberName = liveConv.memberDisplayName(memberUid, writersById)
+                                val memberOnline = memberUid in onlineWriterIds || (memberProfile?.isCurrentlyOnline() == true)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            seenByDialogMsg = null
+                                            profilePreviewUser = memberProfile ?: UserProfile(
+                                                userId = memberUid,
+                                                displayName = memberName,
+                                                username = "writer"
+                                            )
+                                        }
+                                        .padding(vertical = 4.dp, horizontal = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    WriterAvatar(
+                                        displayName = memberName,
+                                        avatarKey = memberProfile?.avatarKey ?: "quill_navy",
+                                        avatarData = memberProfile?.avatarData,
+                                        sizeDp = 34,
+                                        isOnline = memberOnline
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(memberName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(if (memberOnline) "Online now" else "Seen", style = MaterialTheme.typography.labelSmall, color = if (memberOnline) EmeraldSuccess else MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Icon(Icons.Default.Check, contentDescription = "Seen", tint = EmeraldSuccess, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                        if (isGroup && unseenMembers.isNotEmpty()) {
+                            HorizontalDivider()
+                            Text(
+                                text = "Not seen yet (${unseenMembers.size})",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = FontWeight.Bold
+                            )
+                            unseenMembers.forEach { memberUid ->
+                                val memberProfile = writersById[memberUid]
+                                val memberName = liveConv.memberDisplayName(memberUid, writersById)
+                                val memberOnline = memberUid in onlineWriterIds || (memberProfile?.isCurrentlyOnline() == true)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            seenByDialogMsg = null
+                                            profilePreviewUser = memberProfile ?: UserProfile(
+                                                userId = memberUid,
+                                                displayName = memberName,
+                                                username = "writer"
+                                            )
+                                        }
+                                        .padding(vertical = 4.dp, horizontal = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    WriterAvatar(
+                                        displayName = memberName,
+                                        avatarKey = memberProfile?.avatarKey ?: "quill_navy",
+                                        avatarData = memberProfile?.avatarData,
+                                        sizeDp = 34,
+                                        isOnline = memberOnline
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(memberName, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(if (memberOnline) "Online now" else "Offline", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { seenByDialogMsg = null }) { Text("Close") }
+                }
+            )
+        }
+
         fullscreenImageBase64?.let { b64 ->
             val fullBmp = MediaUtils.rememberBase64Bitmap(b64)
             BackHandler { fullscreenImageBase64 = null }
@@ -2167,11 +2336,18 @@ fun MessagesScreen(
     }
 
     val q = inboxSearch.trim().lowercase()
+    val unreadConvCount = remember(conversationsList, currentUserId, angelAiMeta, isAngelAiHiddenFromInbox) {
+        val convUnread = conversationsList.count { currentUserId in it.unreadBy && currentUserId !in it.archivedBy }
+        val aiUnread = if (angelAiMeta?.hasUnread == true && !isAngelAiHiddenFromInbox) 1 else 0
+        convUnread + aiUnread
+    }
     val filteredConvs = remember(conversationsList, q, writersById, currentUserId, inboxFilter) {
         conversationsList.filter { conv ->
             val archived = currentUserId in conv.archivedBy
             val pinned = currentUserId in conv.pinnedBy
+            val unread = currentUserId in conv.unreadBy
             val matchesFilter = when (inboxFilter) {
+                "Unread" -> unread && !archived
                 "Archived" -> archived
                 "Pinned" -> pinned && !archived
                 "Groups" -> conv.isGroup() && !archived
@@ -2188,7 +2364,7 @@ fun MessagesScreen(
     }
 
     val showAngelAiInInbox = remember(inboxFilter, q, angelAiMeta, isAngelAiHiddenFromInbox) {
-        val matchesTab = inboxFilter == "All" || inboxFilter == "Pinned"
+        val matchesTab = inboxFilter == "All" || inboxFilter == "Pinned" || (inboxFilter == "Unread" && angelAiMeta?.hasUnread == true)
         val explicitSearch = q.isNotEmpty() && (
             ANGEL_AI_DISPLAY_NAME.lowercase().contains(q) ||
                 "angel".contains(q) ||
@@ -2208,7 +2384,27 @@ fun MessagesScreen(
     ) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Chat Sya Ohh", style = MaterialTheme.typography.headlineMedium)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("Chat Sya Ohh", style = MaterialTheme.typography.headlineMedium)
+                    if (unreadConvCount > 0) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = LavenderAccent,
+                            modifier = Modifier.testTag("messenger_total_unread_badge")
+                        ) {
+                            Text(
+                                text = "$unreadConvCount unread",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = PureWhite,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -2309,9 +2505,18 @@ fun MessagesScreen(
                 modifier = Modifier.fillMaxWidth()
             )
             Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("All", "Groups", "Pinned", "Archived").forEach { f ->
-                    FilterChip(selected = inboxFilter == f, onClick = { inboxFilter = f }, label = { Text(f) })
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf("All", "Unread", "Groups", "Pinned", "Archived").forEach { f ->
+                    val label = if (f == "Unread" && unreadConvCount > 0) "Unread ($unreadConvCount)" else f
+                    FilterChip(
+                        selected = inboxFilter == f,
+                        onClick = { inboxFilter = f },
+                        label = { Text(label) },
+                        modifier = Modifier.testTag("messenger_filter_${f.lowercase()}")
+                    )
                 }
             }
         }
@@ -2448,7 +2653,22 @@ fun MessagesScreen(
                                         )
                                         if (isUnread) {
                                             Spacer(Modifier.width(6.dp))
-                                            Box(modifier = Modifier.size(9.dp).clip(CircleShape).background(LavenderAccent))
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = LavenderAccent,
+                                                modifier = Modifier
+                                                    .size(20.dp)
+                                                    .testTag("messenger_unread_badge_${conv.id}")
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Text(
+                                                        text = "1",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = PureWhite
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }

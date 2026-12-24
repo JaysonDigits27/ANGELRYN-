@@ -214,6 +214,67 @@ fun onGoogleSignInClicked(
     }
 }
 
+/**
+ * Re-authenticates the currently signed-in Firebase user using Google Sign-In
+ * via Jetpack CredentialManager. Verifies that the returned Google account
+ * matches the currently signed-in user before invoking [onVerified].
+ */
+fun verifyCurrentUserWithGoogle(
+    context: Context,
+    credentialManager: CredentialManager,
+    scope: CoroutineScope,
+    onVerified: () -> Unit,
+    onError: (String) -> Unit,
+    onCancelled: () -> Unit = {}
+) {
+    val currentUser = Firebase.auth.currentUser ?: run {
+        onError("Please sign in with Google first.")
+        return
+    }
+    val activity = context.findActivity() ?: run {
+        onError("Unable to open Google verification right now.")
+        return
+    }
+    val clientId = try {
+        context.getString(R.string.default_web_client_id)
+    } catch (_: Exception) {
+        onError("Google verification configuration missing.")
+        return
+    }
+    val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
+    val request = GetCredentialRequest.Builder()
+        .addCredentialOption(signInOption)
+        .build()
+
+    scope.launch {
+        try {
+            val cred = credentialManager.getCredential(activity, request).credential
+            if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                val googleCred = GoogleIdTokenCredential.createFrom(cred.data)
+                val expectedEmail = currentUser.email?.trim()?.lowercase().orEmpty()
+                val actualEmail = googleCred.id.trim().lowercase()
+                if (expectedEmail.isNotEmpty() && actualEmail.isNotEmpty() && expectedEmail != actualEmail) {
+                    onError("Please verify using your signed-in Google account ($expectedEmail).")
+                    return@launch
+                }
+                val firebaseCred = GoogleAuthProvider.getCredential(googleCred.idToken, null)
+                currentUser.reauthenticate(firebaseCred).await()
+                onVerified()
+            } else {
+                onError("Unexpected credential returned. Try again.")
+            }
+        } catch (e: GetCredentialCancellationException) {
+            Log.w(AUTH_TAG, "Google re-auth cancelled: ${e.message}", e)
+            onCancelled()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(AUTH_TAG, "Google re-auth failed", e)
+            onError(e.localizedMessage ?: "Google verification failed. Try again.")
+        }
+    }
+}
+
 fun signOut(
     credentialManager: CredentialManager,
     scope: CoroutineScope,

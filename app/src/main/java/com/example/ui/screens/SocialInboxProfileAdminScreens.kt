@@ -65,6 +65,7 @@ import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.StickyNote2
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.UploadFile
@@ -257,29 +258,19 @@ fun NotificationsScreen(
                 Text("Notifications", style = MaterialTheme.typography.headlineMedium)
                 Text(
                     text = if (isAdmin) {
-                        "Switch between Normal community alerts and Para sa Tutulungan (Help Inbox)"
+                        "Switch between Normal community alerts and Para sa Tutulungan (Help Inbox). Tap any alert to open — it marks as read automatically."
                     } else {
-                        "Tap any alert to open it. Deleting alerts never deletes original posts or messages."
+                        "Tap any notification to open it — it automatically marks as read. Deleting alerts never deletes original posts or messages."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                if (hasUnread || allNotifs.isNotEmpty()) {
+                if (allNotifs.isNotEmpty() || hasUnread) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (hasUnread) {
-                            TextButton(
-                                onClick = onMarkAllRead,
-                                modifier = Modifier.testTag("mark_all_notifications_read")
-                            ) {
-                                Icon(Icons.Default.DoneAll, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Mark all read")
-                            }
-                        }
                         if (allNotifs.isNotEmpty()) {
                             TextButton(
                                 onClick = { showClearAllConfirm = true },
@@ -464,8 +455,12 @@ fun NotificationsScreen(
                                 } else {
                                     WriterAvatar(
                                         displayName = displaySender,
-                                        avatarKey = notif.actorAvatarKey.ifBlank { senderProfile?.avatarKey ?: "quill_navy" },
-                                        avatarData = notif.actorAvatarData ?: senderProfile?.avatarData,
+                                        avatarKey = com.example.data.resolveLiveAvatarKey(senderProfile?.avatarKey, notif.actorAvatarKey),
+                                        avatarData = com.example.data.resolveLiveAvatarData(
+                                            hasLiveProfile = senderProfile != null,
+                                            liveAvatarData = senderProfile?.avatarData,
+                                            snapshotAvatarData = notif.actorAvatarData
+                                        ),
                                         sizeDp = 46,
                                         isOnline = senderProfile?.isCurrentlyOnline() == true
                                     )
@@ -589,7 +584,7 @@ fun ProfileScreen(
     onUpdateAvatar: (
         avatarKey: String,
         avatarData: String?,
-        sharePublicPost: Boolean,
+        postVisibility: String,
         caption: String
     ) -> Unit = { _, _, _, _ -> },
     onUpdateCover: (
@@ -624,6 +619,7 @@ fun ProfileScreen(
     onDeleteBook: (Book) -> Unit = {},
     onBadgeClick: (VerifiedBadgeTier) -> Unit = {},
     onOpenSettings: () -> Unit,
+    onOpenPrivateNotes: () -> Unit = {},
     highlights: List<com.example.data.StoryItem> = emptyList(),
     onHighlightClick: (com.example.data.StoryItem) -> Unit = {},
     onOpenCustomize: () -> Unit = {},
@@ -653,6 +649,7 @@ fun ProfileScreen(
         chatEnabled: Boolean
     ) -> Unit = { _, _, _, _, _, _, _ -> },
     onSendPyramidMessage: (text: String, replyToName: String) -> Unit = { _, _ -> },
+    onMarkPyramidMessagesSeen: (messages: List<com.example.data.ProfilePyramidMessage>) -> Unit = {},
     onDeletePyramidMessage: (messageId: String) -> Unit = {},
     impostorGames: List<com.example.data.ImpostorGameRoom> = emptyList(),
     selectedImpostorGameId: String? = null,
@@ -660,9 +657,13 @@ fun ProfileScreen(
     isImpostorBusy: Boolean = false,
     impostorError: String? = null,
     onSelectImpostorGame: (String?) -> Unit = {},
-    onStartImpostorGame: (List<UserProfile>, String) -> Unit = { _, _ -> },
+    onStartImpostorGame: (List<UserProfile>, String, Int) -> Unit = { _, _, _ -> },
     onAcceptImpostorInvite: (com.example.data.ImpostorGameRoom) -> Unit = {},
-    onStartImpostorRound: (com.example.data.ImpostorGameRoom, String) -> Unit = { _, _ -> },
+    onStartImpostorRound: (com.example.data.ImpostorGameRoom, String, Int) -> Unit = { _, _, _ -> },
+    onSubmitImpostorNoteCard: (com.example.data.ImpostorGameRoom, String) -> Unit = { _, _ -> },
+    onFinishImpostorCluePhase: (com.example.data.ImpostorGameRoom) -> Unit = {},
+    onJudgeImpostorWithMerlita: (com.example.data.ImpostorGameRoom) -> Unit = {},
+    onStopImpostorGame: (com.example.data.ImpostorGameRoom) -> Unit = {},
     onVoteImpostor: (com.example.data.ImpostorGameRoom, String) -> Unit = { _, _ -> },
     onLeaveImpostorGame: (com.example.data.ImpostorGameRoom) -> Unit = {},
     onSendImpostorMessage: (com.example.data.ImpostorGameRoom, String) -> Unit = { _, _ -> },
@@ -874,20 +875,16 @@ fun ProfileScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             OutlinedButton(
-                                onClick = {
-                                    activeTab = "Works"
-                                    managePostFilter = "All"
-                                    scope.launch { listState.animateScrollToItem(5) }
-                                },
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                                onClick = onOpenPrivateNotes,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 48.dp)
-                                    .testTag("profile_manage_posts_button")
+                                    .testTag("profile_private_notes_button")
                             ) {
-                                Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Manage Posts", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                Icon(Icons.Default.StickyNote2, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text("Private Notes", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                             }
                             Button(
                                 onClick = onOpenSettings,
@@ -906,6 +903,23 @@ fun ProfileScreen(
                                 Spacer(Modifier.width(6.dp))
                                 Text("Settings", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                             }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedButton(
+                            onClick = {
+                                activeTab = "Works"
+                                managePostFilter = "All"
+                                scope.launch { listState.animateScrollToItem(5) }
+                            },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("profile_manage_posts_button")
+                        ) {
+                            Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Manage Posts", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                         }
 
                         if (profile.favoriteQuote.isNotBlank()) {
@@ -1061,6 +1075,7 @@ fun ProfileScreen(
                 onBlockUser = onBlockFromPyramid,
                 onSaveConfig = onSavePyramidConfig,
                 onSendMessage = onSendPyramidMessage,
+                onMarkMessagesSeen = onMarkPyramidMessagesSeen,
                 onDeleteMessage = onDeletePyramidMessage,
                 impostorGames = impostorGames,
                 selectedImpostorGameId = selectedImpostorGameId,
@@ -1071,6 +1086,10 @@ fun ProfileScreen(
                 onStartImpostorGame = onStartImpostorGame,
                 onAcceptImpostorInvite = onAcceptImpostorInvite,
                 onStartImpostorRound = onStartImpostorRound,
+                onSubmitImpostorNoteCard = onSubmitImpostorNoteCard,
+                onFinishImpostorCluePhase = onFinishImpostorCluePhase,
+                onJudgeImpostorWithMerlita = onJudgeImpostorWithMerlita,
+                onStopImpostorGame = onStopImpostorGame,
                 onVoteImpostor = onVoteImpostor,
                 onLeaveImpostorGame = onLeaveImpostorGame,
                 onSendImpostorMessage = onSendImpostorMessage,
@@ -1255,6 +1274,7 @@ fun ProfileScreen(
                                 isBookmarked = bookmarks.any { it.postId == p.id },
                                 isFollowingAuthor = false,
                                 isAuthorOnline = isShownOnline,
+                                authorAvatarKey = profile.avatarKey,
                                 authorAvatarData = profile.avatarData,
                                 authorBadgeTier = profile.badgeTier(),
                                 originalAuthor = origAuthor,
@@ -1570,8 +1590,8 @@ fun ProfileScreen(
         ChangeProfilePictureDialog(
             profile = profile,
             onDismiss = { showAvatarDialog = false },
-            onSave = { avatarKey, avatarData, sharePublicPost, caption ->
-                onUpdateAvatar(avatarKey, avatarData, sharePublicPost, caption)
+            onSave = { avatarKey, avatarData, postVisibility, caption ->
+                onUpdateAvatar(avatarKey, avatarData, postVisibility, caption)
                 showAvatarDialog = false
             }
         )
@@ -1634,7 +1654,7 @@ private fun ChangeProfilePictureDialog(
     onSave: (
         avatarKey: String,
         avatarData: String?,
-        sharePublicPost: Boolean,
+        postVisibility: String,
         caption: String
     ) -> Unit
 ) {
@@ -1651,7 +1671,7 @@ private fun ChangeProfilePictureDialog(
         mutableStateOf(com.example.data.encodeAvatarKey(selectedColorKey, selectedAnimalKey))
     }
     var avatarData by remember(profile.userId) { mutableStateOf(profile.avatarData) }
-    var sharePublicPost by remember { mutableStateOf(true) }
+    var postVisibility by remember { mutableStateOf("PUBLIC") }
     var caption by remember { mutableStateOf("") }
 
     val avatarPicker = rememberLauncherForActivityResult(
@@ -1790,27 +1810,43 @@ private fun ChangeProfilePictureDialog(
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                "Who can see this new profile picture post?",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold
+                            )
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("Share as Public Post", style = MaterialTheme.typography.labelLarge)
-                                    Text(
-                                        "Post this new profile picture to the Home Feed & Profile",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                listOf(
+                                    "PUBLIC" to "Public",
+                                    "FOLLOWERS" to "Friends Only",
+                                    "PRIVATE" to "Private",
+                                    "NONE" to "Don't Post"
+                                ).forEach { (key, label) ->
+                                    FilterChip(
+                                        selected = postVisibility == key,
+                                        onClick = { postVisibility = key },
+                                        label = { Text(label) },
+                                        modifier = Modifier.testTag("avatar_vis_${key.lowercase()}")
                                     )
                                 }
-                                Switch(
-                                    checked = sharePublicPost,
-                                    onCheckedChange = { sharePublicPost = it },
-                                    modifier = Modifier.testTag("share_avatar_post_switch")
-                                )
                             }
-                            if (sharePublicPost) {
+                            Text(
+                                text = when (postVisibility) {
+                                    "PUBLIC" -> "Shown on the Home Feed and your Profile for everyone."
+                                    "FOLLOWERS" -> "Only you and your friends can see this photo post."
+                                    "PRIVATE" -> "Saved only on your Profile (visible only to you)."
+                                    else -> "Updates your profile picture everywhere without creating a post."
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (postVisibility != "NONE") {
                                 OutlinedTextField(
                                     value = caption,
                                     onValueChange = { if (it.length <= 240) caption = it },
@@ -1827,7 +1863,7 @@ private fun ChangeProfilePictureDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onSave(avatarKey, avatarData, sharePublicPost, caption) },
+                onClick = { onSave(avatarKey, avatarData, postVisibility, caption) },
                 modifier = Modifier.testTag("save_avatar_only_button")
             ) {
                 Text("Save Picture")
@@ -2182,6 +2218,7 @@ fun WriterPortfolioDialog(
     onMessageFriend: (UserProfile) -> Unit = {},
     onBlockFromPyramid: (UserProfile) -> Unit = {},
     onSendPyramidMessage: (text: String, replyToName: String) -> Unit = { _, _ -> },
+    onMarkPyramidMessagesSeen: (messages: List<com.example.data.ProfilePyramidMessage>) -> Unit = {},
     onDeletePyramidMessage: (messageId: String) -> Unit = {},
     impostorGames: List<com.example.data.ImpostorGameRoom> = emptyList(),
     selectedImpostorGameId: String? = null,
@@ -2189,9 +2226,13 @@ fun WriterPortfolioDialog(
     isImpostorBusy: Boolean = false,
     impostorError: String? = null,
     onSelectImpostorGame: (String?) -> Unit = {},
-    onStartImpostorGame: (List<UserProfile>, String) -> Unit = { _, _ -> },
+    onStartImpostorGame: (List<UserProfile>, String, Int) -> Unit = { _, _, _ -> },
     onAcceptImpostorInvite: (com.example.data.ImpostorGameRoom) -> Unit = {},
-    onStartImpostorRound: (com.example.data.ImpostorGameRoom, String) -> Unit = { _, _ -> },
+    onStartImpostorRound: (com.example.data.ImpostorGameRoom, String, Int) -> Unit = { _, _, _ -> },
+    onSubmitImpostorNoteCard: (com.example.data.ImpostorGameRoom, String) -> Unit = { _, _ -> },
+    onFinishImpostorCluePhase: (com.example.data.ImpostorGameRoom) -> Unit = {},
+    onJudgeImpostorWithMerlita: (com.example.data.ImpostorGameRoom) -> Unit = {},
+    onStopImpostorGame: (com.example.data.ImpostorGameRoom) -> Unit = {},
     onVoteImpostor: (com.example.data.ImpostorGameRoom, String) -> Unit = { _, _ -> },
     onLeaveImpostorGame: (com.example.data.ImpostorGameRoom) -> Unit = {},
     onSendImpostorMessage: (com.example.data.ImpostorGameRoom, String) -> Unit = { _, _ -> },
@@ -2534,6 +2575,7 @@ fun WriterPortfolioDialog(
                             onMessageFriend = onMessageFriend,
                             onBlockUser = onBlockFromPyramid,
                             onSendMessage = onSendPyramidMessage,
+                            onMarkMessagesSeen = onMarkPyramidMessagesSeen,
                             onDeleteMessage = onDeletePyramidMessage,
                             impostorGames = impostorGames,
                             selectedImpostorGameId = selectedImpostorGameId,
@@ -2544,6 +2586,10 @@ fun WriterPortfolioDialog(
                             onStartImpostorGame = onStartImpostorGame,
                             onAcceptImpostorInvite = onAcceptImpostorInvite,
                             onStartImpostorRound = onStartImpostorRound,
+                            onSubmitImpostorNoteCard = onSubmitImpostorNoteCard,
+                            onFinishImpostorCluePhase = onFinishImpostorCluePhase,
+                            onJudgeImpostorWithMerlita = onJudgeImpostorWithMerlita,
+                            onStopImpostorGame = onStopImpostorGame,
                             onVoteImpostor = onVoteImpostor,
                             onLeaveImpostorGame = onLeaveImpostorGame,
                             onSendImpostorMessage = onSendImpostorMessage,
@@ -2596,6 +2642,7 @@ fun WriterPortfolioDialog(
                                         isBookmarked = bookmarks.any { it.postId == p.id },
                                         isFollowingAuthor = isFollowing,
                                         isAuthorOnline = writerIsOnline,
+                                        authorAvatarKey = writer.avatarKey,
                                         authorAvatarData = writer.avatarData,
                                         authorBadgeTier = writer.badgeTier(),
                                         originalAuthor = origAuthor,

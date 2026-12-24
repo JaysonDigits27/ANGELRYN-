@@ -38,8 +38,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -118,25 +123,41 @@ fun SeasonalHeaderStrip(
         }
     }
 
-    val transition = rememberInfiniteTransition(label = "seasonal_top_strip")
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 10000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "seasonal_top_phase"
-    )
-    val twinkle by transition.animateFloat(
-        initialValue = 0.4f,
-        targetValue = 0.9f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1600, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "seasonal_top_twinkle"
-    )
+    var startLoop by remember(themeKey) { mutableStateOf(false) }
+    LaunchedEffect(themeKey) {
+        withFrameNanos { }
+        delay(250L)
+        startLoop = true
+    }
+
+    val phase: Float
+    val twinkle: Float
+    if (startLoop) {
+        val transition = rememberInfiniteTransition(label = "seasonal_top_strip")
+        val animatedPhase by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 10000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "seasonal_top_phase"
+        )
+        val animatedTwinkle by transition.animateFloat(
+            initialValue = 0.4f,
+            targetValue = 0.9f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1600, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "seasonal_top_twinkle"
+        )
+        phase = animatedPhase
+        twinkle = animatedTwinkle
+    } else {
+        phase = 0f
+        twinkle = 0.7f
+    }
 
     val reusablePath = remember { Path() }
 

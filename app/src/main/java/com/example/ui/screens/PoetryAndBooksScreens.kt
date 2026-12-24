@@ -302,6 +302,7 @@ fun PoetryLibraryScreen(
                             isBookmarked = bookmarks.any { it.postId == poem.id },
                             isFollowingAuthor = poem.authorId in followingIds,
                             isAuthorOnline = poem.authorId in onlineWriterIds,
+                            authorAvatarKey = authorProfile?.avatarKey,
                             authorAvatarData = authorProfile?.avatarData,
                             authorBadgeTier = authorBadge,
                             originalAuthor = origAuthorProfile,

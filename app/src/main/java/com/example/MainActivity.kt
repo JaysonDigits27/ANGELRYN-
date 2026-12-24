@@ -165,7 +165,10 @@ import com.example.viewmodel.AngelrynViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 const val ROUTE_HOME = "home"
 const val ROUTE_DISCOVER = "discover"
@@ -195,6 +198,7 @@ const val ROUTE_ANALYTICS = "analytics"
 const val ROUTE_MEMORIES = "memories"
 const val ROUTE_GAMES = "games"
 const val ROUTE_STAFF_DESK = "staff_desk"
+const val ROUTE_PRIVATE_NOTES = "private_notes"
 
 private data class ReportTarget(
     val targetType: String,
@@ -274,48 +278,71 @@ private fun AppContent() {
             }
         )
 
+        val notesVm: com.example.viewmodel.PrivateNotesViewModel = viewModel(
+            key = "private_notes_$uid",
+            factory = viewModelFactory {
+                initializer {
+                    val app = this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as Application
+                    val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
+                    com.example.viewmodel.PrivateNotesViewModel(
+                        repo = com.example.data.PrivateNotesRepository(db, Firebase.auth),
+                        aiHelper = com.example.data.PrivateNotesAiHelper(),
+                        currentUserId = uid
+                    )
+                }
+            }
+        )
+
         val profileUiState by vm.currentUserProfile.collectAsStateWithLifecycle()
         val privState by vm.privateAccount.collectAsStateWithLifecycle()
         val activeProfile = (profileUiState as? UiState.Success)?.data
         val activeEmail = user.email.orEmpty()
 
         val performSignOut: (Boolean, String?) -> Unit = { saveAccount, targetUid ->
-            if (saveAccount) {
-                val existingLock = com.example.auth.SavedAccountsStore.findById(context, uid)?.requireLockOnLogin ?: false
-                com.example.auth.SavedAccountsStore.save(
-                    context,
-                    com.example.auth.SavedAccountEntry(
-                        userId = uid,
-                        displayName = activeProfile?.displayName?.ifBlank { user.displayName.orEmpty() }
-                            ?.ifBlank { "ANGELRYN Poet" } ?: "ANGELRYN Poet",
-                        username = activeProfile?.username?.ifBlank { "poet" } ?: "poet",
-                        email = activeEmail,
-                        avatarKey = activeProfile?.avatarKey ?: "quill_navy",
-                        avatarData = activeProfile?.avatarData,
-                        securityMethod = privState?.securityMethod ?: com.example.auth.SecurityMethod.NONE.name,
-                        requireLockOnLogin = existingLock
-                    )
-                )
-            } else {
-                com.example.auth.SavedAccountsStore.remove(context, uid)
-            }
-            com.example.auth.SavedAccountsStore.clearAccountScopedCache(context, uid)
+            val snapshotProfile = activeProfile
+            val snapshotSecurityMethod = privState?.securityMethod ?: com.example.auth.SecurityMethod.NONE.name
+            val snapshotDisplayName = user.displayName.orEmpty()
             vm.setPresence(false)
             isSigningOut = true
             highlightedSwitchUid = targetUid
-            signOut(
-                credentialManager = CredentialManager.create(context),
-                scope = scope,
-                clearCredentialState = !saveAccount,
-                onSignOutComplete = {
-                    sessionUnlockedUid = null
-                    isSigningOut = false
+            scope.launch {
+                withContext(Dispatchers.IO) {
+                    if (saveAccount) {
+                        val existingLock = com.example.auth.SavedAccountsStore.findById(context, uid)?.requireLockOnLogin ?: false
+                        com.example.auth.SavedAccountsStore.save(
+                            context,
+                            com.example.auth.SavedAccountEntry(
+                                userId = uid,
+                                displayName = snapshotProfile?.displayName?.ifBlank { snapshotDisplayName }
+                                    ?.ifBlank { "ANGELRYN Poet" } ?: "ANGELRYN Poet",
+                                username = snapshotProfile?.username?.ifBlank { "poet" } ?: "poet",
+                                email = activeEmail,
+                                avatarKey = snapshotProfile?.avatarKey ?: "quill_navy",
+                                avatarData = snapshotProfile?.avatarData,
+                                securityMethod = snapshotSecurityMethod,
+                                requireLockOnLogin = existingLock
+                            )
+                        )
+                    } else {
+                        com.example.auth.SavedAccountsStore.remove(context, uid)
+                    }
+                    com.example.auth.SavedAccountsStore.clearAccountScopedCache(context, uid)
                 }
-            )
+                signOut(
+                    credentialManager = CredentialManager.create(context),
+                    scope = scope,
+                    clearCredentialState = !saveAccount,
+                    onSignOutComplete = {
+                        sessionUnlockedUid = null
+                        isSigningOut = false
+                    }
+                )
+            }
         }
 
         AngelrynAppShell(
             vm = vm,
+            notesVm = notesVm,
             currentEmail = activeEmail,
             onSignOut = { performSignOut(true, null) },
             onSignOutWithOption = { save -> performSignOut(save, null) },
@@ -328,6 +355,7 @@ private fun AppContent() {
 @Composable
 private fun AngelrynAppShell(
     vm: AngelrynViewModel,
+    notesVm: com.example.viewmodel.PrivateNotesViewModel,
     currentEmail: String = "",
     onSignOut: () -> Unit,
     onSignOutWithOption: (saveAccount: Boolean) -> Unit = { onSignOut() },
@@ -338,6 +366,7 @@ private fun AngelrynAppShell(
     var currentRoute by rememberSaveable { mutableStateOf(ROUTE_HOME) }
     var selectedBook by remember { mutableStateOf<Book?>(null) }
     var selectedConversation by remember { mutableStateOf<Conversation?>(null) }
+    var pendingNoteFormId by remember { mutableStateOf<String?>(null) }
     var selectedLiveRoomId by remember { mutableStateOf<String?>(null) }
     var selectedPyramidRoomId by remember { mutableStateOf<String?>(null) }
 
@@ -1541,6 +1570,10 @@ private fun AngelrynAppShell(
                                     composerDraftAiAssisted = false
                                     showComposer = true
                                 },
+                                onOpenNoteForm = { formId ->
+                                    pendingNoteFormId = formId
+                                    currentRoute = ROUTE_PRIVATE_NOTES
+                                },
                                 onReportTarget = { reportTarget = it }
                             )
 
@@ -1611,6 +1644,7 @@ private fun AngelrynAppShell(
                                     onDeleteBook = { book -> vm.deleteBook(book.id) },
                                     onBadgeClick = { tier -> handleBadgeClick(tier, currentUser) },
                                     onOpenSettings = { currentRoute = ROUTE_SETTINGS },
+                                    onOpenPrivateNotes = { currentRoute = ROUTE_PRIVATE_NOTES },
                                     highlights = stories.filter { it.authorId == vm.currentUserId && it.isHighlight },
                                     onHighlightClick = { s ->
                                         vm.selectStoryForReplies(s.id)
@@ -1646,6 +1680,9 @@ private fun AngelrynAppShell(
                                     onSendPyramidMessage = { text, replyTo ->
                                         vm.sendProfilePyramidMessage(vm.currentUserId, text, replyTo)
                                     },
+                                    onMarkPyramidMessagesSeen = { msgs ->
+                                        vm.markProfilePyramidMessagesSeen(vm.currentUserId, msgs)
+                                    },
                                     onDeletePyramidMessage = { msgId ->
                                         vm.deleteProfilePyramidMessage(vm.currentUserId, msgId)
                                     },
@@ -1655,14 +1692,26 @@ private fun AngelrynAppShell(
                                     isImpostorBusy = vm.impostorBusy.collectAsStateWithLifecycle().value,
                                     impostorError = vm.impostorError.collectAsStateWithLifecycle().value,
                                     onSelectImpostorGame = vm::selectImpostorGame,
-                                    onStartImpostorGame = { invited, topic ->
-                                        vm.startImpostorGame(vm.currentUserId, invited, topic)
+                                    onStartImpostorGame = { invited, topic, mins ->
+                                        vm.startImpostorGame(vm.currentUserId, invited, topic, mins)
                                     },
                                     onAcceptImpostorInvite = { game ->
                                         vm.acceptImpostorInvite(vm.currentUserId, game)
                                     },
-                                    onStartImpostorRound = { game, topic ->
-                                        vm.startImpostorRound(vm.currentUserId, game, topic)
+                                    onStartImpostorRound = { game, topic, mins ->
+                                        vm.startImpostorRound(vm.currentUserId, game, topic, mins)
+                                    },
+                                    onSubmitImpostorNoteCard = { game, note ->
+                                        vm.submitImpostorNoteCard(vm.currentUserId, game, note)
+                                    },
+                                    onFinishImpostorCluePhase = { game ->
+                                        vm.finishImpostorCluePhase(vm.currentUserId, game)
+                                    },
+                                    onJudgeImpostorWithMerlita = { game ->
+                                        vm.judgeImpostorWithMerlita(vm.currentUserId, game)
+                                    },
+                                    onStopImpostorGame = { game ->
+                                        vm.stopImpostorGame(vm.currentUserId, game)
                                     },
                                     onVoteImpostor = { game, suspectId ->
                                         vm.voteImpostor(vm.currentUserId, game, suspectId)
@@ -1765,6 +1814,91 @@ private fun AngelrynAppShell(
                                 onOpenPost = { post -> notificationPostOverlay = post },
                                 onBack = { currentRoute = ROUTE_HOME }
                             )
+
+                            ROUTE_PRIVATE_NOTES -> {
+                                val activeUser = currentUser ?: UserProfile(userId = vm.currentUserId, displayName = "ANGELRYN User")
+                                val friendProfiles = remember(writers, friendIds, vm.currentUserId) {
+                                    writers.filter { it.userId in friendIds && it.userId != vm.currentUserId }
+                                }
+                                val groupConversations = remember(conversationsState) {
+                                    (conversationsState as? UiState.Success)?.data.orEmpty().filter { it.conversationType == "GROUP" }
+                                }
+                                com.example.ui.screens.PrivateNotesDashboardScreen(
+                                    notesVm = notesVm,
+                                    currentUser = activeUser,
+                                    friends = friendProfiles,
+                                    groupConversations = groupConversations,
+                                    initialFormId = pendingNoteFormId,
+                                    onConsumeInitialFormId = { pendingNoteFormId = null },
+                                    onSendFormToGroup = { convo, form ->
+                                        vm.sendMessage(
+                                            conversation = convo,
+                                            text = com.example.data.formatNoteFormShareMessage(form.id, form.title)
+                                        )
+                                    },
+                                    onPublishNoteToFeed = { note, colorKey, fontStyle, audience, caption, hashtags, onPostCreated ->
+                                        val noteText = buildString {
+                                            if (note.emoji.isNotBlank()) append("${note.emoji} ")
+                                            if (note.title.isNotBlank()) appendLine(note.title)
+                                            append(note.body)
+                                            if (caption.isNotBlank()) {
+                                                appendLine()
+                                                appendLine()
+                                                append(caption.trim())
+                                            }
+                                        }.trim()
+                                        val quoteFontKey = when (fontStyle) {
+                                            "SCRIPT" -> "CALLIGRAPHY"
+                                            "LORA" -> "LITERARY"
+                                            "SANS", "MONO" -> "MODERN"
+                                            else -> "SERIF"
+                                        }
+                                        vm.createPost(
+                                            postType = PostType.QUOTE_CARD,
+                                            category = "Sticky Note",
+                                            title = note.title.ifBlank { "Sticky Note" },
+                                            body = noteText,
+                                            quoteBackground = "sticky_$colorKey",
+                                            quoteFontStyle = quoteFontKey,
+                                            hashtags = hashtags,
+                                            visibility = audience
+                                        ) { res ->
+                                            res.onSuccess { postId -> onPostCreated(postId) }
+                                        }
+                                    },
+                                    onPublishNoteToStory = { note, colorKey, audience, musicTitle, musicArtist, musicVideoId ->
+                                        val storyText = buildString {
+                                            if (note.emoji.isNotBlank()) append("${note.emoji} ")
+                                            if (note.title.isNotBlank()) appendLine(note.title)
+                                            append(note.body)
+                                        }.trim().take(800)
+                                        vm.createStory(
+                                            com.example.ui.screens.StoryDraftPayload(
+                                                mediaType = "QUOTE",
+                                                text = storyText,
+                                                mediaData = note.imageData,
+                                                mediaUri = null,
+                                                extraMediaData = emptyList(),
+                                                videoDurationSec = 0L,
+                                                trimStartSec = 0L,
+                                                trimEndSec = 0L,
+                                                musicVideoId = musicVideoId,
+                                                musicTitle = musicTitle,
+                                                musicArtist = musicArtist,
+                                                musicStartSec = 0L,
+                                                stickers = note.stickers,
+                                                subtitleText = note.noteDateLabel,
+                                                bgTheme = "sticky_$colorKey",
+                                                visibility = audience,
+                                                hiddenFromUserIds = emptyList(),
+                                                isHighlight = false,
+                                                highlightTitle = ""
+                                            )
+                                        )
+                                    },
+                                    onBack = { currentRoute = ROUTE_PROFILE }
+                                )
+                            }
 
                             ROUTE_SETTINGS -> {
                                 val myStaffRole by vm.myStaffRole.collectAsStateWithLifecycle()
@@ -2108,6 +2242,9 @@ private fun AngelrynAppShell(
             onSendPyramidMessage = { text, replyTo ->
                 vm.sendProfilePyramidMessage(writer.userId, text, replyTo)
             },
+            onMarkPyramidMessagesSeen = { msgs ->
+                vm.markProfilePyramidMessagesSeen(writer.userId, msgs)
+            },
             onDeletePyramidMessage = { msgId ->
                 vm.deleteProfilePyramidMessage(writer.userId, msgId)
             },
@@ -2117,14 +2254,26 @@ private fun AngelrynAppShell(
             isImpostorBusy = vm.impostorBusy.collectAsStateWithLifecycle().value,
             impostorError = vm.impostorError.collectAsStateWithLifecycle().value,
             onSelectImpostorGame = vm::selectImpostorGame,
-            onStartImpostorGame = { invited, topic ->
-                vm.startImpostorGame(writer.userId, invited, topic)
+            onStartImpostorGame = { invited, topic, mins ->
+                vm.startImpostorGame(writer.userId, invited, topic, mins)
             },
             onAcceptImpostorInvite = { game ->
                 vm.acceptImpostorInvite(writer.userId, game)
             },
-            onStartImpostorRound = { game, topic ->
-                vm.startImpostorRound(writer.userId, game, topic)
+            onStartImpostorRound = { game, topic, mins ->
+                vm.startImpostorRound(writer.userId, game, topic, mins)
+            },
+            onSubmitImpostorNoteCard = { game, note ->
+                vm.submitImpostorNoteCard(writer.userId, game, note)
+            },
+            onFinishImpostorCluePhase = { game ->
+                vm.finishImpostorCluePhase(writer.userId, game)
+            },
+            onJudgeImpostorWithMerlita = { game ->
+                vm.judgeImpostorWithMerlita(writer.userId, game)
+            },
+            onStopImpostorGame = { game ->
+                vm.stopImpostorGame(writer.userId, game)
             },
             onVoteImpostor = { game, suspectId ->
                 vm.voteImpostor(writer.userId, game, suspectId)
@@ -2506,6 +2655,7 @@ private fun MessagesTabRoute(
     onOpenFriendsHub: () -> Unit,
     onAuthorClick: (String) -> Unit,
     onOpenPoemComposer: (title: String, body: String) -> Unit,
+    onOpenNoteForm: (String) -> Unit = {},
     onReportTarget: (ReportTarget) -> Unit
 ) {
     val conversationsState by vm.conversationsState.collectAsStateWithLifecycle()
@@ -2663,6 +2813,7 @@ private fun MessagesTabRoute(
         onOpenPoemDraftFromMessage = { msgText ->
             onOpenPoemComposer("Inspired by Circle", msgText)
         },
+        onOpenNoteForm = onOpenNoteForm,
         onReportUser = { userId ->
             onReportTarget(
                 ReportTarget(

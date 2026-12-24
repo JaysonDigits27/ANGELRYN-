@@ -63,6 +63,7 @@ data class ProfilePyramidMessage(
     val senderAvatarData: String? = null,
     val text: String = "",
     val replyToName: String = "",
+    val seenBy: List<String> = emptyList(),
     val createdAt: Timestamp? = null
 )
 
@@ -158,6 +159,33 @@ fun countTotalPyramidFriends(
 // Merlita AI — "Guess the Impostor" Game inside Profile Pyramid Connection
 // =========================================================================
 const val MIN_IMPOSTOR_PLAYERS = 3
+const val MIN_IMPOSTOR_DURATION_MIN = 1
+const val MAX_IMPOSTOR_DURATION_MIN = 5
+const val DEFAULT_IMPOSTOR_DURATION_MIN = 3
+
+/** Clamps the Impostor round timer strictly between 1 and 5 minutes. */
+fun clampImpostorDurationMinutes(minutes: Int): Int =
+    minutes.coerceIn(MIN_IMPOSTOR_DURATION_MIN, MAX_IMPOSTOR_DURATION_MIN)
+
+/** Formats remaining milliseconds into MM:SS for the top countdown timer. */
+fun formatImpostorTimerMmSs(remainingMs: Long): String {
+    val safeSec = (remainingMs.coerceAtLeast(0L) + 999L) / 1000L
+    val mins = safeSec / 60L
+    val secs = safeSec % 60L
+    return "%02d:%02d".format(mins, secs)
+}
+
+/**
+ * Checks whether a submitted note card accidentally says the player's exact secret word
+ * (e.g., saying "aso" when the word is "Aso" counts as a leak, while "Aww aww" does NOT).
+ */
+fun detectLiteralWordLeak(clueText: String, secretWord: String): Boolean {
+    val cleanClue = clueText.trim().lowercase()
+    val cleanWord = secretWord.trim().lowercase()
+    if (cleanClue.isBlank() || cleanWord.isBlank()) return false
+    val pattern = Regex("(^|[^\\p{L}\\p{N}])${Regex.escape(cleanWord)}([^\\p{L}\\p{N}]|$)")
+    return pattern.containsMatchIn(cleanClue)
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -167,10 +195,13 @@ data class ImpostorGameRoom(
     val hostId: String = "",
     val hostName: String = "",
     val status: String = "LOBBY", // LOBBY | PLAYING | FINISHED
+    val phase: String = "NOTE_CARDS", // NOTE_CARDS | VOTING | REVEAL
     val topic: String = "",
     val crewWord: String = "",
     val impostorWord: String = "",
     val merlitaNote: String = "",
+    val aiVerdictText: String = "",
+    val aiSuspectId: String = "",
     val generatedBy: String = "Merlita AI",
     val playerIds: List<String> = emptyList(),
     val acceptedIds: List<String> = emptyList(),
@@ -179,6 +210,11 @@ data class ImpostorGameRoom(
     val impostorId: String = "",
     val eliminatedIds: List<String> = emptyList(),
     val votes: Map<String, String> = emptyMap(), // voterId -> suspectId
+    val noteCards: Map<String, String> = emptyMap(), // userId -> clue note card
+    val leakedWordPlayerIds: List<String> = emptyList(),
+    val durationMinutes: Long = DEFAULT_IMPOSTOR_DURATION_MIN.toLong(),
+    val roundStartedAtMs: Long = 0L,
+    val roundEndsAtMs: Long = 0L,
     val winner: String = "", // "" | CREWMATES | IMPOSTOR | SPLIT
     val lastEventText: String = "",
     val roundResultSummary: String = "",
@@ -199,6 +235,12 @@ data class ImpostorGameRoom(
     fun isWatcher(uid: String): Boolean = uid in eliminatedIds
     fun hasAccepted(uid: String): Boolean = uid in effectiveAcceptedIds()
     fun canStartRound(): Boolean = effectiveAcceptedIds().size >= MIN_IMPOSTOR_PLAYERS
+    fun clampedDurationMinutes(): Int = clampImpostorDurationMinutes(durationMinutes.toInt())
+    fun effectivePhase(): String = when (status) {
+        "FINISHED" -> "REVEAL"
+        "PLAYING" -> if (phase == "VOTING" || phase == "REVEAL") phase else "NOTE_CARDS"
+        else -> "NOTE_CARDS"
+    }
 }
 
 /**

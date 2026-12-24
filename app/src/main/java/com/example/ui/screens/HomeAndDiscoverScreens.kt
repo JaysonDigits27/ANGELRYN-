@@ -144,6 +144,15 @@ fun rankFeedPosts(
         .distinctBy { it.id }
         .filter { post ->
             if (post.authorId in blockedUserIds) return@filter false
+            val vis = post.visibility.uppercase()
+            if (vis == "PRIVATE") return@filter false
+            if (vis == "FOLLOWERS" &&
+                post.authorId != currentUserId &&
+                currentUserId !in post.closeFriendAllowedIds &&
+                post.authorId !in followingIds
+            ) {
+                return@filter false
+            }
             if (tab == FeedDiscoveryTab.FOLLOWING && post.authorId !in followingIds && post.authorId != currentUserId) {
                 return@filter false
             }
@@ -761,6 +770,7 @@ fun HomeFeedScreen(
                                 isBookmarked = bookmarks.any { it.postId == post.id },
                                 isFollowingAuthor = post.authorId in followingIds,
                                 isAuthorOnline = post.authorId in onlineWriterIds,
+                                authorAvatarKey = authorProfile?.avatarKey,
                                 authorAvatarData = authorProfile?.avatarData,
                                 authorBadgeTier = authorBadge,
                                 originalAuthor = origAuthorProfile,

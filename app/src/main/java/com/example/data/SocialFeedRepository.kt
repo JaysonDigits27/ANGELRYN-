@@ -320,36 +320,58 @@ class SocialFeedRepository(
         author: UserProfile,
         avatarKey: String,
         avatarData: String?,
-        sharePublicPost: Boolean,
-        caption: String = ""
+        postVisibility: String = "PUBLIC",
+        caption: String = "",
+        friendIds: List<String> = emptyList()
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val path = "users/$uid"
         return try {
-            val cleanData = avatarData?.trim()?.take(195000).orEmpty()
+            val rawTrimmed = avatarData?.trim().orEmpty()
+            if (rawTrimmed.length > 195_000) {
+                return Result.failure(
+                    IllegalArgumentException("Profile picture is too large to upload. Please choose a smaller photo.")
+                )
+            }
+            val cleanAvatarKey = avatarKey.ifBlank { "quill_navy" }.take(60)
             db.collection("users").document(uid).update(
                 mapOf(
-                    "avatarKey" to avatarKey.ifBlank { "quill_navy" }.take(60),
-                    "avatarData" to cleanData,
+                    "avatarKey" to cleanAvatarKey,
+                    "avatarData" to rawTrimmed,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
 
-            if (sharePublicPost && cleanData.isNotBlank()) {
+            val normalizedPostVis = postVisibility.trim().uppercase()
+            if (rawTrimmed.isNotBlank() && normalizedPostVis in setOf("PUBLIC", "FOLLOWERS", "PRIVATE")) {
+                val allowedFriends = if (normalizedPostVis == "FOLLOWERS") {
+                    friendIds.filter { it.isNotBlank() && it != uid }.distinct().take(100)
+                } else {
+                    emptyList()
+                }
                 createPost(
                     author = author.copy(
-                        avatarKey = avatarKey.ifBlank { author.avatarKey },
-                        avatarData = cleanData
+                        avatarKey = cleanAvatarKey,
+                        avatarData = rawTrimmed
                     ),
                     postType = PostType.THOUGHT,
                     category = author.favoriteCategory.ifBlank { "Life Lessons" },
                     title = "Updated profile picture",
                     body = caption.trim().ifBlank { "${author.displayName} updated their profile picture." },
                     mediaType = "IMAGE",
-                    mediaData = cleanData,
+                    mediaData = rawTrimmed,
                     hashtags = listOf("#ANGELRYN", "#ProfilePhoto"),
-                    visibility = "PUBLIC"
-                )
+                    visibility = normalizedPostVis,
+                    closeFriendAllowedIds = allowedFriends
+                ).onFailure { postError ->
+                    android.util.Log.w("SocialFeedRepo", "Profile avatar saved, but avatar post failed: ${postError.message}")
+                    return Result.failure(
+                        IllegalStateException(
+                            "Avatar updated, but could not create the profile photo post: ${postError.localizedMessage ?: "unknown error"}",
+                            postError
+                        )
+                    )
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -416,6 +438,22 @@ class SocialFeedRepository(
                 }
                 .flowOn(Dispatchers.Default)
                 .logAndRethrow(OperationType.LIST, "posts", uid)
+        )
+    }
+
+    fun observeFriendsOnlyPosts(): Flow<List<Post>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("posts")
+                .whereEqualTo("visibility", "FOLLOWERS")
+                .whereArrayContains("closeFriendAllowedIds", uid)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(Post::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                }
+                .flowOn(Dispatchers.Default)
+                .logAndRethrow(OperationType.LIST, "posts_friends_only", uid)
         )
     }
 
@@ -592,6 +630,7 @@ class SocialFeedRepository(
         bookTitle: String? = null,
         aiAssisted: Boolean = false,
         visibility: String = "PUBLIC",
+        closeFriendAllowedIds: List<String> = emptyList(),
         gameMeta: com.example.games.BrickGamePostMeta? = null
     ): Result<String> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
@@ -644,6 +683,9 @@ class SocialFeedRepository(
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            if (normalizedVisibility == "FOLLOWERS" && closeFriendAllowedIds.isNotEmpty()) {
+                payloadMap["closeFriendAllowedIds"] = closeFriendAllowedIds.distinct().take(100)
+            }
             if (gameMeta != null) {
                 payloadMap["gameType"] = gameMeta.gameType.name
                 payloadMap["gameScore"] = gameMeta.score.coerceAtLeast(0L)
@@ -1119,17 +1161,30 @@ class SocialFeedRepository(
         }
     }
 
-    suspend fun updatePostVisibility(postId: String, visibility: String): Result<Unit> {
+    suspend fun updatePostVisibility(
+        postId: String,
+        visibility: String,
+        friendIds: List<String> = emptyList()
+    ): Result<Unit> {
         val path = "posts/$postId"
         return try {
-            requireUserId()
-            val normalized = if (visibility == "PRIVATE") "PRIVATE" else "PUBLIC"
-            db.collection("posts").document(postId).update(
-                mapOf(
-                    "visibility" to normalized,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val uid = requireUserId()
+            val normalized = when (visibility.uppercase()) {
+                "PRIVATE" -> "PRIVATE"
+                "FOLLOWERS" -> "FOLLOWERS"
+                else -> "PUBLIC"
+            }
+            val updates = mutableMapOf<String, Any>(
+                "visibility" to normalized,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (normalized == "FOLLOWERS") {
+                updates["closeFriendAllowedIds"] = friendIds
+                    .filter { it.isNotBlank() && it != uid }
+                    .distinct()
+                    .take(100)
+            }
+            db.collection("posts").document(postId).update(updates).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

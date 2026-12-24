@@ -1360,5 +1360,146 @@ class ExampleUnitTest {
     assertEquals(4L, summary.followingCount)
     assertEquals(3L, summary.friendsCount)
   }
-}
 
+  @Test
+  fun liveAvatarSync_postVisibilityFiltering_andReportReasons_workCleanly() {
+    // 1. Live profile avatarKey overrides stale snapshot stored on old posts/comments
+    assertEquals(
+      "animal:fox:orange",
+      com.example.data.resolveLiveAvatarKey(
+        liveAvatarKey = "animal:fox:orange",
+        snapshotAvatarKey = "quill_navy"
+      )
+    )
+    // Falls back to snapshot if live profile is missing or blank
+    assertEquals(
+      "color:blue",
+      com.example.data.resolveLiveAvatarKey(
+        liveAvatarKey = null,
+        snapshotAvatarKey = "color:blue"
+      )
+    )
+
+    // 2. Switching from photo back to color/animal clears avatarData when live profile exists
+    assertNull(
+      com.example.data.resolveLiveAvatarData(
+        hasLiveProfile = true,
+        liveAvatarData = "",
+        snapshotAvatarData = "old_base64_photo"
+      )
+    )
+    // Uses live photo when updated
+    assertEquals(
+      "new_base64_photo",
+      com.example.data.resolveLiveAvatarData(
+        hasLiveProfile = true,
+        liveAvatarData = "new_base64_photo",
+        snapshotAvatarData = "old_base64_photo"
+      )
+    )
+    // Falls back to snapshot photo only when no live profile is loaded
+    assertEquals(
+      "old_base64_photo",
+      com.example.data.resolveLiveAvatarData(
+        hasLiveProfile = false,
+        liveAvatarData = null,
+        snapshotAvatarData = "old_base64_photo"
+      )
+    )
+
+    // 3. Home feed hides PRIVATE posts and restricts FOLLOWERS posts to author or allowed friends
+    val publicPost = com.example.data.Post(id = "pub", authorId = "stranger", visibility = "PUBLIC")
+    val privatePost = com.example.data.Post(id = "priv", authorId = "me", visibility = "PRIVATE")
+    val friendsAllowed = com.example.data.Post(
+      id = "fr_ok",
+      authorId = "alice",
+      visibility = "FOLLOWERS",
+      closeFriendAllowedIds = listOf("me")
+    )
+    val friendsBlocked = com.example.data.Post(
+      id = "fr_no",
+      authorId = "bob",
+      visibility = "FOLLOWERS",
+      closeFriendAllowedIds = listOf("charlie")
+    )
+    val ranked = com.example.ui.screens.rankFeedPosts(
+      posts = listOf(publicPost, privatePost, friendsAllowed, friendsBlocked),
+      tab = com.example.ui.screens.FeedDiscoveryTab.LATEST,
+      followingIds = emptySet(),
+      currentUserId = "me",
+      blockedUserIds = emptyList(),
+      contentFilter = "All",
+      refreshSeed = 0
+    )
+    val rankedIds = ranked.map { it.id }.toSet()
+    assertTrue("pub" in rankedIds)
+    assertTrue("fr_ok" in rankedIds)
+    assertFalse("priv" in rankedIds)
+    assertFalse("fr_no" in rankedIds)
+
+    // 4. Expanded report options include Violence and Scam/Fraud
+    val reportJoined = com.example.ui.components.REPORT_REASON_OPTIONS.joinToString(" | ").lowercase()
+    assertTrue(reportJoined.contains("violence"))
+    assertTrue(reportJoined.contains("scam"))
+    assertTrue(reportJoined.contains("harassment"))
+    assertTrue(reportJoined.contains("spam"))
+    assertTrue(com.example.ui.components.REPORT_REASON_OPTIONS.size >= 8)
+  }
+
+  @Test
+  fun messengerAndMerlitaImpostorUpgrade_workCleanly() {
+    // 1. @Angel AI mention matcher catches @angel, @angelai, @Angel AI, @angel_ai, rejects unrelated words & emails
+    assertTrue(com.example.data.mentionsAngelAi("@angel tulong please"))
+    assertTrue(com.example.data.mentionsAngelAi("@angelai paano mag poem?"))
+    assertTrue(com.example.data.mentionsAngelAi("Hey @Angel AI explain this"))
+    assertTrue(com.example.data.mentionsAngelAi("@angel_ai summarize"))
+    assertFalse(com.example.data.mentionsAngelAi("angelina is my friend"))
+    assertFalse(com.example.data.mentionsAngelAi("email test@angel.com"))
+
+    // 2. Impostor timer clamps strictly to 1..5 minutes
+    assertEquals(1, com.example.data.clampImpostorDurationMinutes(0))
+    assertEquals(1, com.example.data.clampImpostorDurationMinutes(-5))
+    assertEquals(3, com.example.data.clampImpostorDurationMinutes(3))
+    assertEquals(5, com.example.data.clampImpostorDurationMinutes(5))
+    assertEquals(5, com.example.data.clampImpostorDurationMinutes(10))
+
+    // 3. Literal secret word leak detection catches "aso"/"Aso", allows clever clues like "Aww aww"
+    assertTrue(com.example.data.detectLiteralWordLeak("aso", "Aso"))
+    assertTrue(com.example.data.detectLiteralWordLeak("Parang ASO ito!", "Aso"))
+    assertFalse(com.example.data.detectLiteralWordLeak("Aww aww", "Aso"))
+    assertFalse(com.example.data.detectLiteralWordLeak("Kasoy", "Aso"))
+    assertTrue(com.example.data.detectLiteralWordLeak("sa kubeta siya", "Kubeta"))
+    assertFalse(com.example.data.detectLiteralWordLeak("May tubig sa banyo", "Kubeta"))
+
+    // 4. Countdown timer formatting MM:SS
+    assertEquals("00:00", com.example.data.formatImpostorTimerMmSs(0L))
+    assertEquals("00:01", com.example.data.formatImpostorTimerMmSs(500L))
+    assertEquals("01:00", com.example.data.formatImpostorTimerMmSs(60_000L))
+    assertEquals("04:59", com.example.data.formatImpostorTimerMmSs(299_000L))
+    assertEquals("05:00", com.example.data.formatImpostorTimerMmSs(300_000L))
+  }
+
+  @Test
+  fun pyramidChatLiveAvatarAndSeenBy_workCleanly() {
+    val oldMsg = com.example.data.ProfilePyramidMessage(
+      id = "pm_1",
+      ownerId = "owner_1",
+      senderId = "u_1",
+      senderName = "Old Name",
+      senderAvatarKey = "quill_navy",
+      senderAvatarData = "old_photo_base64",
+      text = "Hello pyramid!",
+      seenBy = listOf("u_1", "u_2", "u_3")
+    )
+    assertEquals(listOf("u_1", "u_2", "u_3"), oldMsg.seenBy)
+    // Live profile switched to animal avatar with no photo -> overrides old snapshot photo!
+    val liveKey = com.example.data.resolveLiveAvatarKey("animal_fox", oldMsg.senderAvatarKey)
+    val liveData = com.example.data.resolveLiveAvatarData(
+      hasLiveProfile = true,
+      liveAvatarData = "",
+      snapshotAvatarData = oldMsg.senderAvatarData
+    )
+    assertEquals("animal_fox", liveKey)
+    assertNull(liveData)
+  }
+}

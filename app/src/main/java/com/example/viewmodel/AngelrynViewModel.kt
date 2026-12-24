@@ -360,7 +360,20 @@ class AngelrynViewModel(
         socialRepo.observePrivateAccount(currentUserId).toSafeState(null, "privateAccount")
 
     val postsState: StateFlow<UiState<List<Post>>> =
-        retryableUiState("feed") { socialRepo.observePublicPosts() }
+        retryableUiState("feed") {
+            combine(
+                socialRepo.observePublicPosts(),
+                socialRepo.observeFriendsOnlyPosts().catch { e ->
+                    if (e is CancellationException) throw e
+                    Log.w(TAG, "Non-fatal error observing friends-only posts", e)
+                    emit(emptyList())
+                }
+            ) { publicPosts, friendsPosts ->
+                (publicPosts + friendsPosts)
+                    .distinctBy { it.id }
+                    .sortedByDescending { it.createdAt?.seconds ?: 0L }
+            }
+        }
 
     val myPosts: StateFlow<List<Post>> =
         socialRepo.observeUserPosts(currentUserId).toSafeState(emptyList(), "myPosts")
@@ -768,18 +781,26 @@ class AngelrynViewModel(
 
     fun runCelebrationCheckOnce(context: Context) {
         val appCtx = context.applicationContext
-        syncCelebrationPrefs(appCtx)
         val me = (currentUserProfile.value as? UiState.Success)?.data ?: return
-        val today = nowInManila()
-        val prefs = appCtx.getSharedPreferences("angelryn_birthday_dedup", Context.MODE_PRIVATE)
+        val celebSnapshot = activeCelebration.value
+        val friendIdsSnapshot = friendIds.value
+        viewModelScope.launch {
+            val (animEnabled, alertsEnabled) = withContext(Dispatchers.IO) {
+                CelebrationNotifier.areAnimationsEnabled(appCtx) to CelebrationNotifier.areAlertsEnabled(appCtx)
+            }
+            _seasonalAnimationsEnabled.value = animEnabled
+            _celebrationAlertsEnabled.value = alertsEnabled
 
-        // 1. User's actual birthday notification (Firestore + local Android notification, strictly deduped)
-        if (me.isBirthdayToday()) {
-            viewModelScope.launch {
+            val today = nowInManila()
+            // 1. User's actual birthday notification (Firestore + local Android notification, strictly deduped)
+            if (me.isBirthdayToday()) {
+                val prefs = withContext(Dispatchers.IO) {
+                    appCtx.getSharedPreferences("angelryn_birthday_dedup", Context.MODE_PRIVATE)
+                }
                 val followerIds = if (me.birthdayNotifyFriends && me.birthdayVisible) {
                     socialRepo.getMyFollowerIds()
                 } else emptySet()
-                val recipients = friendIds.value + followerIds
+                val recipients = friendIdsSnapshot + followerIds
                 socialRepo.ensureBirthdayNotifications(
                     me = me,
                     recipientIds = recipients,
@@ -787,25 +808,28 @@ class AngelrynViewModel(
                     isAlreadyAlerted = { key -> prefs.getBoolean(key, false) },
                     markAlerted = { key -> prefs.edit().putBoolean(key, true).apply() }
                 )
-            }
-            CelebrationNotifier.notifyOnce(
-                context = appCtx,
-                dedupKey = "local_bday_${me.userId}_${today.dateKey}",
-                title = "Happy Birthday, ${me.displayName.ifBlank { "Poet" }}! 🎂",
-                message = "ANGELRYN wishes you love, light, and unforgettable verses today.",
-                notificationId = 9101
-            )
-        } else {
-            // 2. Active Philippine holiday or Founder celebration local alert (max once per day)
-            val celeb = activeCelebration.value
-            if (celeb != null && !celeb.isBirthday && celeb.showBanner) {
-                CelebrationNotifier.notifyOnce(
-                    context = appCtx,
-                    dedupKey = "local_hol_${celeb.key}",
-                    title = "${celeb.themeKey.emoji} ${celeb.title}",
-                    message = celeb.message,
-                    notificationId = 9102
-                )
+                withContext(Dispatchers.IO) {
+                    CelebrationNotifier.notifyOnce(
+                        context = appCtx,
+                        dedupKey = "local_bday_${me.userId}_${today.dateKey}",
+                        title = "Happy Birthday, ${me.displayName.ifBlank { "Poet" }}! 🎂",
+                        message = "ANGELRYN wishes you love, light, and unforgettable verses today.",
+                        notificationId = 9101
+                    )
+                }
+            } else {
+                // 2. Active Philippine holiday or Founder celebration local alert (max once per day)
+                if (celebSnapshot != null && !celebSnapshot.isBirthday && celebSnapshot.showBanner) {
+                    withContext(Dispatchers.IO) {
+                        CelebrationNotifier.notifyOnce(
+                            context = appCtx,
+                            dedupKey = "local_hol_${celebSnapshot.key}",
+                            title = "${celebSnapshot.themeKey.emoji} ${celebSnapshot.title}",
+                            message = celebSnapshot.message,
+                            notificationId = 9102
+                        )
+                    }
+                }
             }
         }
     }
@@ -1046,22 +1070,30 @@ class AngelrynViewModel(
     fun updateAvatarOnly(
         avatarKey: String,
         avatarData: String?,
-        sharePublicPost: Boolean,
+        postVisibility: String = "PUBLIC",
         caption: String = ""
     ) {
         val me = activeUserOrFallback()
+        val currentFriendIds = friendIds.value.toList()
         viewModelScope.launch {
             socialRepo.updateAvatarOnly(
                 author = me,
                 avatarKey = avatarKey,
                 avatarData = avatarData,
-                sharePublicPost = sharePublicPost,
-                caption = caption
+                postVisibility = postVisibility,
+                caption = caption,
+                friendIds = currentFriendIds
             ).onSuccess {
-                _actionBanner.value = if (sharePublicPost && !avatarData.isNullOrBlank()) {
-                    "Profile picture updated & shared publicly!"
+                val hasPhoto = !avatarData.isNullOrBlank()
+                _actionBanner.value = if (!hasPhoto) {
+                    "Profile avatar updated everywhere!"
                 } else {
-                    "Profile picture updated."
+                    when (postVisibility.uppercase()) {
+                        "PUBLIC" -> "Profile picture updated & posted publicly!"
+                        "FOLLOWERS" -> "Profile picture updated & shared with friends only!"
+                        "PRIVATE" -> "Profile picture updated & saved privately on your profile!"
+                        else -> "Profile picture updated everywhere!"
+                    }
                 }
             }.onFailure {
                 _actionBanner.value = it.localizedMessage ?: "Failed to update profile picture."
@@ -1265,9 +1297,14 @@ class AngelrynViewModel(
     }
 
     fun updatePostVisibility(postId: String, visibility: String) {
+        val currentFriendIds = friendIds.value.toList()
         viewModelScope.launch {
-            socialRepo.updatePostVisibility(postId, visibility).onSuccess {
-                _actionBanner.value = if (visibility == "PRIVATE") "Post set to Private (Only Me)." else "Post is now Public."
+            socialRepo.updatePostVisibility(postId, visibility, currentFriendIds).onSuccess {
+                _actionBanner.value = when (visibility.uppercase()) {
+                    "PRIVATE" -> "Post set to Private (Only Me)."
+                    "FOLLOWERS" -> "Post set to Friends Only."
+                    else -> "Post is now Public."
+                }
             }.onFailure {
                 _actionBanner.value = it.localizedMessage ?: "Could not update post visibility."
             }
@@ -3758,6 +3795,14 @@ class AngelrynViewModel(
         }
     }
 
+    fun markProfilePyramidMessagesSeen(ownerId: String, messages: List<ProfilePyramidMessage>) {
+        val repo = profilePyramidRepo ?: return
+        if (ownerId.isBlank() || messages.isEmpty()) return
+        viewModelScope.launch {
+            repo.markMessagesSeen(ownerId, messages)
+        }
+    }
+
     fun deleteProfilePyramidMessage(ownerId: String, messageId: String) {
         val repo = profilePyramidRepo ?: return
         viewModelScope.launch {
@@ -3897,7 +3942,12 @@ class AngelrynViewModel(
         _impostorError.value = null
     }
 
-    fun startImpostorGame(ownerId: String, invitedFriends: List<UserProfile>, topicHint: String) {
+    fun startImpostorGame(
+        ownerId: String,
+        invitedFriends: List<UserProfile>,
+        topicHint: String,
+        durationMinutes: Int = com.example.data.DEFAULT_IMPOSTOR_DURATION_MIN
+    ) {
         val repo = merlitaImpostorRepo ?: return
         val me = (currentUserProfile.value as? UiState.Success)?.data ?: UserProfile(
             userId = currentUserId,
@@ -3906,10 +3956,10 @@ class AngelrynViewModel(
         viewModelScope.launch {
             _impostorBusy.value = true
             _impostorError.value = null
-            repo.createLobby(ownerId, me, invitedFriends, topicHint)
+            repo.createLobby(ownerId, me, invitedFriends, topicHint, durationMinutes)
                 .onSuccess { newId ->
                     _selectedImpostorGameId.value = newId
-                    _actionBanner.value = "Pyramid Impostor Lobby created! Waiting for friends to Accept (3+ players)."
+                    _actionBanner.value = "Pyramid Impostor Lobby created (${com.example.data.clampImpostorDurationMinutes(durationMinutes)}m)! Waiting for friends to Accept (3+ players)."
                 }
                 .onFailure {
                     val msg = it.localizedMessage ?: "Could not create Impostor lobby."
@@ -3936,16 +3986,93 @@ class AngelrynViewModel(
         }
     }
 
-    fun startImpostorRound(ownerId: String, game: ImpostorGameRoom, topicHint: String = game.topic) {
+    fun startImpostorRound(
+        ownerId: String,
+        game: ImpostorGameRoom,
+        topicHint: String = game.topic,
+        durationMinutes: Int = game.clampedDurationMinutes()
+    ) {
         val repo = merlitaImpostorRepo ?: return
         viewModelScope.launch {
             _impostorBusy.value = true
             _impostorError.value = null
             _actionBanner.value = "Merlita AI is preparing easy secret words..."
-            repo.startRound(ownerId, game, topicHint)
-                .onSuccess { _actionBanner.value = "Round started! Check your secret word in the pyramid." }
+            repo.startRound(ownerId, game, topicHint, durationMinutes)
+                .onSuccess { _actionBanner.value = "Round started (${com.example.data.clampImpostorDurationMinutes(durationMinutes)}m)! Write your Note Card clue." }
                 .onFailure {
                     val msg = it.localizedMessage ?: "Merlita AI couldn't start the round. Please retry."
+                    _impostorError.value = msg
+                    _actionBanner.value = msg
+                }
+            _impostorBusy.value = false
+        }
+    }
+
+    fun submitImpostorNoteCard(ownerId: String, game: ImpostorGameRoom, noteText: String) {
+        val repo = merlitaImpostorRepo ?: return
+        viewModelScope.launch {
+            _impostorBusy.value = true
+            _impostorError.value = null
+            repo.submitNoteCard(ownerId, game, noteText)
+                .onSuccess { leaked ->
+                    _actionBanner.value = if (leaked) {
+                        "Note card placed — warning: you wrote your secret word directly! Merlita AI will notice."
+                    } else {
+                        "Note card placed! Tap Done when everyone is ready."
+                    }
+                }
+                .onFailure {
+                    val msg = it.localizedMessage ?: "Could not submit note card."
+                    _impostorError.value = msg
+                    _actionBanner.value = msg
+                }
+            _impostorBusy.value = false
+        }
+    }
+
+    fun finishImpostorCluePhase(ownerId: String, game: ImpostorGameRoom) {
+        val repo = merlitaImpostorRepo ?: return
+        viewModelScope.launch {
+            _impostorBusy.value = true
+            _impostorError.value = null
+            _actionBanner.value = "Merlita AI is analyzing all submitted Note Cards..."
+            repo.finishCluePhaseEarly(ownerId, game)
+                .onSuccess { _actionBanner.value = "Cards revealed! Read Merlita AI's note & vote the Impostor." }
+                .onFailure {
+                    val msg = it.localizedMessage ?: "Could not finish Note Card phase."
+                    _impostorError.value = msg
+                    _actionBanner.value = msg
+                }
+            _impostorBusy.value = false
+        }
+    }
+
+    fun judgeImpostorWithMerlita(ownerId: String, game: ImpostorGameRoom) {
+        val repo = merlitaImpostorRepo ?: return
+        viewModelScope.launch {
+            _impostorBusy.value = true
+            _impostorError.value = null
+            _actionBanner.value = "Merlita AI is deciding the official winner..."
+            repo.judgeWithMerlitaNow(ownerId, game)
+                .onSuccess { _actionBanner.value = "Merlita AI announced the winner!" }
+                .onFailure {
+                    val msg = it.localizedMessage ?: "Merlita AI couldn't finalize verdict right now."
+                    _impostorError.value = msg
+                    _actionBanner.value = msg
+                }
+            _impostorBusy.value = false
+        }
+    }
+
+    fun stopImpostorGame(ownerId: String, game: ImpostorGameRoom) {
+        val repo = merlitaImpostorRepo ?: return
+        viewModelScope.launch {
+            _impostorBusy.value = true
+            _impostorError.value = null
+            repo.stopGame(ownerId, game)
+                .onSuccess { _actionBanner.value = "Game stopped by host." }
+                .onFailure {
+                    val msg = it.localizedMessage ?: "Could not stop game."
                     _impostorError.value = msg
                     _actionBanner.value = msg
                 }

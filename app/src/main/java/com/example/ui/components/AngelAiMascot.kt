@@ -6,7 +6,6 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,7 +25,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -34,11 +38,15 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import kotlinx.coroutines.delay
 import com.example.R
 import com.example.data.ANGEL_AI_BADGE_LABEL
 import com.example.data.ANGEL_AI_DISPLAY_NAME
@@ -71,9 +79,19 @@ fun AngelAiMascotAvatar(
         else -> EmeraldSuccess
     }
 
+    val context = LocalContext.current
+    val targetPx = with(LocalDensity.current) { sizeDp.dp.roundToPx().coerceAtLeast(64) }
+    val avatarRequest = remember(context, targetPx) {
+        ImageRequest.Builder(context)
+            .data(R.drawable.img_angel_ai_avatar_1797681702419)
+            .size(targetPx, targetPx)
+            .crossfade(false)
+            .build()
+    }
+
     Box(modifier = modifier.size(sizeDp.dp)) {
-        Image(
-            painter = painterResource(id = R.drawable.img_angel_ai_avatar_1797681702419),
+        AsyncImage(
+            model = avatarRequest,
             contentDescription = contentDescription,
             contentScale = ContentScale.Crop,
             modifier = Modifier
@@ -150,16 +168,27 @@ fun AngelAiFloatingShortcut(
     availabilityStatus: String = "ONLINE",
     modifier: Modifier = Modifier
 ) {
-    val transition = rememberInfiniteTransition(label = "angel_ai_float")
-    val glowAlpha by transition.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 0.95f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1800),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "angel_ai_glow"
-    )
+    var startGlow by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        delay(200L)
+        startGlow = true
+    }
+    val glowAlpha = if (startGlow) {
+        val transition = rememberInfiniteTransition(label = "angel_ai_float")
+        val animated by transition.animateFloat(
+            initialValue = 0.45f,
+            targetValue = 0.95f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1800),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "angel_ai_glow"
+        )
+        animated
+    } else {
+        0.7f
+    }
 
     Box(
         modifier = modifier

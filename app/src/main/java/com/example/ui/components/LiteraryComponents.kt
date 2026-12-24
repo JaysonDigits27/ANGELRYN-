@@ -64,6 +64,7 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Repeat
@@ -476,23 +477,52 @@ fun QuoteCardVisual(
         quoteText.length > 160 -> 17.sp
         else -> 20.sp
     }
-    val isLightBg = backgroundKey == "lavender_mist" || backgroundKey == "warm_parchment"
-    val contentColor = if (isLightBg) DeepNavy else PureWhite
-    val accentColor = if (isLightBg) LavenderAccent else Color(0xFFD5C9FF)
+    val isSticky = backgroundKey.startsWith("sticky_")
+    val stickyPreset = if (isSticky) {
+        com.example.data.NoteColorPreset.fromRaw(backgroundKey.removePrefix("sticky_"))
+    } else null
+    val isLightBg = if (stickyPreset != null) {
+        com.example.data.isLightArgb(stickyPreset.bgHex)
+    } else {
+        backgroundKey == "lavender_mist" || backgroundKey == "warm_parchment"
+    }
+    val contentColor = when {
+        stickyPreset != null -> Color(stickyPreset.inkHex)
+        isLightBg -> DeepNavy
+        else -> PureWhite
+    }
+    val accentColor = when {
+        stickyPreset != null -> Color(stickyPreset.accentHex)
+        isLightBg -> LavenderAccent
+        else -> Color(0xFFD5C9FF)
+    }
 
-    val bgBrush = when (backgroundKey) {
-        "lavender_mist" -> Brush.linearGradient(listOf(Color(0xFFEDE8FF), Color(0xFFD4C6FA)))
-        "warm_parchment" -> Brush.linearGradient(listOf(Color(0xFFFAF5EA), Color(0xFFEDE3CE)))
-        "twilight_plum" -> Brush.linearGradient(listOf(Color(0xFF1F163D), Color(0xFF422C73)))
+    val bgBrush = when {
+        stickyPreset != null -> Brush.linearGradient(
+            listOf(Color(stickyPreset.bgHex), Color(stickyPreset.bgHex).copy(alpha = 0.92f))
+        )
+        backgroundKey == "lavender_mist" -> Brush.linearGradient(listOf(Color(0xFFEDE8FF), Color(0xFFD4C6FA)))
+        backgroundKey == "warm_parchment" -> Brush.linearGradient(listOf(Color(0xFFFAF5EA), Color(0xFFEDE3CE)))
+        backgroundKey == "twilight_plum" -> Brush.linearGradient(listOf(Color(0xFF1F163D), Color(0xFF422C73)))
         else -> Brush.linearGradient(listOf(Color(0xFF0A1630), Color(0xFF1C3566)))
     }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(if (isSticky) 14.dp else 18.dp))
             .background(bgBrush)
     ) {
+        if (isSticky) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 8.dp)
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(accentColor)
+            )
+        }
         if (backgroundKey == "botanical_watercolor") {
             AsyncImage(
                 model = R.drawable.img_quote_canvas_botanical,
@@ -513,14 +543,14 @@ fun QuoteCardVisual(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
-                text = "ANGELRYN • QUOTE STUDIO",
+                text = if (isSticky) "ANGELRYN • STICKY NOTE" else "ANGELRYN • QUOTE STUDIO",
                 style = MaterialTheme.typography.labelMedium,
                 color = accentColor,
                 letterSpacing = 1.6.sp
             )
             Spacer(modifier = Modifier.height(14.dp))
             Text(
-                text = "“$quoteText”",
+                text = if (isSticky) quoteText else "“$quoteText”",
                 fontFamily = fontFamily,
                 fontSize = textSize,
                 lineHeight = (textSize.value * 1.38f).sp,
@@ -548,6 +578,7 @@ fun PostCard(
     isBookmarked: Boolean,
     isFollowingAuthor: Boolean,
     isAuthorOnline: Boolean = false,
+    authorAvatarKey: String? = null,
     authorAvatarData: String? = null,
     authorBadgeTier: VerifiedBadgeTier = VerifiedBadgeTier.NONE,
     originalAuthor: UserProfile? = null,
@@ -608,7 +639,7 @@ fun PostCard(
             ) {
                 WriterAvatar(
                     displayName = post.authorName,
-                    avatarKey = post.authorAvatarKey,
+                    avatarKey = com.example.data.resolveLiveAvatarKey(authorAvatarKey, post.authorAvatarKey),
                     avatarData = authorAvatarData,
                     sizeDp = 42,
                     isOnline = isAuthorOnline,
@@ -703,6 +734,7 @@ fun PostCard(
                     Text(
                         text = when {
                             isPrivate -> "🔒 Private"
+                            post.visibility.equals("FOLLOWERS", ignoreCase = true) -> "👥 Friends"
                             !post.repostedFromPostId.isNullOrBlank() -> "↻ Repost"
                             else -> postType.label
                         },
@@ -740,24 +772,26 @@ fun PostCard(
                                 )
                             }
                             if (onChangeVisibility != null) {
-                                val nextVis = if (isPrivate) "PUBLIC" else "PRIVATE"
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            if (isPrivate) "Make Public (Everyone)" else "Make Private (Only Me)"
-                                        )
-                                    },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = if (isPrivate) Icons.Default.Public else Icons.Default.Lock,
-                                            contentDescription = null
-                                        )
-                                    },
-                                    onClick = {
-                                        showMoreMenu = false
-                                        onChangeVisibility(nextVis)
-                                    }
-                                )
+                                val currentVis = post.visibility.uppercase()
+                                listOf(
+                                    Triple("PUBLIC", "Public (Everyone)", Icons.Default.Public),
+                                    Triple("FOLLOWERS", "Friends Only", Icons.Default.People),
+                                    Triple("PRIVATE", "Private (Only Me)", Icons.Default.Lock)
+                                ).filter { it.first != currentVis }.forEach { (visKey, visLabel, visIcon) ->
+                                    DropdownMenuItem(
+                                        text = { Text("Set to $visLabel") },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = visIcon,
+                                                contentDescription = null
+                                            )
+                                        },
+                                        onClick = {
+                                            showMoreMenu = false
+                                            onChangeVisibility(visKey)
+                                        }
+                                    )
+                                }
                             }
                             if (onDeleteClick != null) {
                                 DropdownMenuItem(
@@ -791,7 +825,16 @@ fun PostCard(
                                 )
                             }
                             DropdownMenuItem(
-                                text = { Text("Report Post", color = MaterialTheme.colorScheme.error) },
+                                text = {
+                                    Column {
+                                        Text("Report Post", color = MaterialTheme.colorScheme.error)
+                                        Text(
+                                            "Violence, Scam, Spam & more",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                },
                                 leadingIcon = {
                                     Icon(
                                         Icons.Default.Flag,
@@ -1724,8 +1767,12 @@ fun PostReactionsBottomSheet(
                                 Box {
                                     WriterAvatar(
                                         displayName = displayName,
-                                        avatarKey = item.userAvatarKey.ifBlank { profile?.avatarKey ?: "quill_navy" },
-                                        avatarData = item.userAvatarData ?: profile?.avatarData,
+                                        avatarKey = com.example.data.resolveLiveAvatarKey(profile?.avatarKey, item.userAvatarKey),
+                                        avatarData = com.example.data.resolveLiveAvatarData(
+                                            hasLiveProfile = profile != null,
+                                            liveAvatarData = profile?.avatarData,
+                                            snapshotAvatarData = item.userAvatarData
+                                        ),
                                         sizeDp = 42
                                     )
                                     Surface(
@@ -2075,8 +2122,12 @@ private fun ThreadedCommentItem(
     onDeleteClick: () -> Unit
 ) {
     val displayName = writerProfile?.displayName?.ifBlank { comment.authorName } ?: comment.authorName.ifBlank { "Reader" }
-    val avatarKey = comment.authorAvatarKey.ifBlank { writerProfile?.avatarKey ?: "quill_navy" }
-    val avatarData = writerProfile?.avatarData ?: comment.authorAvatarData
+    val avatarKey = com.example.data.resolveLiveAvatarKey(writerProfile?.avatarKey, comment.authorAvatarKey)
+    val avatarData = com.example.data.resolveLiveAvatarData(
+        hasLiveProfile = writerProfile != null,
+        liveAvatarData = writerProfile?.avatarData,
+        snapshotAvatarData = comment.authorAvatarData
+    )
     val mentionColor = MaterialTheme.colorScheme.primary
 
     val formattedBody = remember(comment.body, mentionColor) {
@@ -2184,59 +2235,81 @@ private fun ThreadedCommentItem(
     }
 }
 
+val REPORT_REASON_OPTIONS: List<String> = listOf(
+    "Violence or dangerous threats",
+    "Scam, fraud, or fake giveaway",
+    "Harassment or bullying",
+    "Hate speech or discrimination",
+    "Nudity or inappropriate content",
+    "Spam or misleading promotion",
+    "False information",
+    "Plagiarism or copyright violation",
+    "Impersonation / fake account",
+    "Other"
+)
+
 @Composable
 fun ReportDialog(
     targetLabel: String,
     onDismiss: () -> Unit,
     onSubmit: (String) -> Unit
 ) {
-    val presetReasons = listOf(
-        "Plagiarism or copyright violation",
-        "Harassment or bullying",
-        "Hate speech or inappropriate content",
-        "Spam or misleading promotion"
-    )
-    var selectedReason by remember { mutableStateOf(presetReasons.first()) }
+    var selectedReason by remember { mutableStateOf(REPORT_REASON_OPTIONS.first()) }
     var customDetails by remember { mutableStateOf("") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Report $targetLabel") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 Text(
-                    text = "Help keep ANGELRYN safe and respectful of original authorship.",
-                    style = MaterialTheme.typography.bodySmall
+                    text = "Help keep ANGELRYN safe. Select a reason for reporting this content.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                presetReasons.forEach { reason ->
-                    Row(
+                Spacer(Modifier.height(2.dp))
+                REPORT_REASON_OPTIONS.forEach { reason ->
+                    val isSelected = selectedReason == reason
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = { selectedReason = reason },
+                        label = {
+                            Text(
+                                text = reason,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                            )
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { selectedReason = reason }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        FilterChip(
-                            selected = selectedReason == reason,
-                            onClick = { selectedReason = reason },
-                            label = { Text(reason) }
-                        )
-                    }
+                            .testTag("report_reason_${reason.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')}")
+                    )
                 }
+                Spacer(Modifier.height(4.dp))
                 OutlinedTextField(
                     value = customDetails,
-                    onValueChange = { customDetails = it },
+                    onValueChange = { if (it.length <= 500) customDetails = it },
                     label = { Text("Additional details (optional)") },
+                    placeholder = { Text("Explain what happened...") },
+                    maxLines = 3,
                     modifier = Modifier.fillMaxWidth()
                 )
             }
         },
         confirmButton = {
-            Button(onClick = {
-                val combined = if (customDetails.isNotBlank()) "$selectedReason: $customDetails" else selectedReason
-                onSubmit(combined)
-            }) {
+            Button(
+                onClick = {
+                    val combined = if (customDetails.isNotBlank()) "$selectedReason: ${customDetails.trim()}" else selectedReason
+                    onSubmit(combined)
+                },
+                modifier = Modifier.testTag("submit_report_button")
+            ) {
                 Text("Submit Report")
             }
         },

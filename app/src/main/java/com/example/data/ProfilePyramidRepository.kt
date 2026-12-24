@@ -115,6 +115,7 @@ class ProfilePyramidRepository(
             "senderAvatarKey" to sender.avatarKey.ifBlank { "quill_navy" }.take(60),
             "text" to cleanText,
             "replyToName" to replyToName.trim().take(80),
+            "seenBy" to listOf(uid),
             "createdAt" to FieldValue.serverTimestamp()
         )
         sender.avatarData?.takeIf { it.isNotBlank() }?.let {
@@ -127,6 +128,31 @@ class ProfilePyramidRepository(
             if (e is kotlinx.coroutines.CancellationException) throw e
             handleFirestoreError(e, OperationType.CREATE, "profile_pyramids/$ownerId/messages")
             Result.failure(e)
+        }
+    }
+
+    suspend fun markMessagesSeen(ownerId: String, messages: List<ProfilePyramidMessage>): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (ownerId.isBlank() || messages.isEmpty()) return Result.success(Unit)
+        val unseen = messages.filter {
+            it.id.isNotBlank() && it.senderId != uid && uid !in it.seenBy
+        }.takeLast(30)
+        if (unseen.isEmpty()) return Result.success(Unit)
+        val col = pyramidDoc(ownerId).collection("messages")
+        var lastError: Exception? = null
+        unseen.forEach { msg ->
+            runCatching {
+                col.document(msg.id).update("seenBy", FieldValue.arrayUnion(uid)).await()
+            }.onFailure { err ->
+                if (err is kotlinx.coroutines.CancellationException) throw err
+                lastError = err as? Exception
+            }
+        }
+        return if (lastError != null) {
+            handleFirestoreError(lastError!!, OperationType.UPDATE, "profile_pyramids/$ownerId/messages")
+            Result.failure(lastError!!)
+        } else {
+            Result.success(Unit)
         }
     }
 

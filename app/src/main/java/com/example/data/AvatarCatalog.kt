@@ -150,3 +150,34 @@ fun resolveAvatarStyle(avatarKey: String, seed: String = ""): ResolvedAvatarStyl
         emoji = animalEmoji
     )
 }
+
+/**
+ * Prefers the live profile's avatarKey so changing a color/animal avatar immediately
+ * replaces stale snapshots stored on past posts, comments, messages, or notifications.
+ */
+fun resolveLiveAvatarKey(
+    liveAvatarKey: String?,
+    snapshotAvatarKey: String?,
+    fallback: String = "quill_navy"
+): String {
+    return liveAvatarKey?.takeIf { it.isNotBlank() }
+        ?: snapshotAvatarKey?.takeIf { it.isNotBlank() }
+        ?: fallback
+}
+
+/**
+ * Prefers the live profile's avatarData (including empty string when a user explicitly
+ * switches from a photo back to a color/animal avatar) whenever a live profile exists.
+ */
+fun resolveLiveAvatarData(
+    hasLiveProfile: Boolean,
+    liveAvatarData: String?,
+    snapshotAvatarData: String?
+): String? {
+    return if (hasLiveProfile) {
+        liveAvatarData?.takeIf { it.isNotBlank() }
+    } else {
+        snapshotAvatarData?.takeIf { it.isNotBlank() }
+    }
+}
+

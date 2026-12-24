@@ -253,9 +253,13 @@ fun AuthScreen(
                 accountSnapshot = snap
                 if (snap.profileExists) {
                     if (snap.securityConfigured) {
-                        val savedMatch = SavedAccountsStore.findById(context, snap.userId)
+                        val savedMatch = withContext(Dispatchers.IO) {
+                            SavedAccountsStore.findById(context, snap.userId)
+                        }
                         if (!forcePromptUnlock && savedMatch != null && !savedMatch.requireLockOnLogin) {
-                            SavedAccountsStore.updateSecurityMethodIfSaved(context, snap.userId, snap.securityMethod)
+                            withContext(Dispatchers.IO) {
+                                SavedAccountsStore.updateSecurityMethodIfSaved(context, snap.userId, snap.securityMethod)
+                            }
                             onAuthUnlocked(snap.userId)
                             return@onSuccess
                         }
@@ -265,8 +269,11 @@ fun AuthScreen(
                         val nowMs = System.currentTimeMillis()
                         val lockUntil = snap.privateAccount?.lockoutUntilMs ?: 0L
                         lockoutSecondsLeft = if (lockUntil > nowMs) ((lockUntil - nowMs) / 1000L).coerceAtLeast(1L) else 0L
-                        SavedAccountsStore.updateSecurityMethodIfSaved(context, snap.userId, snap.securityMethod)
-                        savedAccounts = SavedAccountsStore.loadAll(context)
+                        val refreshedAccounts = withContext(Dispatchers.IO) {
+                            SavedAccountsStore.updateSecurityMethodIfSaved(context, snap.userId, snap.securityMethod)
+                            SavedAccountsStore.loadAll(context)
+                        }
+                        savedAccounts = refreshedAccounts
                         step = AuthFlowStep.UNLOCK_EXISTING
                     } else {
                         step = AuthFlowStep.SETUP_SECURITY_EXISTING
@@ -306,8 +313,10 @@ fun AuthScreen(
             scope = scope,
             onSignOutComplete = {
                 isBusy = false
-                savedAccounts = SavedAccountsStore.loadAll(context)
                 step = AuthFlowStep.LOGIN_HOME
+                scope.launch {
+                    savedAccounts = withContext(Dispatchers.IO) { SavedAccountsStore.loadAll(context) }
+                }
             }
         )
     }
@@ -355,8 +364,11 @@ fun AuthScreen(
                 VerifySecretResult.Success -> {
                     isBusy = false
                     if (disableLockAfterUnlock) {
-                        SavedAccountsStore.setRequireLockOnLogin(context, uid, locked = false)
-                        savedAccounts = SavedAccountsStore.loadAll(context)
+                        val refreshedAccounts = withContext(Dispatchers.IO) {
+                            SavedAccountsStore.setRequireLockOnLogin(context, uid, locked = false)
+                            SavedAccountsStore.loadAll(context)
+                        }
+                        savedAccounts = refreshedAccounts
                         disableLockAfterUnlock = false
                         infoMessage = "Quick login unlocked for this saved account."
                         step = AuthFlowStep.LOGIN_HOME
@@ -638,10 +650,14 @@ fun AuthScreen(
                                                 onToggleLock = {
                                                     if (!entry.requireLockOnLogin) {
                                                         // Turn ON lock immediately so next login requires PIN/password
-                                                        SavedAccountsStore.setRequireLockOnLogin(context, entry.userId, locked = true)
-                                                        savedAccounts = SavedAccountsStore.loadAll(context)
                                                         errorMessage = null
                                                         infoMessage = "Password / PIN lock enabled for @${entry.username}."
+                                                        scope.launch {
+                                                            savedAccounts = withContext(Dispatchers.IO) {
+                                                                SavedAccountsStore.setRequireLockOnLogin(context, entry.userId, locked = true)
+                                                                SavedAccountsStore.loadAll(context)
+                                                            }
+                                                        }
                                                     } else {
                                                         // Require verifying PIN/password before disabling the lock
                                                         disableLockAfterUnlock = true
@@ -929,7 +945,9 @@ fun AuthScreen(
                                         scope.launch {
                                             getAuthRepo().configureSecurityCredentials(fb, pin, pwd)
                                                 .onSuccess { newMethod ->
-                                                    SavedAccountsStore.updateSecurityMethodIfSaved(context, fb.uid, newMethod)
+                                                    withContext(Dispatchers.IO) {
+                                                        SavedAccountsStore.updateSecurityMethodIfSaved(context, fb.uid, newMethod)
+                                                    }
                                                     isBusy = false
                                                     onAuthUnlocked(fb.uid)
                                                 }
@@ -1034,7 +1052,9 @@ fun AuthScreen(
                                         scope.launch {
                                             getAuthRepo().configureSecurityCredentials(fb, pin, pwd)
                                                 .onSuccess { newMethod ->
-                                                    SavedAccountsStore.updateSecurityMethodIfSaved(context, fb.uid, newMethod)
+                                                    withContext(Dispatchers.IO) {
+                                                        SavedAccountsStore.updateSecurityMethodIfSaved(context, fb.uid, newMethod)
+                                                    }
                                                     isBusy = false
                                                     onAuthUnlocked(fb.uid)
                                                 }
@@ -1079,9 +1099,14 @@ fun AuthScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        SavedAccountsStore.remove(context, entry.userId)
-                        savedAccounts = SavedAccountsStore.loadAll(context)
+                        val targetUid = entry.userId
                         removeConfirmEntry = null
+                        scope.launch {
+                            savedAccounts = withContext(Dispatchers.IO) {
+                                SavedAccountsStore.remove(context, targetUid)
+                                SavedAccountsStore.loadAll(context)
+                            }
+                        }
                     },
                     modifier = Modifier.testTag("confirm_remove_saved_account_button")
                 ) { Text("Remove") }

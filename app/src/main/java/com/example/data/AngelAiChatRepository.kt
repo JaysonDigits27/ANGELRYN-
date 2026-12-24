@@ -934,18 +934,18 @@ class AngelAiChatRepository(
             append("$requesterName tagged you and asked: $cleanQuestion")
         }
         try {
-            val primary = buildModel(CHAT_PRIMARY_MODEL, ThinkingLevel.LOW, systemPrompt, 512)
+            val fastModel = buildModel(CHAT_FALLBACK_MODEL, ThinkingLevel.MINIMAL, systemPrompt, 700)
             val replyText = try {
-                withTimeout(CHAT_PRIMARY_TIMEOUT_MS) {
-                    primary.generateContent(prompt).text.orEmpty().trim()
+                withTimeout(12_000L) {
+                    fastModel.generateContent(prompt).text.orEmpty().trim()
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 if (!isTransientAiFailure(e) && e !is TimeoutCancellationException) throw e
-                val fallback = buildModel(CHAT_FALLBACK_MODEL, ThinkingLevel.MINIMAL, systemPrompt, 512)
-                withTimeout(CHAT_FALLBACK_TIMEOUT_MS) {
-                    fallback.generateContent(prompt).text.orEmpty().trim()
+                val backup = buildModel(CHAT_PRIMARY_MODEL, ThinkingLevel.LOW, systemPrompt, 700)
+                withTimeout(CHAT_PRIMARY_TIMEOUT_MS) {
+                    backup.generateContent(prompt).text.orEmpty().trim()
                 }
             }
             if (replyText.isBlank()) {
@@ -961,7 +961,7 @@ class AngelAiChatRepository(
     }
 }
 
-private val ANGEL_AI_MENTION_REGEX = Regex("""(?i)(^|\s)@angel[\s_]*ai\b""")
+private val ANGEL_AI_MENTION_REGEX = Regex("""(?i)(^|\s)@angel(?:[\s_]*ai)?\b""")
 
 fun mentionsAngelAi(text: String): Boolean =
     text.isNotBlank() && ANGEL_AI_MENTION_REGEX.containsMatchIn(text)

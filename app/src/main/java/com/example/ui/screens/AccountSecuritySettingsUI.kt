@@ -526,7 +526,9 @@ fun ChangeSecurityCredentialsDialog(
                         scope.launch {
                             authRepo.configureSecurityCredentials(fb, pin, pwd)
                                 .onSuccess { method ->
-                                    SavedAccountsStore.updateSecurityMethodIfSaved(context, fb.uid, method)
+                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        SavedAccountsStore.updateSecurityMethodIfSaved(context, fb.uid, method)
+                                    }
                                     isBusy = false
                                     onUpdated(method)
                                 }

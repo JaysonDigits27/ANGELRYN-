@@ -151,6 +151,14 @@ private fun storyBgBrush(themeKey: String): Brush = when (themeKey) {
     "rose_ink" -> Brush.verticalGradient(listOf(Color(0xFF8E2B4D), Color(0xFF3E1023)))
     "gold_sunset" -> Brush.verticalGradient(listOf(Color(0xFF9E7022), Color(0xFF3A270B)))
     "emerald_verse" -> Brush.verticalGradient(listOf(Color(0xFF1F6E58), Color(0xFF0E2F26)))
+    "sticky_YELLOW" -> Brush.verticalGradient(listOf(Color(0xFF8C7310), Color(0xFF4A3D08)))
+    "sticky_PINK" -> Brush.verticalGradient(listOf(Color(0xFF9D2E5E), Color(0xFF4E162F)))
+    "sticky_LAVENDER" -> Brush.verticalGradient(listOf(Color(0xFF5D46B8), Color(0xFF2B1F5A)))
+    "sticky_SKY_BLUE" -> Brush.verticalGradient(listOf(Color(0xFF0A6699), Color(0xFF093450)))
+    "sticky_MINT_GREEN" -> Brush.verticalGradient(listOf(Color(0xFF0B7A57), Color(0xFF083C2B)))
+    "sticky_ORANGE" -> Brush.verticalGradient(listOf(Color(0xFFB45309), Color(0xFF572604)))
+    "sticky_BLACK" -> Brush.verticalGradient(listOf(Color(0xFF1E2230), Color(0xFF0A0D16)))
+    "sticky_WHITE" -> Brush.verticalGradient(listOf(Color(0xFF475569), Color(0xFF1E293B)))
     else -> Brush.verticalGradient(listOf(DeepNavy, DeepNavyLighter))
 }
 

@@ -832,7 +832,7 @@ fun VideoHubScreen(
                                 ) {
                                     WriterAvatar(
                                         displayName = post.authorName,
-                                        avatarKey = post.authorAvatarKey,
+                                        avatarKey = com.example.data.resolveLiveAvatarKey(authorProfile?.avatarKey, post.authorAvatarKey),
                                         avatarData = authorProfile?.avatarData,
                                         sizeDp = 42
                                     )
@@ -1334,6 +1334,7 @@ fun ChallengesScreen(
                     isBookmarked = bookmarks.any { it.postId == post.id },
                     isFollowingAuthor = post.authorId in followingIds,
                     isAuthorOnline = post.authorId in onlineWriterIds,
+                    authorAvatarKey = authorProfile?.avatarKey,
                     authorAvatarData = authorProfile?.avatarData,
                     authorBadgeTier = authorBadge,
                     onBadgeClick = { tier -> onBadgeClick(tier, authorProfile) },

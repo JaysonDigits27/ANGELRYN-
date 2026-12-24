@@ -518,14 +518,14 @@ class MessengerRepository(
 
     suspend fun markMessagesSeen(conversation: Conversation, messages: List<DirectMessage>) {
         val uid = auth.currentUser?.uid ?: return
-        runCatching {
-            val unseen = messages.filter { it.senderId != uid && uid !in it.readBy }.takeLast(12)
-            unseen.forEach { msg ->
+        val unseen = messages.filter { it.senderId != uid && uid !in it.readBy }.takeLast(20)
+        unseen.forEach { msg ->
+            runCatching {
                 db.collection("conversations").document(conversation.id)
                     .collection("messages").document(msg.id)
                     .update(
                         mapOf(
-                            "readBy" to (msg.readBy + uid).distinct().take(100),
+                            "readBy" to FieldValue.arrayUnion(uid),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     ).await()

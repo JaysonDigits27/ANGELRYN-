@@ -1,9 +1,6 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,17 +19,22 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.HowToVote
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -40,6 +42,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -48,7 +51,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,16 +64,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.DEFAULT_IMPOSTOR_DURATION_MIN
 import com.example.data.ImpostorGameMessage
 import com.example.data.ImpostorGameRoom
+import com.example.data.MAX_IMPOSTOR_DURATION_MIN
+import com.example.data.MIN_IMPOSTOR_DURATION_MIN
 import com.example.data.MIN_IMPOSTOR_PLAYERS
 import com.example.data.UserProfile
 import com.example.data.buildImpostorPyramidRows
+import com.example.data.detectLiteralWordLeak
+import com.example.data.formatImpostorTimerMmSs
 import com.example.data.isCurrentlyOnline
 import com.example.ui.components.WriterAvatar
 import com.example.ui.theme.DeepNavy
@@ -75,6 +87,7 @@ import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.LiteraryGold
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.RosePoetry
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -93,9 +106,13 @@ fun MerlitaImpostorPyramidSection(
     isBusy: Boolean = false,
     errorMessage: String? = null,
     onSelectGame: (String?) -> Unit,
-    onCreateLobby: (invitedFriends: List<UserProfile>, topicHint: String) -> Unit,
+    onCreateLobby: (invitedFriends: List<UserProfile>, topicHint: String, durationMinutes: Int) -> Unit,
     onAcceptInvite: (ImpostorGameRoom) -> Unit,
-    onStartRound: (ImpostorGameRoom, String) -> Unit,
+    onStartRound: (ImpostorGameRoom, String, Int) -> Unit,
+    onSubmitNoteCard: (ImpostorGameRoom, String) -> Unit = { _, _ -> },
+    onFinishCluePhase: (ImpostorGameRoom) -> Unit = {},
+    onJudgeWithMerlita: (ImpostorGameRoom) -> Unit = {},
+    onStopGame: (ImpostorGameRoom) -> Unit = {},
     onCastVote: (ImpostorGameRoom, String) -> Unit,
     onLeaveGame: (ImpostorGameRoom) -> Unit,
     onSendClueMessage: (ImpostorGameRoom, String) -> Unit,
@@ -106,7 +123,11 @@ fun MerlitaImpostorPyramidSection(
     }
     var showCreateForm by remember { mutableStateOf(false) }
     var topicDraft by remember { mutableStateOf("") }
+    var selectedDurationMin by remember { mutableIntStateOf(DEFAULT_IMPOSTOR_DURATION_MIN) }
     var nextRoundTopicDraft by remember { mutableStateOf("") }
+    var nextRoundDurationMin by remember(selectedGame?.id) {
+        mutableIntStateOf(selectedGame?.clampedDurationMinutes() ?: DEFAULT_IMPOSTOR_DURATION_MIN)
+    }
     var clueDraft by remember { mutableStateOf("") }
     val invitedIds = remember { mutableStateListOf<String>() }
 
@@ -132,7 +153,12 @@ fun MerlitaImpostorPyramidSection(
                     modifier = Modifier.size(38.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.AutoAwesome, contentDescription = "Merlita AI", tint = accentColor, modifier = Modifier.size(20.dp))
+                        Icon(
+                            Icons.Default.AutoAwesome,
+                            contentDescription = "Merlita AI",
+                            tint = accentColor,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                 }
                 Column(modifier = Modifier.weight(1f)) {
@@ -143,7 +169,7 @@ fun MerlitaImpostorPyramidSection(
                         color = textColor
                     )
                     Text(
-                        text = "3+ players pyramid • Easy everyday Filipino/English words • Scoreboard Machine",
+                        text = "Note Card Pyramid • 1–5 min timer • AI judges clues & leaks",
                         style = MaterialTheme.typography.labelSmall,
                         color = subTextColor
                     )
@@ -226,7 +252,7 @@ fun MerlitaImpostorPyramidSection(
             }
         }
 
-        // Create Lobby Form (STRICT 3+ players total: host + 2+ friends)
+        // Create Lobby Form (STRICT 3+ players total: host + 2+ friends, 1–5 min timer)
         if (showCreateForm || selectedGame == null) {
             val needMoreCount = (MIN_IMPOSTOR_PLAYERS - 1 - invitedIds.size).coerceAtLeast(0)
             Surface(
@@ -247,19 +273,44 @@ fun MerlitaImpostorPyramidSection(
                     )
                     Text(
                         text = if (needMoreCount > 0) {
-                            "Select at least 2 friends ($needMoreCount more needed) — 3+ players required so two players aren't both the impostor!"
+                            "Select at least 2 friends ($needMoreCount more needed) — 3+ players required!"
                         } else {
-                            "${invitedIds.size + 1} players selected (You + ${invitedIds.size} friends). Ready to send invites!"
+                            "${invitedIds.size + 1} players selected (You + ${invitedIds.size} friends). Ready!"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = if (needMoreCount > 0) LiteraryGold else EmeraldSuccess
                     )
+                    // 1–5 Minute Timer Selector
+                    Text(
+                        text = "Note Card Timer (max 5 minutes):",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = textColor
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        (MIN_IMPOSTOR_DURATION_MIN..MAX_IMPOSTOR_DURATION_MIN).forEach { mins ->
+                            FilterChip(
+                                selected = selectedDurationMin == mins,
+                                onClick = { selectedDurationMin = mins },
+                                label = { Text("${mins}m", fontWeight = FontWeight.Bold) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = accentColor,
+                                    selectedLabelColor = DeepNavy,
+                                    labelColor = textColor
+                                ),
+                                modifier = Modifier.testTag("impostor_timer_${mins}m")
+                            )
+                        }
+                    }
                     OutlinedTextField(
                         value = topicDraft,
                         onValueChange = { if (it.length <= 50) topicDraft = it },
                         placeholder = {
                             Text(
-                                "Topic hint (optional: Food, Pets, School, Travel...)",
+                                "Topic hint (optional: Animals, Food, Pets, School...)",
                                 color = subTextColor,
                                 style = MaterialTheme.typography.bodySmall
                             )
@@ -317,7 +368,7 @@ fun MerlitaImpostorPyramidSection(
                     Button(
                         onClick = {
                             val chosen = candidateFriends.filter { it.userId in invitedIds }
-                            onCreateLobby(chosen, topicDraft)
+                            onCreateLobby(chosen, topicDraft, selectedDurationMin)
                             showCreateForm = false
                             topicDraft = ""
                             invitedIds.clear()
@@ -336,7 +387,7 @@ fun MerlitaImpostorPyramidSection(
                         } else {
                             Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Create Pyramid Lobby (${invitedIds.size + 1} Players)")
+                            Text("Create Lobby (${invitedIds.size + 1}P • ${selectedDurationMin}m)")
                         }
                     }
                 }
@@ -351,11 +402,44 @@ fun MerlitaImpostorPyramidSection(
             val isImpostor = currentUserId == selectedGame.impostorId
             val hasAccepted = selectedGame.hasAccepted(currentUserId)
             val acceptedIds = selectedGame.effectiveAcceptedIds()
+            val phase = selectedGame.effectivePhase()
             val myWord = if (selectedGame.status == "LOBBY") "" else if (isImpostor) selectedGame.impostorWord else selectedGame.crewWord
             val activeIds = selectedGame.activePlayerIds()
             val pyramidPlayerIds = if (selectedGame.status == "LOBBY") selectedGame.playerIds else acceptedIds
             val pyramidRows = remember(pyramidPlayerIds) { buildImpostorPyramidRows(pyramidPlayerIds) }
             val myVote = selectedGame.votes[currentUserId]
+            val mySavedCard = selectedGame.noteCards[currentUserId].orEmpty()
+            var noteCardDraft by remember(selectedGame.id, selectedGame.roundNumber, mySavedCard) {
+                mutableStateOf(mySavedCard)
+            }
+            val draftWouldLeak = remember(noteCardDraft, myWord) {
+                myWord.isNotBlank() && detectLiteralWordLeak(noteCardDraft, myWord)
+            }
+
+            // Live 1–5 min countdown timer at the TOP during PLAYING
+            var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+            var autoEndedRoundKey by remember(selectedGame.id, selectedGame.roundNumber) { mutableStateOf("") }
+            LaunchedEffect(selectedGame.id, selectedGame.status, selectedGame.roundEndsAtMs, phase) {
+                while (selectedGame.status == "PLAYING" && selectedGame.roundEndsAtMs > 0L) {
+                    val t = System.currentTimeMillis()
+                    nowMs = t
+                    if (phase == "NOTE_CARDS" && t >= selectedGame.roundEndsAtMs && isHost) {
+                        val key = "${selectedGame.id}_${selectedGame.roundNumber}"
+                        if (autoEndedRoundKey != key) {
+                            autoEndedRoundKey = key
+                            onFinishCluePhase(selectedGame)
+                        }
+                        break
+                    }
+                    delay(1000L)
+                }
+            }
+            val totalDurationMs = (selectedGame.clampedDurationMinutes() * 60_000L).coerceAtLeast(60_000L)
+            val remainingMs = if (selectedGame.roundEndsAtMs > 0L) {
+                (selectedGame.roundEndsAtMs - nowMs).coerceAtLeast(0L)
+            } else totalDurationMs
+            val progressFraction = (remainingMs.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 1f)
+            val isTimeLow = remainingMs <= 30_000L && selectedGame.roundEndsAtMs > 0L
 
             Surface(
                 shape = RoundedCornerShape(16.dp),
@@ -367,7 +451,7 @@ fun MerlitaImpostorPyramidSection(
                     modifier = Modifier.padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // Status Row
+                    // Header Status Row
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -376,7 +460,7 @@ fun MerlitaImpostorPyramidSection(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = when (selectedGame.status) {
-                                    "LOBBY" -> "Lobby • ${acceptedIds.size}/${selectedGame.playerIds.size} Ready"
+                                    "LOBBY" -> "Lobby • ${acceptedIds.size}/${selectedGame.playerIds.size} Ready • ${selectedGame.clampedDurationMinutes()}m"
                                     "PLAYING" -> "Round ${selectedGame.roundNumber} • ${selectedGame.topic.ifBlank { "Mystery" }}"
                                     else -> "Round ${selectedGame.roundNumber} Ended"
                                 },
@@ -401,7 +485,111 @@ fun MerlitaImpostorPyramidSection(
                             ) {
                                 Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Leave", style = MaterialTheme.typography.labelSmall)
+                                Text("Out", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+
+                    // TOP LIVE COUNTDOWN TIMER (Time Begin / Remaining — 1 to 5 minutes)
+                    if (selectedGame.status == "PLAYING" && selectedGame.roundEndsAtMs > 0L) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = (if (isTimeLow) RosePoetry else accentColor).copy(alpha = 0.18f),
+                            border = BorderStroke(1.dp, if (isTimeLow) RosePoetry else accentColor.copy(alpha = 0.6f)),
+                            modifier = Modifier.fillMaxWidth().testTag("impostor_timer_banner")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Timer,
+                                            contentDescription = "Round Timer",
+                                            tint = if (isTimeLow) RosePoetry else accentColor,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = if (phase == "NOTE_CARDS") "Time Remaining • Write Note Card" else "Time Remaining • Vote Suspect",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = textColor
+                                        )
+                                    }
+                                    Text(
+                                        text = formatImpostorTimerMmSs(remainingMs),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (isTimeLow) RosePoetry else accentColor
+                                    )
+                                }
+                                LinearProgressIndicator(
+                                    progress = { progressFraction },
+                                    color = if (isTimeLow) RosePoetry else accentColor,
+                                    trackColor = PureWhite.copy(alpha = 0.15f),
+                                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(6.dp))
+                                )
+                            }
+                        }
+                    }
+
+                    // PLAYING ACTION BAR: Done (works early even before timeout!) + Stop (Host)
+                    if (selectedGame.status == "PLAYING" && (isParticipant || isHost)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (phase == "NOTE_CARDS") {
+                                Button(
+                                    onClick = { onFinishCluePhase(selectedGame) },
+                                    enabled = !isBusy,
+                                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldSuccess, contentColor = DeepNavy),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("impostor_done_button")
+                                ) {
+                                    Icon(Icons.Default.DoneAll, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Done • Judge Cards")
+                                }
+                            } else {
+                                Button(
+                                    onClick = { onJudgeWithMerlita(selectedGame) },
+                                    enabled = !isBusy,
+                                    colors = ButtonDefaults.buttonColors(containerColor = LiteraryGold, contentColor = DeepNavy),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("impostor_merlita_judge_button")
+                                ) {
+                                    Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Merlita Verdict")
+                                }
+                            }
+                            if (isHost) {
+                                OutlinedButton(
+                                    onClick = { onStopGame(selectedGame) },
+                                    enabled = !isBusy,
+                                    border = BorderStroke(1.dp, RosePoetry),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = RosePoetry),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("impostor_stop_button")
+                                ) {
+                                    Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Stop")
+                                }
                             }
                         }
                     }
@@ -422,7 +610,49 @@ fun MerlitaImpostorPyramidSection(
                         }
                     }
 
-                    // LOBBY READY ACTIONS (Accept Invite / Host Start Round)
+                    // Merlita AI Judge Verdict Box (shown once clues are analyzed or round ends)
+                    if (selectedGame.aiVerdictText.isNotBlank()) {
+                        val suspectName = selectedGame.playerNames[selectedGame.aiSuspectId].orEmpty()
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = LiteraryGold.copy(alpha = 0.18f),
+                            border = BorderStroke(1.2.dp, LiteraryGold.copy(alpha = 0.8f)),
+                            modifier = Modifier.fillMaxWidth().testTag("impostor_ai_verdict_card")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = LiteraryGold, modifier = Modifier.size(16.dp))
+                                    Text(
+                                        text = "Merlita AI Judge Analysis",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = LiteraryGold
+                                    )
+                                }
+                                Text(
+                                    text = selectedGame.aiVerdictText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = PureWhite
+                                )
+                                if (suspectName.isNotBlank()) {
+                                    Text(
+                                        text = "AI Most Suspicious: $suspectName",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = RosePoetry
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // LOBBY READY ACTIONS (Accept Invite / Host Timer + Start Round)
                     if (selectedGame.status == "LOBBY") {
                         if (isParticipant && !hasAccepted) {
                             Button(
@@ -453,8 +683,30 @@ fun MerlitaImpostorPyramidSection(
                             }
                         }
                         if (isHost) {
+                            Text(
+                                text = "Round Timer (1–5 min):",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = subTextColor
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                (MIN_IMPOSTOR_DURATION_MIN..MAX_IMPOSTOR_DURATION_MIN).forEach { mins ->
+                                    FilterChip(
+                                        selected = nextRoundDurationMin == mins,
+                                        onClick = { nextRoundDurationMin = mins },
+                                        label = { Text("${mins}m", fontWeight = FontWeight.Bold) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = accentColor,
+                                            selectedLabelColor = DeepNavy,
+                                            labelColor = textColor
+                                        )
+                                    )
+                                }
+                            }
                             Button(
-                                onClick = { onStartRound(selectedGame, selectedGame.topic) },
+                                onClick = { onStartRound(selectedGame, selectedGame.topic, nextRoundDurationMin) },
                                 enabled = !isBusy && selectedGame.canStartRound(),
                                 colors = ButtonDefaults.buttonColors(containerColor = accentColor, contentColor = DeepNavy),
                                 modifier = Modifier
@@ -471,9 +723,9 @@ fun MerlitaImpostorPyramidSection(
                                     Spacer(Modifier.width(6.dp))
                                     Text(
                                         if (selectedGame.canStartRound()) {
-                                            "Start Round with Merlita AI (${acceptedIds.size} Ready)"
+                                            "Start ${nextRoundDurationMin}m Round (${acceptedIds.size} Ready)"
                                         } else {
-                                            "Need ${MIN_IMPOSTOR_PLAYERS - acceptedIds.size} more to Join (${acceptedIds.size}/$MIN_IMPOSTOR_PLAYERS)"
+                                            "Need ${MIN_IMPOSTOR_PLAYERS - acceptedIds.size} more (${acceptedIds.size}/$MIN_IMPOSTOR_PLAYERS)"
                                         }
                                     )
                                 }
@@ -481,7 +733,7 @@ fun MerlitaImpostorPyramidSection(
                         }
                     }
 
-                    // Secret Word Card (only during PLAYING for accepted non-watcher participants)
+                    // Secret Word Card + Note Card Input (PLAYING)
                     if (selectedGame.status == "PLAYING" && isParticipant && hasAccepted) {
                         if (isWatcher) {
                             Surface(
@@ -519,7 +771,7 @@ fun MerlitaImpostorPyramidSection(
                                     verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
                                     Text(
-                                        text = if (isImpostor) "🤫 YOU ARE THE IMPOSTOR (Blend in!)" else "✅ YOUR SECRET WORD (Crewmate)",
+                                        text = if (isImpostor) "IMPOSTOR CARD — Blend in!" else "CREWMATE SECRET WORD",
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
                                         color = if (isImpostor) Color(0xFFFDA4AF) else Color(0xFF86EFAC)
@@ -531,6 +783,92 @@ fun MerlitaImpostorPyramidSection(
                                         color = PureWhite,
                                         textAlign = TextAlign.Center
                                     )
+                                    Text(
+                                        text = "Don't type \"$myWord\" directly on your Note Card!",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = subTextColor
+                                    )
+                                }
+                            }
+
+                            // NOTE CARD WRITER (during NOTE_CARDS phase)
+                            if (phase == "NOTE_CARDS") {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = PureWhite.copy(alpha = 0.1f),
+                                    border = BorderStroke(1.dp, if (draftWouldLeak) RosePoetry else accentColor.copy(alpha = 0.55f)),
+                                    modifier = Modifier.fillMaxWidth().testTag("impostor_note_card_editor")
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "Your Note Card Clue",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = textColor
+                                            )
+                                            Text(
+                                                text = "${selectedGame.noteCards.keys.count { it in activeIds }}/${activeIds.size} submitted",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = accentColor
+                                            )
+                                        }
+                                        OutlinedTextField(
+                                            value = noteCardDraft,
+                                            onValueChange = { if (it.length <= 120) noteCardDraft = it },
+                                            placeholder = {
+                                                Text(
+                                                    "e.g. Aww aww (short indirect clue!)",
+                                                    color = subTextColor,
+                                                    style = MaterialTheme.typography.bodySmall
+                                                )
+                                            },
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth().testTag("impostor_note_card_input"),
+                                            colors = OutlinedTextFieldDefaults.colors(
+                                                focusedTextColor = textColor,
+                                                unfocusedTextColor = textColor,
+                                                focusedBorderColor = if (draftWouldLeak) RosePoetry else accentColor,
+                                                unfocusedBorderColor = if (draftWouldLeak) RosePoetry else borderColor
+                                            )
+                                        )
+                                        if (draftWouldLeak) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(Icons.Default.Warning, contentDescription = null, tint = RosePoetry, modifier = Modifier.size(14.dp))
+                                                Text(
+                                                    text = "Warning: You wrote your exact secret word! Merlita AI will catch it.",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = RosePoetry
+                                                )
+                                            }
+                                        }
+                                        Button(
+                                            onClick = {
+                                                val clean = noteCardDraft.trim()
+                                                if (clean.isNotBlank()) onSubmitNoteCard(selectedGame, clean)
+                                            },
+                                            enabled = !isBusy && noteCardDraft.isNotBlank(),
+                                            colors = ButtonDefaults.buttonColors(containerColor = accentColor, contentColor = DeepNavy),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 48.dp)
+                                                .testTag("impostor_note_card_submit")
+                                        ) {
+                                            Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(if (mySavedCard.isBlank()) "Submit Note Card" else "Update Note Card")
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -597,11 +935,85 @@ fun MerlitaImpostorPyramidSection(
                         )
                     }
 
+                    // REVEALED NOTE CARDS BOARD (Voting & Reveal phases — masked during NOTE_CARDS!)
+                    if ((phase == "VOTING" || selectedGame.status == "FINISHED") && selectedGame.noteCards.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = PureWhite.copy(alpha = 0.08f),
+                            border = BorderStroke(1.dp, borderColor.copy(alpha = 0.5f)),
+                            modifier = Modifier.fillMaxWidth().testTag("impostor_note_cards_board")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "Submitted Note Cards",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = textColor
+                                )
+                                activeIds.forEach { pid ->
+                                    val pName = selectedGame.playerNames[pid] ?: "Player"
+                                    val cardText = selectedGame.noteCards[pid]?.trim().orEmpty()
+                                    val leaked = pid in selectedGame.leakedWordPlayerIds
+                                    val aiSuspect = selectedGame.aiSuspectId == pid
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = when {
+                                            leaked -> RosePoetry.copy(alpha = 0.2f)
+                                            aiSuspect -> LiteraryGold.copy(alpha = 0.16f)
+                                            else -> PureWhite.copy(alpha = 0.08f)
+                                        },
+                                        border = if (leaked) BorderStroke(1.dp, RosePoetry) else if (aiSuspect) BorderStroke(1.dp, LiteraryGold) else null,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text(
+                                                text = pName.substringBefore(" "),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = accentColor
+                                            )
+                                            Text(
+                                                text = if (cardText.isBlank()) "(No card)" else "\"$cardText\"",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontStyle = if (cardText.isBlank()) FontStyle.Italic else FontStyle.Normal,
+                                                color = PureWhite,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            if (leaked) {
+                                                Text(
+                                                    text = "LEAK!",
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = RosePoetry
+                                                )
+                                            } else if (aiSuspect) {
+                                                Text(
+                                                    text = "SUSPECT",
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = LiteraryGold
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     // VISUAL PYRAMID TRIANGLE FORMATION (3 players -> [1], [2]; 4+ -> dynamic rows)
                     Text(
-                        text = when (selectedGame.status) {
-                            "LOBBY" -> "Pyramid Lineup (${acceptedIds.size}/${selectedGame.playerIds.size} accepted)"
-                            "PLAYING" -> "Tap a player in the Pyramid to vote (${selectedGame.votes.size}/${activeIds.size} voted)"
+                        text = when {
+                            selectedGame.status == "LOBBY" -> "Pyramid Lineup (${acceptedIds.size}/${selectedGame.playerIds.size} accepted)"
+                            selectedGame.status == "PLAYING" && phase == "NOTE_CARDS" -> "Pyramid Status • Writing Note Cards (${selectedGame.noteCards.keys.count { it in activeIds }}/${activeIds.size})"
+                            selectedGame.status == "PLAYING" -> "Tap a player in the Pyramid to vote (${selectedGame.votes.size}/${activeIds.size} voted)"
                             else -> "Pyramid Formation"
                         },
                         style = MaterialTheme.typography.labelMedium,
@@ -638,18 +1050,23 @@ fun MerlitaImpostorPyramidSection(
                                     val pAccepted = pid in acceptedIds
                                     val pOut = pid in selectedGame.eliminatedIds
                                     val pVoted = selectedGame.votes.containsKey(pid)
+                                    val pHasNote = !selectedGame.noteCards[pid].isNullOrBlank()
+                                    val pLeaked = (phase != "NOTE_CARDS" || selectedGame.status == "FINISHED") && pid in selectedGame.leakedWordPlayerIds
+                                    val pAiSuspect = (phase != "NOTE_CARDS" || selectedGame.status == "FINISHED") && selectedGame.aiSuspectId == pid
                                     val pIsMe = pid == currentUserId
                                     val pIsImpRevealed = selectedGame.status == "FINISHED" && pid == selectedGame.impostorId
                                     val isMySuspect = myVote == pid
                                     val canVoteThisNode = selectedGame.status == "PLAYING" &&
+                                        phase == "VOTING" &&
                                         isParticipant && hasAccepted && !isWatcher && !pOut && !pIsMe && pid in activeIds
 
                                     val nodeBorder = when {
-                                        pIsImpRevealed -> RosePoetry
-                                        isMySuspect -> LiteraryGold
+                                        pIsImpRevealed || pLeaked -> RosePoetry
+                                        isMySuspect || pAiSuspect -> LiteraryGold
                                         pOut -> Color.Gray
                                         selectedGame.status == "LOBBY" && pAccepted -> EmeraldSuccess
                                         selectedGame.status == "LOBBY" -> Color(0xFFF59E0B)
+                                        phase == "NOTE_CARDS" && pHasNote -> EmeraldSuccess
                                         rowIdx == 0 -> accentColor
                                         else -> borderColor
                                     }
@@ -657,12 +1074,12 @@ fun MerlitaImpostorPyramidSection(
                                     Surface(
                                         shape = RoundedCornerShape(14.dp),
                                         color = if (isMySuspect) LiteraryGold.copy(alpha = 0.22f)
-                                        else if (pIsImpRevealed) RosePoetry.copy(alpha = 0.22f)
+                                        else if (pIsImpRevealed || pLeaked) RosePoetry.copy(alpha = 0.22f)
                                         else if (pOut) Color.Black.copy(alpha = 0.28f)
                                         else PureWhite.copy(alpha = 0.1f),
-                                        border = BorderStroke(if (isMySuspect || pIsImpRevealed || rowIdx == 0) 2.dp else 1.dp, nodeBorder),
+                                        border = BorderStroke(if (isMySuspect || pIsImpRevealed || pLeaked || rowIdx == 0) 2.dp else 1.dp, nodeBorder),
                                         modifier = Modifier
-                                            .width(if (rowPlayerIds.size >= 3) 94.dp else 112.dp)
+                                            .width(if (rowPlayerIds.size >= 3) 96.dp else 114.dp)
                                             .heightIn(min = 48.dp)
                                             .clip(RoundedCornerShape(14.dp))
                                             .clickable(enabled = canVoteThisNode && !isBusy) {
@@ -683,15 +1100,22 @@ fun MerlitaImpostorPyramidSection(
                                                     sizeDp = if (rowIdx == 0) 44 else 38,
                                                     isOnline = isOnline
                                                 )
-                                                // Secret word marker badge
                                                 Surface(
                                                     shape = CircleShape,
-                                                    color = if (pIsImpRevealed) RosePoetry else if (pIsMe && selectedGame.status == "PLAYING") EmeraldSuccess else accentColor,
+                                                    color = when {
+                                                        pIsImpRevealed || pLeaked -> RosePoetry
+                                                        (phase == "NOTE_CARDS" && pHasNote) || (pIsMe && selectedGame.status == "PLAYING") -> EmeraldSuccess
+                                                        else -> accentColor
+                                                    },
                                                     modifier = Modifier.size(18.dp)
                                                 ) {
                                                     Box(contentAlignment = Alignment.Center) {
                                                         Text(
-                                                            text = if (pIsImpRevealed) "!" else if (pIsMe && selectedGame.status == "PLAYING") "✓" else "?",
+                                                            text = when {
+                                                                pIsImpRevealed || pLeaked -> "!"
+                                                                phase == "NOTE_CARDS" && pHasNote -> "✓"
+                                                                else -> "?"
+                                                            },
                                                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
                                                             fontWeight = FontWeight.ExtraBold,
                                                             color = DeepNavy
@@ -707,7 +1131,6 @@ fun MerlitaImpostorPyramidSection(
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
-                                            // Score badge
                                             Surface(
                                                 shape = RoundedCornerShape(8.dp),
                                                 color = LiteraryGold.copy(alpha = 0.2f)
@@ -720,11 +1143,13 @@ fun MerlitaImpostorPyramidSection(
                                                     modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                                 )
                                             }
-                                            // Role / Status pill
                                             val pillText = when {
-                                                pIsImpRevealed -> "IMPOSTOR"
+                                                pIsImpRevealed -> "IMPOSTOR!"
                                                 pOut -> "WATCHER"
+                                                pLeaked -> "WORD LEAK"
                                                 selectedGame.status == "LOBBY" -> if (pAccepted) "JOINED" else "WAITING"
+                                                phase == "NOTE_CARDS" -> if (pHasNote) "NOTE READY" else "WRITING..."
+                                                pAiSuspect -> "AI SUSPECT"
                                                 isMySuspect -> "YOUR VOTE"
                                                 pVoted -> "VOTED"
                                                 pIsHost -> "HOST"
@@ -732,10 +1157,9 @@ fun MerlitaImpostorPyramidSection(
                                                 else -> "ACTIVE"
                                             }
                                             val pillColor = when {
-                                                pIsImpRevealed || pOut -> RosePoetry
-                                                selectedGame.status == "LOBBY" && pAccepted -> EmeraldSuccess
-                                                isMySuspect -> LiteraryGold
-                                                pVoted -> EmeraldSuccess
+                                                pIsImpRevealed || pOut || pLeaked -> RosePoetry
+                                                (selectedGame.status == "LOBBY" && pAccepted) || (phase == "NOTE_CARDS" && pHasNote) || pVoted -> EmeraldSuccess
+                                                isMySuspect || pAiSuspect -> LiteraryGold
                                                 else -> accentColor
                                             }
                                             Row(
@@ -819,9 +1243,31 @@ fun MerlitaImpostorPyramidSection(
                         }
                     }
 
-                    // Host Next Round Replay Control (keeps Scoreboard Machine points!)
+                    // Host Next Round Replay Control (keeps Scoreboard Machine points + 1–5m timer!)
                     if (selectedGame.status == "FINISHED" && isHost && selectedGame.canStartRound()) {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "Next Round Timer (1–5 min):",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = subTextColor
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                (MIN_IMPOSTOR_DURATION_MIN..MAX_IMPOSTOR_DURATION_MIN).forEach { mins ->
+                                    FilterChip(
+                                        selected = nextRoundDurationMin == mins,
+                                        onClick = { nextRoundDurationMin = mins },
+                                        label = { Text("${mins}m", fontWeight = FontWeight.Bold) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = accentColor,
+                                            selectedLabelColor = DeepNavy,
+                                            labelColor = textColor
+                                        )
+                                    )
+                                }
+                            }
                             OutlinedTextField(
                                 value = nextRoundTopicDraft,
                                 onValueChange = { if (it.length <= 50) nextRoundTopicDraft = it },
@@ -843,7 +1289,7 @@ fun MerlitaImpostorPyramidSection(
                             )
                             Button(
                                 onClick = {
-                                    onStartRound(selectedGame, nextRoundTopicDraft)
+                                    onStartRound(selectedGame, nextRoundTopicDraft, nextRoundDurationMin)
                                     nextRoundTopicDraft = ""
                                 },
                                 enabled = !isBusy,
@@ -860,7 +1306,7 @@ fun MerlitaImpostorPyramidSection(
                                 } else {
                                     Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Play Next Round (Merlita AI)")
+                                    Text("Play Next ${nextRoundDurationMin}m Round")
                                 }
                             }
                         }
@@ -868,9 +1314,9 @@ fun MerlitaImpostorPyramidSection(
 
                     HorizontalDivider(color = borderColor.copy(alpha = 0.35f))
 
-                    // Clue Chat Thread
+                    // Clue & Discussion Chat Thread
                     Text(
-                        text = "Clue & Discussion Chat (${gameMessages.size})",
+                        text = "Discussion Chat (${gameMessages.size})",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         color = textColor
@@ -884,7 +1330,7 @@ fun MerlitaImpostorPyramidSection(
                     ) {
                         if (gameMessages.isEmpty()) {
                             Text(
-                                text = "Drop your 1-line clue here! Describe your word without naming it directly.",
+                                text = "Chat with your pyramid team here! Watch out for suspicious answers.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = subTextColor
                             )
@@ -926,7 +1372,7 @@ fun MerlitaImpostorPyramidSection(
                             onValueChange = { if (it.length <= 280) clueDraft = it },
                             placeholder = {
                                 Text(
-                                    if (isWatcher) "Chat as Watcher..." else "Write your clue...",
+                                    if (isWatcher) "Chat as Watcher..." else "Discuss clues...",
                                     color = subTextColor,
                                     style = MaterialTheme.typography.bodySmall
                                 )

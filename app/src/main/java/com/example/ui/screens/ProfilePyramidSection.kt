@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.ChangeHistory
 import androidx.compose.material.icons.filled.ChatBubbleOutline
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -60,6 +61,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -88,6 +90,8 @@ import com.example.data.buildProfilePyramidRows
 import com.example.data.countTotalPyramidFriends
 import com.example.data.formatPostDateLabel
 import com.example.data.isCurrentlyOnline
+import com.example.data.resolveLiveAvatarData
+import com.example.data.resolveLiveAvatarKey
 import com.example.ui.components.WriterAvatar
 import com.example.ui.theme.DeepNavy
 import com.example.ui.theme.EmeraldSuccess
@@ -163,6 +167,7 @@ fun ProfilePyramidConnectionCard(
         chatEnabled: Boolean
     ) -> Unit = { _, _, _, _, _, _, _ -> },
     onSendMessage: (text: String, replyToName: String) -> Unit = { _, _ -> },
+    onMarkMessagesSeen: (messages: List<ProfilePyramidMessage>) -> Unit = {},
     onDeleteMessage: (messageId: String) -> Unit = {},
     impostorGames: List<ImpostorGameRoom> = emptyList(),
     selectedImpostorGameId: String? = null,
@@ -170,9 +175,13 @@ fun ProfilePyramidConnectionCard(
     isImpostorBusy: Boolean = false,
     impostorError: String? = null,
     onSelectImpostorGame: (String?) -> Unit = {},
-    onStartImpostorGame: (invitedFriends: List<UserProfile>, topicHint: String) -> Unit = { _, _ -> },
+    onStartImpostorGame: (invitedFriends: List<UserProfile>, topicHint: String, durationMinutes: Int) -> Unit = { _, _, _ -> },
     onAcceptImpostorInvite: (ImpostorGameRoom) -> Unit = {},
-    onStartImpostorRound: (ImpostorGameRoom, String) -> Unit = { _, _ -> },
+    onStartImpostorRound: (ImpostorGameRoom, String, Int) -> Unit = { _, _, _ -> },
+    onSubmitImpostorNoteCard: (ImpostorGameRoom, String) -> Unit = { _, _ -> },
+    onFinishImpostorCluePhase: (ImpostorGameRoom) -> Unit = {},
+    onJudgeImpostorWithMerlita: (ImpostorGameRoom) -> Unit = {},
+    onStopImpostorGame: (ImpostorGameRoom) -> Unit = {},
     onVoteImpostor: (ImpostorGameRoom, String) -> Unit = { _, _ -> },
     onLeaveImpostorGame: (ImpostorGameRoom) -> Unit = {},
     onSendImpostorMessage: (ImpostorGameRoom, String) -> Unit = { _, _ -> },
@@ -212,6 +221,7 @@ fun ProfilePyramidConnectionCard(
     var showCustomize by remember { mutableStateOf(false) }
     var chatDraft by remember { mutableStateOf("") }
     var replyTargetName by remember { mutableStateOf("") }
+    var seenByDialogMsg by remember { mutableStateOf<ProfilePyramidMessage?>(null) }
 
     Card(
         shape = RoundedCornerShape(22.dp),
@@ -566,6 +576,10 @@ fun ProfilePyramidConnectionCard(
                         onCreateLobby = onStartImpostorGame,
                         onAcceptInvite = onAcceptImpostorInvite,
                         onStartRound = onStartImpostorRound,
+                        onSubmitNoteCard = onSubmitImpostorNoteCard,
+                        onFinishCluePhase = onFinishImpostorCluePhase,
+                        onJudgeWithMerlita = onJudgeImpostorWithMerlita,
+                        onStopGame = onStopImpostorGame,
                         onCastVote = onVoteImpostor,
                         onLeaveGame = onLeaveImpostorGame,
                         onSendClueMessage = onSendImpostorMessage,
@@ -574,6 +588,15 @@ fun ProfilePyramidConnectionCard(
                 }
 
                 "CHAT" -> {
+                    val unseenCount = remember(messages, currentUserId) {
+                        messages.count { it.senderId != currentUserId && currentUserId !in it.seenBy }
+                    }
+                    LaunchedEffect(ownerProfile.userId, activeTab, messages.size, unseenCount) {
+                        if (activeTab == "CHAT" && unseenCount > 0) {
+                            onMarkMessagesSeen(messages)
+                        }
+                    }
+
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (messages.isEmpty()) {
                             Surface(
@@ -592,12 +615,26 @@ fun ProfilePyramidConnectionCard(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(max = 260.dp)
+                                    .heightIn(max = 280.dp)
                                     .verticalScroll(rememberScrollState()),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 messages.forEach { msg ->
                                     val canDelete = msg.senderId == currentUserId || isOwner
+                                    val liveSender = writersById[msg.senderId]
+                                        ?: ownerProfile.takeIf { it.userId == msg.senderId }
+                                    val senderDisplayName = liveSender?.displayName?.ifBlank { msg.senderName } ?: msg.senderName
+                                    val senderUsername = liveSender?.username?.ifBlank { msg.senderUsername } ?: msg.senderUsername
+                                    val senderAvatarKey = resolveLiveAvatarKey(liveSender?.avatarKey, msg.senderAvatarKey)
+                                    val senderAvatarData = resolveLiveAvatarData(
+                                        hasLiveProfile = liveSender != null,
+                                        liveAvatarData = liveSender?.avatarData,
+                                        snapshotAvatarData = msg.senderAvatarData
+                                    )
+                                    val senderOnline = liveSender?.isCurrentlyOnline() == true
+                                    val seenOthersUids = remember(msg.seenBy, msg.senderId) {
+                                        msg.seenBy.filter { it.isNotBlank() && it != msg.senderId }.distinct()
+                                    }
                                     Surface(
                                         shape = RoundedCornerShape(12.dp),
                                         color = if (msg.senderId == currentUserId) {
@@ -607,79 +644,129 @@ fun ProfilePyramidConnectionCard(
                                         },
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
-                                        Row(
+                                        Column(
                                             modifier = Modifier.padding(8.dp),
-                                            verticalAlignment = Alignment.Top,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .clip(CircleShape)
-                                                    .clickable { onOpenFriendProfile(msg.senderId) }
+                                            Row(
+                                                verticalAlignment = Alignment.Top,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                                             ) {
-                                                WriterAvatar(
-                                                    displayName = msg.senderName,
-                                                    avatarKey = msg.senderAvatarKey,
-                                                    avatarData = msg.senderAvatarData,
-                                                    sizeDp = 30
-                                                )
-                                            }
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(CircleShape)
+                                                        .clickable { onOpenFriendProfile(msg.senderId) }
                                                 ) {
-                                                    Text(
-                                                        text = msg.senderName,
-                                                        style = MaterialTheme.typography.labelMedium,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = palette.accent,
-                                                        modifier = Modifier.clickable { onOpenFriendProfile(msg.senderId) }
+                                                    WriterAvatar(
+                                                        displayName = senderDisplayName,
+                                                        avatarKey = senderAvatarKey,
+                                                        avatarData = senderAvatarData,
+                                                        sizeDp = 32,
+                                                        isOnline = senderOnline
                                                     )
-                                                    if (msg.createdAt != null) {
+                                                }
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
                                                         Text(
-                                                            text = formatPostDateLabel(msg.createdAt),
-                                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                                                            color = palette.subTextColor
+                                                            text = senderDisplayName,
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = palette.accent,
+                                                            modifier = Modifier.clickable { onOpenFriendProfile(msg.senderId) }
+                                                        )
+                                                        if (msg.createdAt != null) {
+                                                            Text(
+                                                                text = formatPostDateLabel(msg.createdAt),
+                                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                                                color = palette.subTextColor
+                                                            )
+                                                        }
+                                                    }
+                                                    if (msg.replyToName.isNotBlank()) {
+                                                        Text(
+                                                            text = "Replying to @${msg.replyToName}",
+                                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                                            color = palette.ringColor
                                                         )
                                                     }
-                                                }
-                                                if (msg.replyToName.isNotBlank()) {
                                                     Text(
-                                                        text = "Replying to @${msg.replyToName}",
-                                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                                        color = palette.ringColor
+                                                        text = msg.text,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = palette.textColor
                                                     )
-                                                }
-                                                Text(
-                                                    text = msg.text,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = palette.textColor
-                                                )
-                                                Text(
-                                                    text = "Reply",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = palette.ringColor,
-                                                    modifier = Modifier
-                                                        .minimumInteractiveComponentSize()
-                                                        .clickable {
-                                                            replyTargetName = msg.senderName
-                                                            chatDraft = "@${msg.senderUsername.ifBlank { msg.senderName }} $chatDraft".trimStart()
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.SpaceBetween
+                                                    ) {
+                                                        Text(
+                                                            text = "Reply",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = palette.ringColor,
+                                                            modifier = Modifier
+                                                                .minimumInteractiveComponentSize()
+                                                                .clickable {
+                                                                    replyTargetName = senderDisplayName
+                                                                    chatDraft = "@${senderUsername.ifBlank { senderDisplayName }} $chatDraft".trimStart()
+                                                                }
+                                                                .padding(top = 2.dp)
+                                                        )
+                                                        if (seenOthersUids.isNotEmpty()) {
+                                                            Row(
+                                                                modifier = Modifier
+                                                                    .minimumInteractiveComponentSize()
+                                                                    .clip(RoundedCornerShape(10.dp))
+                                                                    .clickable { seenByDialogMsg = msg }
+                                                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                                                                    .testTag("pyramid_chat_seen_${msg.id}"),
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                                            ) {
+                                                                seenOthersUids.take(4).forEach { viewerUid ->
+                                                                    val viewerProfile = writersById[viewerUid]
+                                                                        ?: ownerProfile.takeIf { it.userId == viewerUid }
+                                                                    Box(
+                                                                        modifier = Modifier
+                                                                            .border(1.dp, palette.borderColor, CircleShape)
+                                                                            .clip(CircleShape)
+                                                                    ) {
+                                                                        WriterAvatar(
+                                                                            displayName = viewerProfile?.displayName ?: "Member",
+                                                                            avatarKey = resolveLiveAvatarKey(viewerProfile?.avatarKey, null),
+                                                                            avatarData = resolveLiveAvatarData(
+                                                                                hasLiveProfile = viewerProfile != null,
+                                                                                liveAvatarData = viewerProfile?.avatarData,
+                                                                                snapshotAvatarData = null
+                                                                            ),
+                                                                            sizeDp = 16,
+                                                                            isOnline = false
+                                                                        )
+                                                                    }
+                                                                }
+                                                                Text(
+                                                                    text = "Seen ${seenOthersUids.size}",
+                                                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                                                    color = palette.subTextColor
+                                                                )
+                                                            }
                                                         }
-                                                        .padding(top = 2.dp)
-                                                )
-                                            }
-                                            if (canDelete) {
-                                                IconButton(
-                                                    onClick = { onDeleteMessage(msg.id) },
-                                                    modifier = Modifier.testTag("pyramid_chat_delete_${msg.id}")
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Default.Delete,
-                                                        contentDescription = "Delete message",
-                                                        tint = palette.subTextColor,
-                                                        modifier = Modifier.size(16.dp)
-                                                    )
+                                                    }
+                                                }
+                                                if (canDelete) {
+                                                    IconButton(
+                                                        onClick = { onDeleteMessage(msg.id) },
+                                                        modifier = Modifier.testTag("pyramid_chat_delete_${msg.id}")
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.Delete,
+                                                            contentDescription = "Delete message",
+                                                            tint = palette.subTextColor,
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -792,6 +879,88 @@ fun ProfilePyramidConnectionCard(
                 }
             }
         }
+    }
+
+    // Seen By Dialog for Pyramid Connection Chat messages
+    seenByDialogMsg?.let { targetMsg ->
+        val seenUids = remember(targetMsg.seenBy, targetMsg.senderId) {
+            targetMsg.seenBy.filter { it.isNotBlank() && it != targetMsg.senderId }.distinct()
+        }
+        AlertDialog(
+            onDismissRequest = { seenByDialogMsg = null },
+            title = { Text("Seen by (${seenUids.size})") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 340.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (seenUids.isEmpty()) {
+                        Text(
+                            text = "No one else has seen this message yet.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        seenUids.forEach { viewerUid ->
+                            val viewerProfile = writersById[viewerUid]
+                                ?: ownerProfile.takeIf { it.userId == viewerUid }
+                            val viewerName = viewerProfile?.displayName?.ifBlank { "Member" } ?: "Member"
+                            val viewerOnline = viewerProfile?.isCurrentlyOnline() == true
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        seenByDialogMsg = null
+                                        onOpenFriendProfile(viewerUid)
+                                    }
+                                    .padding(vertical = 4.dp, horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                WriterAvatar(
+                                    displayName = viewerName,
+                                    avatarKey = resolveLiveAvatarKey(viewerProfile?.avatarKey, null),
+                                    avatarData = resolveLiveAvatarData(
+                                        hasLiveProfile = viewerProfile != null,
+                                        liveAvatarData = viewerProfile?.avatarData,
+                                        snapshotAvatarData = null
+                                    ),
+                                    sizeDp = 34,
+                                    isOnline = viewerOnline
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = viewerName,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = if (viewerOnline) "Online now" else "Seen",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (viewerOnline) EmeraldSuccess else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = "Seen",
+                                    tint = EmeraldSuccess,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { seenByDialogMsg = null }) { Text("Close") }
+            }
+        )
     }
 
     // Friend Action Sheet Dialog (Visit, Message, Pin #1, Unfriend, Block)
@@ -976,10 +1145,13 @@ private fun ProfilePyramidCustomizeDialog(
             ) {
                 OutlinedTextField(
                     value = title,
-                    onValueChange = { if (it.length <= 60) title = it },
-                    label = { Text("Pyramid Title") },
+                    onValueChange = {},
+                    readOnly = true,
+                    enabled = false,
+                    label = { Text("Pyramid Name (Fixed)") },
+                    supportingText = { Text("Pyramid name cannot be changed in Customize.") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().testTag("pyramid_locked_name_field")
                 )
                 OutlinedTextField(
                     value = ownerNote,
@@ -1106,7 +1278,7 @@ private fun ProfilePyramidCustomizeDialog(
             Button(
                 onClick = {
                     onSave(
-                        title,
+                        initialConfig.title.ifBlank { "Pyramid Connection" },
                         motto,
                         ownerNote,
                         selectedLayout,

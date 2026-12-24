@@ -1200,10 +1200,15 @@ fun ActivePyramidStageView(
                                         style = MaterialTheme.typography.labelLarge,
                                         modifier = Modifier.width(28.dp)
                                     )
+                                    val seatProfile = writersById[s.userId]
                                     WriterAvatar(
                                         displayName = s.displayName,
-                                        avatarKey = s.avatarKey,
-                                        avatarData = s.avatarData ?: writersById[s.userId]?.avatarData,
+                                        avatarKey = com.example.data.resolveLiveAvatarKey(seatProfile?.avatarKey, s.avatarKey),
+                                        avatarData = com.example.data.resolveLiveAvatarData(
+                                            hasLiveProfile = seatProfile != null,
+                                            liveAvatarData = seatProfile?.avatarData,
+                                            snapshotAvatarData = s.avatarData
+                                        ),
                                         sizeDp = 28
                                     )
                                     Text(
@@ -1315,8 +1320,12 @@ fun ActivePyramidStageView(
             ) {
                 WriterAvatar(
                     displayName = freshSeat.displayName,
-                    avatarKey = freshSeat.avatarKey,
-                    avatarData = freshSeat.avatarData ?: profile?.avatarData,
+                    avatarKey = com.example.data.resolveLiveAvatarKey(profile?.avatarKey, freshSeat.avatarKey),
+                    avatarData = com.example.data.resolveLiveAvatarData(
+                        hasLiveProfile = profile != null,
+                        liveAvatarData = profile?.avatarData,
+                        snapshotAvatarData = freshSeat.avatarData
+                    ),
                     sizeDp = 64,
                     isOnline = !freshSeat.muted
                 )
@@ -1614,8 +1623,12 @@ private fun PyramidSeatNode(
                 if (seat != null) {
                     WriterAvatar(
                         displayName = seat.displayName,
-                        avatarKey = seat.avatarKey.ifBlank { profile?.avatarKey ?: "quill_navy" },
-                        avatarData = seat.avatarData ?: profile?.avatarData,
+                        avatarKey = com.example.data.resolveLiveAvatarKey(profile?.avatarKey, seat.avatarKey),
+                        avatarData = com.example.data.resolveLiveAvatarData(
+                            hasLiveProfile = profile != null,
+                            liveAvatarData = profile?.avatarData,
+                            snapshotAvatarData = seat.avatarData
+                        ),
                         sizeDp = avatarSize.value.toInt()
                     )
                 } else {

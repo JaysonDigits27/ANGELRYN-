@@ -70,10 +70,15 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -176,7 +181,13 @@ fun ProfileSettingsScreen(
     var isSwitchFlow by remember { mutableStateOf(false) }
     var showSecurityDialog by remember { mutableStateOf(false) }
     var selectedSettingsCategory by remember { mutableStateOf("All") }
-    var savedAccounts by remember { mutableStateOf(com.example.auth.SavedAccountsStore.loadAll(context)) }
+    val settingsScope = rememberCoroutineScope()
+    var savedAccounts by remember { mutableStateOf(com.example.auth.SavedAccountsStore.peekCached().orEmpty()) }
+    LaunchedEffect(Unit) {
+        savedAccounts = withContext(Dispatchers.IO) {
+            com.example.auth.SavedAccountsStore.loadAll(context)
+        }
+    }
     var activeSecurityMethod by remember(securityMethodRaw) {
         mutableStateOf(com.example.auth.SecurityMethod.fromRaw(securityMethodRaw))
     }
@@ -379,29 +390,39 @@ fun ProfileSettingsScreen(
                     onSaveCurrentAccount = {
                         val uid = profile.userId.ifBlank { return@AccountAndSecuritySettingsCard }
                         val existingLock = savedAccounts.firstOrNull { it.userId == uid }?.requireLockOnLogin ?: false
-                        com.example.auth.SavedAccountsStore.save(
-                            context,
-                            com.example.auth.SavedAccountEntry(
-                                userId = uid,
-                                displayName = profile.displayName.ifBlank { "ANGELRYN Poet" },
-                                username = profile.username.ifBlank { "poet" },
-                                email = currentEmail,
-                                avatarKey = profile.avatarKey,
-                                avatarData = profile.avatarData,
-                                securityMethod = activeSecurityMethod.name,
-                                requireLockOnLogin = existingLock
-                            )
+                        val entry = com.example.auth.SavedAccountEntry(
+                            userId = uid,
+                            displayName = profile.displayName.ifBlank { "ANGELRYN Poet" },
+                            username = profile.username.ifBlank { "poet" },
+                            email = currentEmail,
+                            avatarKey = profile.avatarKey,
+                            avatarData = profile.avatarData,
+                            securityMethod = activeSecurityMethod.name,
+                            requireLockOnLogin = existingLock
                         )
-                        savedAccounts = com.example.auth.SavedAccountsStore.loadAll(context)
+                        settingsScope.launch {
+                            savedAccounts = withContext(Dispatchers.IO) {
+                                com.example.auth.SavedAccountsStore.save(context, entry)
+                                com.example.auth.SavedAccountsStore.loadAll(context)
+                            }
+                        }
                     },
                     onRemoveSavedAccount = { targetUid ->
-                        com.example.auth.SavedAccountsStore.remove(context, targetUid)
-                        savedAccounts = com.example.auth.SavedAccountsStore.loadAll(context)
+                        settingsScope.launch {
+                            savedAccounts = withContext(Dispatchers.IO) {
+                                com.example.auth.SavedAccountsStore.remove(context, targetUid)
+                                com.example.auth.SavedAccountsStore.loadAll(context)
+                            }
+                        }
                     },
                     onOpenSecuritySetup = { showSecurityDialog = true },
                     onOpenSwitchAccount = {
-                        savedAccounts = com.example.auth.SavedAccountsStore.loadAll(context)
                         showSwitchDialog = true
+                        settingsScope.launch {
+                            savedAccounts = withContext(Dispatchers.IO) {
+                                com.example.auth.SavedAccountsStore.loadAll(context)
+                            }
+                        }
                     },
                     onDeactivateAccount = onDeactivateAccount,
                     onReactivateAccount = onReactivateAccount,
@@ -677,8 +698,12 @@ fun ProfileSettingsScreen(
             onDismiss = { showSecurityDialog = false },
             onUpdated = { newMethod ->
                 activeSecurityMethod = newMethod
-                savedAccounts = com.example.auth.SavedAccountsStore.loadAll(context)
                 showSecurityDialog = false
+                settingsScope.launch {
+                    savedAccounts = withContext(Dispatchers.IO) {
+                        com.example.auth.SavedAccountsStore.loadAll(context)
+                    }
+                }
             }
         )
     }
