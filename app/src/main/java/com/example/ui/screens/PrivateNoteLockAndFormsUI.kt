@@ -100,8 +100,22 @@ import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.LavenderAccent
 import com.example.ui.theme.LiteraryGold
 import com.example.ui.theme.RosePoetry
+import android.app.DatePickerDialog
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Slider
+import com.example.data.DEFAULT_FORM_TEMPLATES
+import com.example.data.calculateAgeFromDateMs
+import com.example.data.formatNoteDateOnly
+import com.example.data.isAgePrompt
+import com.example.data.isBirthdayPrompt
+import java.util.Calendar
 import java.util.UUID
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 /**
  * Interactive 3x3 pattern lock grid supporting both smooth dragging and
@@ -550,11 +564,55 @@ fun NoteFormBuilderDialog(
                     modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    if (isNew) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Quick Templates (No typing needed for Age/Birthday!)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = LavenderAccent)
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                DEFAULT_FORM_TEMPLATES.forEach { tpl ->
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = Color(NoteColorPreset.fromRaw(tpl.colorKey).bgHex),
+                                        border = BorderStroke(1.dp, Color(NoteColorPreset.fromRaw(tpl.colorKey).accentHex).copy(alpha = 0.45f)),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .clickable {
+                                                title = tpl.title
+                                                description = tpl.description
+                                                folderName = tpl.folderName
+                                                colorKey = tpl.colorKey
+                                                questions.clear()
+                                                questions.addAll(tpl.questions.map { it.copy(id = "q_${UUID.randomUUID().toString().take(6)}") })
+                                                error = null
+                                            }
+                                            .testTag("form_template_${tpl.id}")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(tpl.emoji, fontSize = 16.sp)
+                                            Text(
+                                                tpl.label,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = Color(NoteColorPreset.fromRaw(tpl.colorKey).inkHex)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     OutlinedTextField(
                         value = title,
                         onValueChange = { title = it.take(160); error = null },
                         label = { Text("Form Title") },
-                        placeholder = { Text("e.g., Poetry Club Survey") },
+                        placeholder = { Text("e.g., Member Profile Form") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().testTag("form_builder_title_input")
                     )
@@ -608,6 +666,7 @@ fun NoteFormBuilderDialog(
 
                     Text("Questions (${questions.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     questions.forEachIndexed { idx, q ->
+                        val qType = NoteFormQuestionType.fromRaw(q.type)
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
@@ -615,7 +674,7 @@ fun NoteFormBuilderDialog(
                         ) {
                             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                                    Text("Q${idx + 1}", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = LavenderAccent)
+                                    Text("Q${idx + 1} • ${qType.emoji} ${qType.label}", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = LavenderAccent)
                                     if (questions.size > 1) {
                                         IconButton(onClick = { questions.removeAt(idx) }) {
                                             Icon(Icons.Default.DeleteOutline, contentDescription = "Delete question", tint = RosePoetry)
@@ -634,12 +693,72 @@ fun NoteFormBuilderDialog(
                                     NoteFormQuestionType.entries.forEach { t ->
                                         FilterChip(
                                             selected = q.type == t.name,
-                                            onClick = { questions[idx] = q.copy(type = t.name) },
-                                            label = { Text(t.label, fontSize = 11.sp) }
+                                            onClick = {
+                                                val defaultMin = if (t == NoteFormQuestionType.NUMBER_PICKER && isAgePrompt(q.prompt)) 10 else if (t == NoteFormQuestionType.NUMBER_PICKER) 1 else q.minValue
+                                                val defaultMax = if (t == NoteFormQuestionType.NUMBER_PICKER && isAgePrompt(q.prompt)) 90 else if (t == NoteFormQuestionType.NUMBER_PICKER) 100 else q.maxValue
+                                                questions[idx] = q.copy(type = t.name, minValue = defaultMin, maxValue = defaultMax)
+                                            },
+                                            label = { Text("${t.emoji} ${t.label}", fontSize = 11.sp) }
                                         )
                                     }
                                 }
-                                if (q.type == NoteFormQuestionType.MULTIPLE_CHOICE.name || q.type == NoteFormQuestionType.CHECKBOX.name) {
+                                if (qType == NoteFormQuestionType.NUMBER_PICKER) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        OutlinedTextField(
+                                            value = q.minValue.toString(),
+                                            onValueChange = { raw ->
+                                                val parsed = raw.filter(Char::isDigit).toIntOrNull() ?: 0
+                                                questions[idx] = q.copy(minValue = parsed.coerceIn(0, 999))
+                                            },
+                                            label = { Text("Min") },
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                            singleLine = true,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        OutlinedTextField(
+                                            value = q.maxValue.toString(),
+                                            onValueChange = { raw ->
+                                                val parsed = raw.filter(Char::isDigit).toIntOrNull() ?: 100
+                                                questions[idx] = q.copy(maxValue = parsed.coerceIn(1, 1000))
+                                            },
+                                            label = { Text("Max") },
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                            singleLine = true,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        FilterChip(
+                                            selected = q.minValue == 10 && q.maxValue == 90,
+                                            onClick = { questions[idx] = q.copy(minValue = 10, maxValue = 90) },
+                                            label = { Text("Age (10–90)", fontSize = 11.sp) }
+                                        )
+                                        FilterChip(
+                                            selected = q.minValue == 1 && q.maxValue == 10,
+                                            onClick = { questions[idx] = q.copy(minValue = 1, maxValue = 10) },
+                                            label = { Text("Rating (1–10)", fontSize = 11.sp) }
+                                        )
+                                    }
+                                }
+                                if (qType == NoteFormQuestionType.DATE_PICKER) {
+                                    Text(
+                                        "Members tap a calendar picker (great for Birthdays & Dates). Age is auto-calculated if it's a birthday!",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (qType == NoteFormQuestionType.YES_NO) {
+                                    Text(
+                                        "Members pick large Yes or No buttons — no typing needed.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (qType == NoteFormQuestionType.MULTIPLE_CHOICE || qType == NoteFormQuestionType.CHECKBOX || qType == NoteFormQuestionType.DROPDOWN) {
                                     val optDraft = newOptionDrafts[q.id].orEmpty()
                                     q.options.forEach { opt ->
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
@@ -720,7 +839,9 @@ fun NoteFormAnswerDialog(
     onDismiss: () -> Unit,
     onSubmit: (Map<String, String>) -> Unit
 ) {
+    val context = LocalContext.current
     val answers = remember(form.id) { mutableStateMapOf<String, String>() }
+    val dateMillisMap = remember(form.id) { mutableStateMapOf<String, Long>() }
     var error by remember { mutableStateOf<String?>(null) }
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -751,10 +872,11 @@ fun NoteFormAnswerDialog(
                         }
                     }
                     form.questions.forEachIndexed { idx, q ->
+                        val qType = NoteFormQuestionType.fromRaw(q.type)
                         Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f), modifier = Modifier.fillMaxWidth()) {
                             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("${idx + 1}. ${q.prompt}${if (q.required) " *" else ""}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                                when (NoteFormQuestionType.fromRaw(q.type)) {
+                                when (qType) {
                                     NoteFormQuestionType.SHORT_ANSWER -> OutlinedTextField(
                                         value = answers[q.id].orEmpty(),
                                         onValueChange = { answers[q.id] = it.take(400); error = null },
@@ -770,6 +892,203 @@ fun NoteFormAnswerDialog(
                                         maxLines = 6,
                                         modifier = Modifier.fillMaxWidth()
                                     )
+                                    NoteFormQuestionType.NUMBER_PICKER -> {
+                                        val minV = q.minValue.coerceIn(0, 999)
+                                        val maxV = q.maxValue.coerceAtLeast(minV + 1).coerceAtMost(1000)
+                                        val currentVal = answers[q.id]?.toIntOrNull()?.coerceIn(minV, maxV)
+                                        val displayVal = currentVal ?: ((minV + maxV) / 2).coerceIn(minV, maxV)
+                                        val isAge = isAgePrompt(q.prompt)
+
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        val next = (displayVal - 1).coerceAtLeast(minV)
+                                                        answers[q.id] = next.toString()
+                                                        error = null
+                                                    },
+                                                    modifier = Modifier.size(48.dp),
+                                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)
+                                                ) {
+                                                    Icon(Icons.Default.Remove, contentDescription = "Decrease")
+                                                }
+                                                Surface(
+                                                    shape = RoundedCornerShape(16.dp),
+                                                    color = if (currentVal != null) LavenderAccent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surface,
+                                                    border = BorderStroke(1.dp, if (currentVal != null) LavenderAccent else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                                                ) {
+                                                    Column(
+                                                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp),
+                                                        horizontalAlignment = Alignment.CenterHorizontally
+                                                    ) {
+                                                        Text(
+                                                            text = currentVal?.toString() ?: "Tap to pick",
+                                                            style = MaterialTheme.typography.headlineSmall,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = if (currentVal != null) LavenderAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                        if (isAge && currentVal != null) {
+                                                            Text("years old", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                        }
+                                                    }
+                                                }
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        val next = (displayVal + 1).coerceAtMost(maxV)
+                                                        answers[q.id] = next.toString()
+                                                        error = null
+                                                    },
+                                                    modifier = Modifier.size(48.dp),
+                                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)
+                                                ) {
+                                                    Icon(Icons.Default.Add, contentDescription = "Increase")
+                                                }
+                                            }
+                                            Slider(
+                                                value = displayVal.toFloat(),
+                                                onValueChange = {
+                                                    answers[q.id] = it.roundToInt().coerceIn(minV, maxV).toString()
+                                                    error = null
+                                                },
+                                                valueRange = minV.toFloat()..maxV.toFloat(),
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                            val quickChoices = if (isAge) {
+                                                listOf(15, 18, 20, 22, 25, 30, 35, 40).filter { it in minV..maxV }
+                                            } else if (maxV - minV <= 12) {
+                                                (minV..maxV).toList()
+                                            } else {
+                                                listOf(minV, minV + (maxV - minV) / 4, (minV + maxV) / 2, minV + 3 * (maxV - minV) / 4, maxV).distinct()
+                                            }
+                                            if (quickChoices.isNotEmpty()) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    quickChoices.forEach { preset ->
+                                                        FilterChip(
+                                                            selected = currentVal == preset,
+                                                            onClick = { answers[q.id] = preset.toString(); error = null },
+                                                            label = { Text(preset.toString()) }
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    NoteFormQuestionType.DATE_PICKER -> {
+                                        val isBday = isBirthdayPrompt(q.prompt)
+                                        val pickedMs = dateMillisMap[q.id] ?: 0L
+                                        val ageFromBday = if (isBday && pickedMs > 0L) calculateAgeFromDateMs(pickedMs) else null
+                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    val cal = Calendar.getInstance()
+                                                    if (pickedMs > 0L) {
+                                                        cal.timeInMillis = pickedMs
+                                                    } else if (isBday) {
+                                                        cal.add(Calendar.YEAR, -20)
+                                                    }
+                                                    val dialog = DatePickerDialog(
+                                                        context,
+                                                        { _, y, m, d ->
+                                                            val chosen = Calendar.getInstance().apply {
+                                                                set(y, m, d, 0, 0, 0)
+                                                                set(Calendar.MILLISECOND, 0)
+                                                            }.timeInMillis
+                                                            dateMillisMap[q.id] = chosen
+                                                            val dateText = formatNoteDateOnly(chosen)
+                                                            val age = if (isBday) calculateAgeFromDateMs(chosen) else null
+                                                            answers[q.id] = if (age != null) "$dateText ($age yrs old)" else dateText
+                                                            error = null
+                                                        },
+                                                        cal.get(Calendar.YEAR),
+                                                        cal.get(Calendar.MONTH),
+                                                        cal.get(Calendar.DAY_OF_MONTH)
+                                                    )
+                                                    if (isBday) dialog.datePicker.maxDate = System.currentTimeMillis()
+                                                    dialog.show()
+                                                },
+                                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                            ) {
+                                                Icon(Icons.Default.CalendarToday, contentDescription = null, modifier = Modifier.size(18.dp), tint = LavenderAccent)
+                                                Spacer(Modifier.width(8.dp))
+                                                Text(
+                                                    if (pickedMs > 0L) formatNoteDateOnly(pickedMs)
+                                                    else if (isBday) "Select your Birthday"
+                                                    else "Pick a Date"
+                                                )
+                                            }
+                                            if (ageFromBday != null) {
+                                                Surface(shape = RoundedCornerShape(10.dp), color = EmeraldSuccess.copy(alpha = 0.14f)) {
+                                                    Text(
+                                                        "🎂 Calculated Age: $ageFromBday years old",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = EmeraldSuccess,
+                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    NoteFormQuestionType.DROPDOWN -> {
+                                        var expanded by remember(q.id) { mutableStateOf(false) }
+                                        Box(modifier = Modifier.fillMaxWidth()) {
+                                            OutlinedButton(
+                                                onClick = { expanded = true },
+                                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                            ) {
+                                                Text(
+                                                    answers[q.id].orEmpty().ifBlank { "Choose an option..." },
+                                                    modifier = Modifier.weight(1f),
+                                                    textAlign = TextAlign.Start
+                                                )
+                                                Icon(Icons.Default.ArrowDropDown, contentDescription = "Open dropdown")
+                                            }
+                                            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                                                q.options.forEach { opt ->
+                                                    DropdownMenuItem(
+                                                        text = { Text(opt) },
+                                                        onClick = {
+                                                            answers[q.id] = opt
+                                                            expanded = false
+                                                            error = null
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    NoteFormQuestionType.YES_NO -> {
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            listOf("Yes", "No").forEach { option ->
+                                                val chosen = answers[q.id] == option
+                                                val tint = if (option == "Yes") EmeraldSuccess else RosePoetry
+                                                Surface(
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    color = if (chosen) tint else MaterialTheme.colorScheme.surface,
+                                                    border = BorderStroke(1.5.dp, if (chosen) tint else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .heightIn(min = 48.dp)
+                                                        .clickable { answers[q.id] = option; error = null }
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 12.dp)) {
+                                                        Text(
+                                                            if (option == "Yes") "👍 Yes" else "👎 No",
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = if (chosen) Color.White else MaterialTheme.colorScheme.onSurface
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                     NoteFormQuestionType.MULTIPLE_CHOICE -> {
                                         q.options.forEach { opt ->
                                             Row(

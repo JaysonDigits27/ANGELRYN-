@@ -2831,7 +2831,7 @@ service cloud.firestore {
     // Private Notes (owner-only), Shared Notes (view or collab edit), & Note Forms
     function validNoteText(d) {
       return (!('title' in d) || (d.title is string && d.title.size() <= 160)) &&
-             d.body is string && d.body.size() <= 50000;
+             (!('body' in d) || (d.body is string && d.body.size() <= 50000));
     }
     function sharedNoteData(sid) {
       return get(/databases/$(database)/documents/shared_notes/$(sid)).data;

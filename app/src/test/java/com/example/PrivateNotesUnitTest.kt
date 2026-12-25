@@ -1,18 +1,27 @@
 package com.example
 
 import com.example.auth.SecurityCrypto
+import com.example.data.DEFAULT_FORM_TEMPLATES
 import com.example.data.DEFAULT_NOTE_COLLECTIONS
 import com.example.data.NoteColorPreset
+import com.example.data.NoteFormQuestionType
 import com.example.data.NoteLockMode
 import com.example.data.NotePrivacyLockStore
 import com.example.data.NoteTemplateType
 import com.example.data.SharedNote
+import com.example.data.TRASH_RETENTION_DAYS
+import com.example.data.TRASH_RETENTION_MS
+import com.example.data.calculateAgeFromDateMs
 import com.example.data.displayTitleOrSnippet
 import com.example.data.formatNoteFormShareMessage
+import com.example.data.isAgePrompt
+import com.example.data.isBirthdayPrompt
 import com.example.data.isLightArgb
+import com.example.data.isTrashExpired
 import com.example.data.parseNoteFormShareMessage
 import com.example.data.parseNoteHexColorOrNull
 import com.example.data.resolveNoteBgColorArgb
+import com.example.data.trashDaysRemaining
 import com.example.data.validatePrivateNoteInput
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -133,5 +142,40 @@ class PrivateNotesUnitTest {
         assertNotEquals("0,1,4,7", secretHash.hashHex)
         assertTrue(SecurityCrypto.verifySecret("0,1,4,7", secretHash.hashHex, secretHash.saltHex))
         assertFalse(SecurityCrypto.verifySecret("0,1,2,3", secretHash.hashHex, secretHash.saltHex))
+    }
+
+    @Test
+    fun trashCountdownAndExpiry_tracks30DayGracePeriodAccurately() {
+        val dayMs = 24L * 60L * 60L * 1000L
+        val now = 1_760_000_000_000L
+
+        assertEquals(TRASH_RETENTION_DAYS, trashDaysRemaining(now, now))
+        assertEquals(20, trashDaysRemaining(now - 10L * dayMs, now))
+        assertEquals(1, trashDaysRemaining(now - 29L * dayMs, now))
+        assertEquals(0, trashDaysRemaining(now - 30L * dayMs, now))
+        assertEquals(0, trashDaysRemaining(now - 40L * dayMs, now))
+
+        assertFalse(isTrashExpired(0L, now))
+        assertFalse(isTrashExpired(now - 29L * dayMs, now))
+        assertTrue(isTrashExpired(now - TRASH_RETENTION_MS, now))
+        assertTrue(isTrashExpired(now - 35L * dayMs, now))
+    }
+
+    @Test
+    fun formQuestionTypesTemplatesAndAgeHelpers_workCorrectly() {
+        assertEquals(NoteFormQuestionType.NUMBER_PICKER, NoteFormQuestionType.fromRaw("NUMBER_PICKER"))
+        assertEquals(NoteFormQuestionType.DATE_PICKER, NoteFormQuestionType.fromRaw("DATE_PICKER"))
+        assertEquals(NoteFormQuestionType.DROPDOWN, NoteFormQuestionType.fromRaw("DROPDOWN"))
+        assertEquals(NoteFormQuestionType.YES_NO, NoteFormQuestionType.fromRaw("YES_NO"))
+
+        assertTrue(DEFAULT_FORM_TEMPLATES.any { it.id == "member_bio" })
+        assertTrue(isAgePrompt("What is your age?"))
+        assertTrue(isAgePrompt("Edad mo?"))
+        assertTrue(isBirthdayPrompt("Your Birthday"))
+        assertTrue(isBirthdayPrompt("Kaarawan"))
+
+        val dob = java.util.Calendar.getInstance().apply { set(2000, java.util.Calendar.JANUARY, 1, 0, 0, 0) }.timeInMillis
+        val ref = java.util.Calendar.getInstance().apply { set(2026, java.util.Calendar.JUNE, 15, 0, 0, 0) }.timeInMillis
+        assertEquals(26, calculateAgeFromDateMs(dob, ref))
     }
 }

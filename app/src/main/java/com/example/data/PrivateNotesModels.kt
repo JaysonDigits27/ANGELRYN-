@@ -157,17 +157,93 @@ enum class NoteTrackerType(val label: String, val emoji: String) {
     }
 }
 
-enum class NoteFormQuestionType(val label: String) {
-    SHORT_ANSWER("Short Answer"),
-    PARAGRAPH("Paragraph"),
-    MULTIPLE_CHOICE("Multiple Choice"),
-    CHECKBOX("Checkboxes");
+enum class NoteFormQuestionType(val label: String, val emoji: String) {
+    SHORT_ANSWER("Short Answer", "✏️"),
+    PARAGRAPH("Paragraph", "📝"),
+    NUMBER_PICKER("Number / Age", "🔢"),
+    DATE_PICKER("Date / Birthday", "🎂"),
+    MULTIPLE_CHOICE("Multiple Choice", "🔘"),
+    DROPDOWN("Dropdown", "▾"),
+    CHECKBOX("Checkboxes", "☑️"),
+    YES_NO("Yes / No", "👍");
 
     companion object {
         fun fromRaw(raw: String?): NoteFormQuestionType =
             entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: SHORT_ANSWER
     }
 }
+
+data class NoteFormTemplateSpec(
+    val id: String,
+    val label: String,
+    val emoji: String,
+    val title: String,
+    val description: String,
+    val folderName: String,
+    val colorKey: String,
+    val questions: List<NoteFormQuestion>
+)
+
+val DEFAULT_FORM_TEMPLATES: List<NoteFormTemplateSpec> = listOf(
+    NoteFormTemplateSpec(
+        id = "member_bio",
+        label = "Member Bio",
+        emoji = "🪪",
+        title = "Member Profile Form",
+        description = "Quick info — pick your age and birthday with zero typing!",
+        folderName = "Member Bios",
+        colorKey = NoteColorPreset.SKY_BLUE.name,
+        questions = listOf(
+            NoteFormQuestion(id = "q_name", prompt = "Full Name / Nickname", type = NoteFormQuestionType.SHORT_ANSWER.name, required = true),
+            NoteFormQuestion(id = "q_age", prompt = "Age (select number)", type = NoteFormQuestionType.NUMBER_PICKER.name, minValue = 10, maxValue = 90, required = true),
+            NoteFormQuestion(id = "q_bday", prompt = "Birthday", type = NoteFormQuestionType.DATE_PICKER.name, required = true),
+            NoteFormQuestion(id = "q_active", prompt = "Are you active this week?", type = NoteFormQuestionType.YES_NO.name, required = true)
+        )
+    ),
+    NoteFormTemplateSpec(
+        id = "feedback",
+        label = "Feedback",
+        emoji = "💬",
+        title = "Group Feedback Check",
+        description = "Share honest feedback so we can improve together.",
+        folderName = "Feedback",
+        colorKey = NoteColorPreset.LAVENDER.name,
+        questions = listOf(
+            NoteFormQuestion(id = "q_rate", prompt = "Rate your experience (1–10)", type = NoteFormQuestionType.NUMBER_PICKER.name, minValue = 1, maxValue = 10, required = true),
+            NoteFormQuestion(id = "q_best", prompt = "What did you enjoy most?", type = NoteFormQuestionType.DROPDOWN.name, options = listOf("Community Chat", "Poetry & Posts", "Games", "Events"), required = true),
+            NoteFormQuestion(id = "q_suggest", prompt = "Suggestions or comments", type = NoteFormQuestionType.PARAGRAPH.name, required = false)
+        )
+    ),
+    NoteFormTemplateSpec(
+        id = "attendance",
+        label = "Attendance",
+        emoji = "✅",
+        title = "Attendance Check-In",
+        description = "Quick roll call for our session or meet-up.",
+        folderName = "Attendance",
+        colorKey = NoteColorPreset.MINT_GREEN.name,
+        questions = listOf(
+            NoteFormQuestion(id = "q_who", prompt = "Your Name", type = NoteFormQuestionType.SHORT_ANSWER.name, required = true),
+            NoteFormQuestion(id = "q_here", prompt = "Present today?", type = NoteFormQuestionType.YES_NO.name, required = true),
+            NoteFormQuestion(id = "q_date", prompt = "Check-In Date", type = NoteFormQuestionType.DATE_PICKER.name, required = true)
+        )
+    ),
+    NoteFormTemplateSpec(
+        id = "event_rsvp",
+        label = "Event RSVP",
+        emoji = "🎉",
+        title = "Event RSVP",
+        description = "Let us know if you're joining!",
+        folderName = "Event RSVPs",
+        colorKey = NoteColorPreset.PINK.name,
+        questions = listOf(
+            NoteFormQuestion(id = "q_going", prompt = "Are you attending?", type = NoteFormQuestionType.YES_NO.name, required = true),
+            NoteFormQuestion(id = "q_guests", prompt = "How many people (including you)?", type = NoteFormQuestionType.NUMBER_PICKER.name, minValue = 1, maxValue = 10, required = true),
+            NoteFormQuestion(id = "q_slot", prompt = "Preferred time slot", type = NoteFormQuestionType.MULTIPLE_CHOICE.name, options = listOf("Morning", "Afternoon", "Evening"), required = true),
+            NoteFormQuestion(id = "q_note", prompt = "Special requests or notes", type = NoteFormQuestionType.SHORT_ANSWER.name, required = false)
+        )
+    )
+)
 
 data class DefaultNoteCollectionSpec(
     val id: String,
@@ -424,7 +500,9 @@ data class NoteFormQuestion(
     val prompt: String = "",
     val type: String = NoteFormQuestionType.SHORT_ANSWER.name,
     val options: List<String> = emptyList(),
-    val required: Boolean = true
+    val required: Boolean = true,
+    val minValue: Int = 1,
+    val maxValue: Int = 100
 )
 
 @Keep
@@ -517,4 +595,41 @@ fun isSameCalendarDay(msA: Long, msB: Long): Boolean {
     val b = java.util.Calendar.getInstance().apply { timeInMillis = msB }
     return a.get(java.util.Calendar.YEAR) == b.get(java.util.Calendar.YEAR) &&
         a.get(java.util.Calendar.DAY_OF_YEAR) == b.get(java.util.Calendar.DAY_OF_YEAR)
+}
+
+const val TRASH_RETENTION_DAYS = 30
+const val TRASH_RETENTION_MS = TRASH_RETENTION_DAYS.toLong() * 24L * 60L * 60L * 1000L
+
+fun trashDaysRemaining(deletedAtMs: Long, nowMs: Long = System.currentTimeMillis()): Int {
+    if (deletedAtMs <= 0L) return TRASH_RETENTION_DAYS
+    val elapsed = (nowMs - deletedAtMs).coerceAtLeast(0L)
+    val remainingMs = (TRASH_RETENTION_MS - elapsed).coerceAtLeast(0L)
+    if (remainingMs == 0L) return 0
+    val dayMs = 24L * 60L * 60L * 1000L
+    return ((remainingMs + dayMs - 1L) / dayMs).toInt().coerceIn(0, TRASH_RETENTION_DAYS)
+}
+
+fun isTrashExpired(deletedAtMs: Long, nowMs: Long = System.currentTimeMillis()): Boolean =
+    deletedAtMs > 0L && (nowMs - deletedAtMs) >= TRASH_RETENTION_MS
+
+fun calculateAgeFromDateMs(birthMs: Long, nowMs: Long = System.currentTimeMillis()): Int {
+    if (birthMs <= 0L || birthMs > nowMs) return 0
+    val dob = java.util.Calendar.getInstance().apply { timeInMillis = birthMs }
+    val now = java.util.Calendar.getInstance().apply { timeInMillis = nowMs }
+    var age = now.get(java.util.Calendar.YEAR) - dob.get(java.util.Calendar.YEAR)
+    if (now.get(java.util.Calendar.DAY_OF_YEAR) < dob.get(java.util.Calendar.DAY_OF_YEAR)) {
+        age -= 1
+    }
+    return age.coerceAtLeast(0)
+}
+
+fun isBirthdayPrompt(prompt: String): Boolean {
+    val p = prompt.lowercase()
+    return p.contains("birthday") || p.contains("birth date") || p.contains("birthdate") ||
+        p.contains("bday") || p.contains("kaarawan") || p.contains("dob")
+}
+
+fun isAgePrompt(prompt: String): Boolean {
+    val p = prompt.lowercase()
+    return p.contains("age") || p.contains("edad") || p.contains("old are you")
 }

@@ -460,8 +460,10 @@ class PrivateNotesRepository(
         detail: String
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (note.id.isBlank()) return Result.failure(IllegalArgumentException("Note ID is missing. Please refresh and try again."))
         return try {
             val payload = updates.toMutableMap()
+            payload["ownerId"] = uid
             payload["updatedAtMs"] = System.currentTimeMillis()
             payload["updatedAt"] = FieldValue.serverTimestamp()
             notesCol(uid).document(note.id).set(payload, SetOptions.merge()).await()
@@ -477,6 +479,7 @@ class PrivateNotesRepository(
 
     suspend fun permanentlyDeleteNote(note: PrivateNote): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (note.id.isBlank()) return Result.failure(IllegalArgumentException("Note ID is missing."))
         return try {
             notesCol(uid).document(note.id).delete().await()
             logActivity(uid, note.id, displayTitleOrSnippet(note.title, note.body, "Note"), "DELETED", "Permanently deleted")
@@ -487,6 +490,20 @@ class PrivateNotesRepository(
             handleFirestoreError(e, OperationType.DELETE, "users/$uid/private_notes/${note.id}")
             Result.failure(e)
         }
+    }
+
+    suspend fun purgeExpiredTrashNotes(notes: List<PrivateNote>): Int {
+        val uid = auth.currentUser?.uid ?: return 0
+        val now = System.currentTimeMillis()
+        val expired = notes.filter { it.isDeleted && it.id.isNotBlank() && isTrashExpired(it.deletedAtMs, now) }
+        var removed = 0
+        expired.forEach { note ->
+            runCatching {
+                notesCol(uid).document(note.id).delete().await()
+                removed += 1
+            }
+        }
+        return removed
     }
 
     suspend fun createCollection(name: String, emoji: String, colorKey: String): Result<String> {
@@ -513,9 +530,72 @@ class PrivateNotesRepository(
         }
     }
 
+    suspend fun renameCollection(
+        colId: String,
+        newName: String,
+        newEmoji: String,
+        newColorKey: String
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val clean = newName.trim().take(48)
+        if (colId.isBlank()) return Result.failure(IllegalArgumentException("Folder ID is missing."))
+        if (clean.length < 2) return Result.failure(IllegalArgumentException("Folder name must be at least 2 characters."))
+        return try {
+            collectionsCol(uid).document(colId).set(
+                mapOf(
+                    "ownerId" to uid,
+                    "name" to clean,
+                    "emoji" to newEmoji.ifBlank { "📁" }.take(8),
+                    "colorKey" to NoteColorPreset.fromRaw(newColorKey).name
+                ),
+                SetOptions.merge()
+            ).await()
+            // Keep collectionName synced on all notes inside this folder
+            runCatching {
+                val snap = notesCol(uid).whereEqualTo("collectionId", colId).get().await()
+                val now = System.currentTimeMillis()
+                snap.documents.forEach { doc ->
+                    doc.reference.set(
+                        mapOf(
+                            "ownerId" to uid,
+                            "collectionName" to clean,
+                            "updatedAtMs" to now,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        ),
+                        SetOptions.merge()
+                    ).await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "users/$uid/note_collections/$colId")
+            Result.failure(e)
+        }
+    }
+
     suspend fun deleteCollection(colId: String): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (colId.isBlank()) return Result.failure(IllegalArgumentException("Folder ID is missing."))
         return try {
+            // Reassign notes in this folder back to My Thoughts so none become orphaned
+            runCatching {
+                val snap = notesCol(uid).whereEqualTo("collectionId", colId).get().await()
+                val now = System.currentTimeMillis()
+                snap.documents.forEach { doc ->
+                    doc.reference.set(
+                        mapOf(
+                            "ownerId" to uid,
+                            "collectionId" to "my_thoughts",
+                            "collectionName" to "My Thoughts",
+                            "updatedAtMs" to now,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        ),
+                        SetOptions.merge()
+                    ).await()
+                }
+            }
             collectionsCol(uid).document(colId).delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -591,6 +671,7 @@ class PrivateNotesRepository(
             if (note.id.isNotBlank()) {
                 notesCol(uid).document(note.id).set(
                     mapOf(
+                        "ownerId" to uid,
                         "privacy" to privacyMode,
                         "lastSharedAtMs" to nowMs,
                         "allowRecipientCopy" to allowCopy,
@@ -879,12 +960,16 @@ class PrivateNotesRepository(
         val formId = form.id.ifBlank { "nf_${UUID.randomUUID().toString().replace("-", "").take(14)}" }
         val nowMs = System.currentTimeMillis()
         val serializedQ = cleanQuestions.map { q ->
+            val safeMin = q.minValue.coerceIn(0, 999)
+            val safeMax = q.maxValue.coerceAtLeast(safeMin + 1).coerceAtMost(1000)
             mapOf(
                 "id" to q.id.ifBlank { "q_${UUID.randomUUID().toString().take(6)}" },
                 "prompt" to q.prompt.trim().take(240),
                 "type" to NoteFormQuestionType.fromRaw(q.type).name,
-                "options" to q.options.map { it.trim().take(100) }.filter { it.isNotBlank() }.take(10),
-                "required" to q.required
+                "options" to q.options.map { it.trim().take(100) }.filter { it.isNotBlank() }.take(12),
+                "required" to q.required,
+                "minValue" to safeMin,
+                "maxValue" to safeMax
             )
         }
         return try {

@@ -203,14 +203,18 @@ fun PrivateNotesDashboardScreen(
 
     val allNotes = (notesState as? UiState.Success)?.data.orEmpty()
     LaunchedEffect(allNotes.size) {
-        if (allNotes.isNotEmpty()) notesVm.checkDueReminders(context, allNotes)
+        if (allNotes.isNotEmpty()) {
+            notesVm.checkDueReminders(context, allNotes)
+            notesVm.purgeExpiredTrash(allNotes)
+        }
     }
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var searchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var aiMatchedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var selectedFolderId by remember { mutableStateOf("ALL") }
+    var openedFolderId by remember { mutableStateOf<String?>(null) }
+    var editorDefaultFolder by remember { mutableStateOf<Pair<String, String>?>(null) }
     var sharedSubTab by remember { mutableIntStateOf(0) }
     var selectedCalendarMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
@@ -222,8 +226,13 @@ fun PrivateNotesDashboardScreen(
     var feedTarget by remember { mutableStateOf<PrivateNote?>(null) }
     var storyTarget by remember { mutableStateOf<PrivateNote?>(null) }
     var readerShare by remember { mutableStateOf<SharedNote?>(null) }
+    var trashConfirmTarget by remember { mutableStateOf<PrivateNote?>(null) }
+    var trashPreviewTarget by remember { mutableStateOf<PrivateNote?>(null) }
     var permanentDeleteTarget by remember { mutableStateOf<PrivateNote?>(null) }
     var showNewFolderDialog by remember { mutableStateOf(false) }
+    var renameFolderTarget by remember { mutableStateOf<FolderBrowserItem?>(null) }
+    var deleteFolderTarget by remember { mutableStateOf<FolderBrowserItem?>(null) }
+    var addNotesToFolderTarget by remember { mutableStateOf<FolderBrowserItem?>(null) }
     var showLockSettingsDialog by remember { mutableStateOf(false) }
     var showNotifSettingsDialog by remember { mutableStateOf(false) }
 
@@ -267,6 +276,8 @@ fun PrivateNotesDashboardScreen(
             ownerId = notesVm.currentUserId,
             customCollections = customCollections,
             aiState = aiState,
+            defaultCollectionId = editorDefaultFolder?.first,
+            defaultCollectionName = editorDefaultFolder?.second,
             onRunAi = { action, title, body, mood, prompt ->
                 notesVm.runAiAssist(action, title, body, mood, prompt, allNotes)
             },
@@ -276,15 +287,18 @@ fun PrivateNotesDashboardScreen(
                 notesVm.saveNote(note, isNew) {
                     showEditor = false
                     editingNote = null
+                    editorDefaultFolder = null
                     notesVm.clearAiState()
                 }
             },
-            onBack = { showEditor = false; editingNote = null }
+            onBack = { showEditor = false; editingNote = null; editorDefaultFolder = null }
         )
         return
     }
 
-    BackHandler { onBack() }
+    BackHandler {
+        if (openedFolderId != null) openedFolderId = null else onBack()
+    }
 
     if (hasPinLock && !isUnlocked) {
         PrivateNotesLockGate(
@@ -296,19 +310,48 @@ fun PrivateNotesDashboardScreen(
         return
     }
 
-    val activeNotes = remember(allNotes, searchQuery, selectedFolderId, aiMatchedIds) {
+    val allActiveUnfiltered = remember(allNotes) {
+        allNotes.filter { !it.isArchived && !it.isDeleted }
+    }
+
+    val folderItems = remember(DEFAULT_NOTE_COLLECTIONS, customCollections, allActiveUnfiltered) {
+        val counts = allActiveUnfiltered.groupingBy { it.collectionId.ifBlank { "my_thoughts" } }.eachCount()
+        val customs = customCollections.map { col ->
+            FolderBrowserItem(
+                id = col.id,
+                name = col.name,
+                emoji = col.emoji.ifBlank { "📁" },
+                colorKey = col.colorKey,
+                isCustom = true,
+                noteCount = counts[col.id] ?: 0
+            )
+        }
+        val defaults = DEFAULT_NOTE_COLLECTIONS.map { spec ->
+            FolderBrowserItem(
+                id = spec.id,
+                name = spec.name,
+                emoji = spec.emoji,
+                colorKey = spec.colorKey,
+                isCustom = false,
+                noteCount = counts[spec.id] ?: 0
+            )
+        }
+        customs + defaults
+    }
+
+    val openedFolder = openedFolderId?.let { fid -> folderItems.firstOrNull { it.id == fid } }
+
+    val activeNotes = remember(allActiveUnfiltered, searchQuery, aiMatchedIds) {
         val q = searchQuery.trim().lowercase()
-        allNotes.filter { note ->
-            !note.isArchived && !note.isDeleted &&
-                (selectedFolderId == "ALL" || note.collectionId == selectedFolderId) &&
-                when {
-                    aiMatchedIds.isNotEmpty() -> note.id in aiMatchedIds
-                    q.isEmpty() -> true
-                    else -> note.title.lowercase().contains(q) ||
-                        note.body.lowercase().contains(q) ||
-                        note.collectionName.lowercase().contains(q) ||
-                        note.checklistItems.any { it.text.lowercase().contains(q) }
-                }
+        allActiveUnfiltered.filter { note ->
+            when {
+                aiMatchedIds.isNotEmpty() -> note.id in aiMatchedIds
+                q.isEmpty() -> true
+                else -> note.title.lowercase().contains(q) ||
+                    note.body.lowercase().contains(q) ||
+                    note.collectionName.lowercase().contains(q) ||
+                    note.checklistItems.any { it.text.lowercase().contains(q) }
+            }
         }.sortedWith(
             compareByDescending<PrivateNote> { it.isPinned }
                 .thenByDescending { it.updatedAtMs.takeIf { ts -> ts > 0L } ?: it.createdAtMs }
@@ -316,7 +359,9 @@ fun PrivateNotesDashboardScreen(
     }
 
     val archivedNotes = remember(allNotes) { allNotes.filter { it.isArchived && !it.isDeleted } }
-    val trashedNotes = remember(allNotes) { allNotes.filter { it.isDeleted } }
+    val trashedNotes = remember(allNotes) {
+        allNotes.filter { it.isDeleted }.sortedByDescending { it.deletedAtMs }
+    }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -433,18 +478,58 @@ fun PrivateNotesDashboardScreen(
                 }
             }
 
-            when (selectedTab) {
-                0 -> WallAndFoldersTab(
-                    notesState = notesState,
-                    activeNotes = activeNotes,
-                    customCollections = customCollections,
-                    selectedFolderId = selectedFolderId,
-                    onSelectFolder = { selectedFolderId = it },
-                    onAddFolder = { showNewFolderDialog = true },
-                    onDeleteCustomFolder = notesVm::deleteCollection,
-                    onNoteClick = { detailNote = it },
-                    onCreateFirst = { editingNote = null; showEditor = true }
+            if (selectedTab == 0 && openedFolder == null && !searchOpen) {
+                PrivateNotesSummaryStrip(
+                    notesCount = allActiveUnfiltered.size,
+                    foldersCount = folderItems.size,
+                    formsCount = myForms.size,
+                    trashCount = trashedNotes.size,
+                    onTapNotes = { selectedTab = 0 },
+                    onTapForms = { selectedTab = 2 },
+                    onTapTrash = { selectedTab = 4 }
                 )
+            }
+
+            when (selectedTab) {
+                0 -> if (openedFolder != null) {
+                    val folderNotes = remember(allActiveUnfiltered, openedFolder.id) {
+                        allActiveUnfiltered
+                            .filter { it.collectionId.ifBlank { "my_thoughts" } == openedFolder.id }
+                            .sortedWith(
+                                compareByDescending<PrivateNote> { it.isPinned }
+                                    .thenByDescending { it.updatedAtMs.takeIf { ts -> ts > 0L } ?: it.createdAtMs }
+                            )
+                    }
+                    FullFolderDetailView(
+                        folder = openedFolder,
+                        folderNotes = folderNotes,
+                        onBack = { openedFolderId = null },
+                        onCreateNoteInFolder = {
+                            editingNote = null
+                            editorDefaultFolder = openedFolder.id to openedFolder.name
+                            showEditor = true
+                        },
+                        onAddExistingNotes = { addNotesToFolderTarget = openedFolder },
+                        onRenameFolder = { renameFolderTarget = openedFolder },
+                        onDeleteFolder = { deleteFolderTarget = openedFolder },
+                        onOpenNote = { detailNote = it }
+                    )
+                } else {
+                    WallAndFoldersTab(
+                        notesState = notesState,
+                        activeNotes = activeNotes,
+                        folderItems = folderItems,
+                        onOpenFolder = { openedFolderId = it.id },
+                        onAddFolder = { showNewFolderDialog = true },
+                        onRenameFolder = { renameFolderTarget = it },
+                        onNoteClick = { detailNote = it },
+                        onCreateFirst = {
+                            editingNote = null
+                            editorDefaultFolder = null
+                            showEditor = true
+                        }
+                    )
+                }
                 1 -> Column(modifier = Modifier.fillMaxSize()) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
@@ -514,13 +599,14 @@ fun PrivateNotesDashboardScreen(
                     onOpenNote = { detailNote = it },
                     onToggleChecklistItem = notesVm::toggleChecklistItem
                 )
-                4 -> ArchiveTrashTabContent(
+                4 -> ArchiveTrashSectionV2(
                     archived = archivedNotes,
                     trashed = trashedNotes,
                     onRestore = notesVm::restoreNote,
-                    onSoftDelete = notesVm::softDeleteNote,
-                    onRequestPermanentDelete = { permanentDeleteTarget = it },
-                    onOpenNote = { detailNote = it }
+                    onRequestSoftDelete = { trashConfirmTarget = it },
+                    onOpenArchivedNote = { detailNote = it },
+                    onOpenTrashedNote = { trashPreviewTarget = it },
+                    onRequestPermanentDelete = { permanentDeleteTarget = it }
                 )
             }
         }
@@ -532,7 +618,7 @@ fun PrivateNotesDashboardScreen(
             note = note,
             onDismiss = { detailNote = null },
             onToggleChecklistItem = { itemId -> notesVm.toggleChecklistItem(note, itemId) },
-            onEdit = { detailNote = null; editingNote = note; showEditor = true },
+            onEdit = { detailNote = null; editingNote = note; editorDefaultFolder = null; showEditor = true },
             onMoveToFolder = { moveFolderTarget = note },
             onTogglePin = { notesVm.togglePin(note) },
             onShare = { detailNote = null; shareTarget = note },
@@ -550,8 +636,8 @@ fun PrivateNotesDashboardScreen(
                 detailNote = null
             },
             onDelete = {
-                if (note.isDeleted) permanentDeleteTarget = note else notesVm.softDeleteNote(note)
                 detailNote = null
+                if (note.isDeleted) permanentDeleteTarget = note else trashConfirmTarget = note
             }
         )
     }
@@ -636,26 +722,12 @@ fun PrivateNotesDashboardScreen(
             initialForm = editingForm,
             onDismiss = { showFormBuilder = false; editingForm = null },
             onAskPrincessJoyDraft = { topic, onQuestions ->
-                notesVm.runAiAssist(NoteAiAction.DRAFT_FORM, topic, "", NoteMood.NONE, topic, allNotes)
-                notesVm.showBanner("Princess Joy AI is drafting questions...")
-                scope.launch {
-                    val helper = PrivateNotesAiHelper()
-                    helper.generateSuggestion(NoteAiAction.DRAFT_FORM, topic, "", NoteMood.NONE, topic, allNotes)
-                        .onSuccess { sug ->
-                            val parsed = sug.outputText.lines()
-                                .map { it.trim().replaceFirst(Regex("^\\d+[.)]\\s*"), "") }
-                                .filter { it.isNotBlank() }
-                                .take(6)
-                                .map { prompt ->
-                                    NoteFormQuestion(
-                                        id = "q_${UUID.randomUUID().toString().take(6)}",
-                                        prompt = prompt,
-                                        type = NoteFormQuestionType.SHORT_ANSWER.name
-                                    )
-                                }
-                            if (parsed.isNotEmpty()) onQuestions(parsed)
-                        }
-                        .onFailure { notesVm.showBanner(it.localizedMessage ?: "Princess Joy AI unavailable right now.") }
+                notesVm.generateFormQuestions(topic, allNotes) { res ->
+                    res.onSuccess { parsed ->
+                        if (parsed.isNotEmpty()) onQuestions(parsed)
+                    }.onFailure {
+                        notesVm.showBanner(it.localizedMessage ?: "Princess Joy AI unavailable right now.")
+                    }
                 }
             },
             onSave = { form, isNew ->
@@ -704,18 +776,91 @@ fun PrivateNotesDashboardScreen(
         )
     }
 
+    trashConfirmTarget?.let { note ->
+        MoveToTrashConfirmDialog(
+            note = note,
+            onDismiss = { trashConfirmTarget = null },
+            onConfirmMoveToTrash = {
+                notesVm.softDeleteNote(note)
+                trashConfirmTarget = null
+            }
+        )
+    }
+
+    trashPreviewTarget?.let { note ->
+        val liveTrashed = trashedNotes.firstOrNull { it.id == note.id } ?: note
+        TrashNotePreviewDialog(
+            note = liveTrashed,
+            onDismiss = { trashPreviewTarget = null },
+            onRecover = {
+                notesVm.restoreNote(liveTrashed)
+                trashPreviewTarget = null
+            },
+            onRequestDeleteForever = {
+                trashPreviewTarget = null
+                permanentDeleteTarget = liveTrashed
+            }
+        )
+    }
+
     permanentDeleteTarget?.let { note ->
         AlertDialog(
             onDismissRequest = { permanentDeleteTarget = null },
-            title = { Text("Delete Permanently?") },
-            text = { Text("Remove \"${displayTitleOrSnippet(note.title, note.body)}\" forever?") },
+            title = { Text("Erase Permanently?") },
+            text = { Text("Remove \"${displayTitleOrSnippet(note.title, note.body)}\" forever? This cannot be undone.") },
             confirmButton = {
                 Button(
                     onClick = { notesVm.permanentlyDeleteNote(note); permanentDeleteTarget = null },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                ) { Text("Delete Forever") }
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) { Text("Erase Forever") }
             },
-            dismissButton = { TextButton(onClick = { permanentDeleteTarget = null }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { permanentDeleteTarget = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") } }
+        )
+    }
+
+    renameFolderTarget?.let { folder ->
+        RenameNoteFolderDialog(
+            folder = folder,
+            onDismiss = { renameFolderTarget = null },
+            onSave = { newName, newEmoji, newColorKey ->
+                notesVm.renameCollection(folder.id, newName, newEmoji, newColorKey)
+                renameFolderTarget = null
+            }
+        )
+    }
+
+    deleteFolderTarget?.let { folder ->
+        AlertDialog(
+            onDismissRequest = { deleteFolderTarget = null },
+            title = { Text("Remove Folder \"${folder.name}\"?") },
+            text = { Text("Any notes inside this folder will be safely moved back to My Thoughts — nothing will be deleted.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        notesVm.deleteCollection(folder.id)
+                        if (openedFolderId == folder.id) openedFolderId = null
+                        deleteFolderTarget = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = RosePoetry),
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) { Text("Remove Folder") }
+            },
+            dismissButton = { TextButton(onClick = { deleteFolderTarget = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") } }
+        )
+    }
+
+    addNotesToFolderTarget?.let { folder ->
+        val candidates = allActiveUnfiltered.filter { it.collectionId.ifBlank { "my_thoughts" } != folder.id }
+        AddExistingNotesToFolderDialog(
+            folderName = folder.name,
+            candidateNotes = candidates,
+            onDismiss = { addNotesToFolderTarget = null },
+            onConfirmAdd = { chosen ->
+                notesVm.addNotesToFolder(chosen, folder.id, folder.name) {
+                    addNotesToFolderTarget = null
+                }
+            }
         )
     }
 
@@ -751,70 +896,53 @@ fun PrivateNotesDashboardScreen(
 private fun WallAndFoldersTab(
     notesState: UiState<List<PrivateNote>>,
     activeNotes: List<PrivateNote>,
-    customCollections: List<NoteCollection>,
-    selectedFolderId: String,
-    onSelectFolder: (String) -> Unit,
+    folderItems: List<FolderBrowserItem>,
+    onOpenFolder: (FolderBrowserItem) -> Unit,
     onAddFolder: () -> Unit,
-    onDeleteCustomFolder: (String) -> Unit,
+    onRenameFolder: (FolderBrowserItem) -> Unit,
     onNoteClick: (PrivateNote) -> Unit,
     onCreateFirst: () -> Unit
 ) {
-    Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            FilterChip(selected = selectedFolderId == "ALL", onClick = { onSelectFolder("ALL") }, label = { Text("All Wall") })
-            DEFAULT_NOTE_COLLECTIONS.forEach { spec ->
-                FilterChip(selected = selectedFolderId == spec.id, onClick = { onSelectFolder(spec.id) }, label = { Text("${spec.emoji} ${spec.name}") })
-            }
-            customCollections.forEach { col ->
-                FilterChip(
-                    selected = selectedFolderId == col.id,
-                    onClick = { onSelectFolder(col.id) },
-                    trailingIcon = if (selectedFolderId == col.id) {
-                        {
-                            Icon(
-                                Icons.Default.Close,
-                                contentDescription = "Delete folder",
-                                modifier = Modifier.size(16.dp).clickable { onDeleteCustomFolder(col.id); onSelectFolder("ALL") }
-                            )
-                        }
-                    } else null,
-                    label = { Text("📁 ${col.name}") }
-                )
-            }
-            OutlinedButton(onClick = onAddFolder, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp), modifier = Modifier.heightIn(min = 48.dp)) {
-                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp)); Text("Folder")
-            }
-        }
-        when (notesState) {
-            UiState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            is UiState.Error -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) { Text(notesState.message, color = MaterialTheme.colorScheme.error) }
-            is UiState.Success -> if (activeNotes.isEmpty()) {
-                EmptyNotebookPlaceholder(
-                    title = if (selectedFolderId == "ALL") "Your sticky wall is empty" else "No files in this folder",
-                    subtitle = "Tap + to pin a Sticky Note, Book, Notecard, To-Do List, Study Plan, or Princess Joy template.",
-                    actionLabel = "Create Note",
-                    onAction = onCreateFirst
-                )
-            } else {
-                val pinned = activeNotes.filter { it.isPinned }
-                val regular = activeNotes.filter { !it.isPinned }
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
-                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 92.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
+    when (notesState) {
+        UiState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        is UiState.Error -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) { Text(notesState.message, color = MaterialTheme.colorScheme.error) }
+        is UiState.Success -> {
+            val pinned = activeNotes.filter { it.isPinned }
+            val regular = activeNotes.filter { !it.isPinned }
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 92.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                item(span = { GridItemSpan(2) }) {
+                    FolderShelfSection(
+                        folders = folderItems,
+                        onOpenFolder = onOpenFolder,
+                        onNewFolder = onAddFolder,
+                        onRenameFolder = onRenameFolder
+                    )
+                }
+                if (activeNotes.isEmpty()) {
+                    item(span = { GridItemSpan(2) }) {
+                        EmptyNotebookPlaceholder(
+                            title = "Your sticky wall is ready!",
+                            subtitle = "Tap + to pin a Sticky Note, Book, Notecard, To-Do List, Study Plan, or Princess Joy template.",
+                            actionLabel = "Create First Note",
+                            onAction = onCreateFirst
+                        )
+                    }
+                } else {
                     if (pinned.isNotEmpty()) {
                         item(span = { GridItemSpan(2) }) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Icon(Icons.Default.PushPin, contentDescription = null, tint = LiteraryGold, modifier = Modifier.size(15.dp))
-                                Text("Pinned on Wall", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(top = 4.dp)
+                            ) {
+                                Icon(Icons.Default.PushPin, contentDescription = null, tint = LiteraryGold, modifier = Modifier.size(16.dp))
+                                Text("Pinned on Wall", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                             }
                         }
                         itemsIndexed(pinned, key = { _, n -> "pin_${n.id}" }) { idx, note ->
@@ -822,8 +950,13 @@ private fun WallAndFoldersTab(
                         }
                     }
                     if (regular.isNotEmpty()) {
-                        if (pinned.isNotEmpty()) item(span = { GridItemSpan(2) }) {
-                            Text("All Notes", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        item(span = { GridItemSpan(2) }) {
+                            Text(
+                                if (pinned.isNotEmpty()) "All Notes" else "Your Notes Wall",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
                         }
                         itemsIndexed(regular, key = { _, n -> n.id }) { idx, note ->
                             PrivateNoteGridCard(note = note, index = idx, onClick = { onNoteClick(note) })
@@ -871,13 +1004,25 @@ private fun FormsTabContent(
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Default.Folder, contentDescription = null, tint = ink)
+                        Text("📋", fontSize = 22.sp)
                         Column(modifier = Modifier.weight(1f)) {
                             Text(form.title, fontWeight = FontWeight.Bold, color = ink, style = MaterialTheme.typography.titleMedium)
                             Text(
-                                "📁 ${form.folderName} • ${form.responseCount} response(s) • ${if (form.acceptingResponses) "Open" else "Paused"}",
+                                "📂 ${form.folderName} • ${form.responseCount} response(s) • ${form.questions.size} question(s)",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = ink.copy(alpha = 0.72f)
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = (if (form.acceptingResponses) EmeraldSuccess else RosePoetry).copy(alpha = 0.18f)
+                        ) {
+                            Text(
+                                text = if (form.acceptingResponses) "Open" else "Paused",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (form.acceptingResponses) EmeraldSuccess else RosePoetry,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                         }
                     }
@@ -887,15 +1032,15 @@ private fun FormsTabContent(
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Button(onClick = { onOpenResponses(form) }, modifier = Modifier.heightIn(min = 48.dp)) {
                             Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp)); Text("Responses Folder")
+                            Spacer(Modifier.width(4.dp)); Text("Responses")
                         }
                         OutlinedButton(onClick = { onShareToGroup(form) }, modifier = Modifier.heightIn(min = 48.dp)) {
                             Icon(Icons.Default.Groups, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp)); Text("Share Group")
+                            Spacer(Modifier.width(4.dp)); Text("Send to Group")
                         }
-                        TextButton(onClick = { onAnswerForm(form) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Preview / Answer", color = ink) }
+                        TextButton(onClick = { onAnswerForm(form) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Try / Answer", color = ink) }
                         TextButton(onClick = { onEditForm(form) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Edit", color = ink) }
-                        TextButton(onClick = { onDeleteForm(form) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Delete", color = RosePoetry) }
+                        TextButton(onClick = { onDeleteForm(form) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Remove", color = RosePoetry) }
                     }
                 }
             }
@@ -952,50 +1097,6 @@ private fun CalendarNotesTab(
                             }
                         }
                     }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ArchiveTrashTabContent(
-    archived: List<PrivateNote>,
-    trashed: List<PrivateNote>,
-    onRestore: (PrivateNote) -> Unit,
-    onSoftDelete: (PrivateNote) -> Unit,
-    onRequestPermanentDelete: (PrivateNote) -> Unit,
-    onOpenNote: (PrivateNote) -> Unit
-) {
-    LazyColumn(contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize()) {
-        item { Text("Archived (${archived.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold) }
-        if (archived.isEmpty()) item { Text("No archived notes.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        items(archived, key = { "arch_${it.id}" }) { note ->
-            Surface(shape = RoundedCornerShape(12.dp), tonalElevation = 2.dp, modifier = Modifier.fillMaxWidth().clickable { onOpenNote(note) }) {
-                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(displayTitleOrSnippet(note.title, note.body), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(formatNoteDateTimeShort(note.createdAtMs), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    IconButton(onClick = { onRestore(note) }) { Icon(Icons.Default.RestoreFromTrash, contentDescription = "Restore") }
-                    IconButton(onClick = { onSoftDelete(note) }) { Icon(Icons.Default.Delete, contentDescription = "Move to Trash", tint = RosePoetry) }
-                }
-            }
-        }
-        item {
-            Spacer(Modifier.height(8.dp)); HorizontalDivider(); Spacer(Modifier.height(8.dp))
-            Text("Trash (${trashed.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-        }
-        if (trashed.isEmpty()) item { Text("Trash is empty.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        items(trashed, key = { "trash_${it.id}" }) { note ->
-            Surface(shape = RoundedCornerShape(12.dp), tonalElevation = 2.dp, modifier = Modifier.fillMaxWidth()) {
-                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(displayTitleOrSnippet(note.title, note.body), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("Deleted ${formatNoteDateOnly(note.deletedAtMs)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    IconButton(onClick = { onRestore(note) }) { Icon(Icons.Default.RestoreFromTrash, contentDescription = "Restore", tint = EmeraldSuccess) }
-                    IconButton(onClick = { onRequestPermanentDelete(note) }) { Icon(Icons.Default.DeleteForever, contentDescription = "Delete forever", tint = MaterialTheme.colorScheme.error) }
                 }
             }
         }
@@ -1135,9 +1236,10 @@ private fun PrivateNoteFullReaderDialog(
                             Icon(Icons.Default.Archive, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp)); Text(if (note.isArchived) "Restore" else "Archive")
                         }
-                        TextButton(onClick = onDelete, modifier = Modifier.heightIn(min = 48.dp)) {
+                        TextButton(onClick = onDelete, modifier = Modifier.heightIn(min = 48.dp).testTag("note_detail_trash_button")) {
                             Icon(Icons.Default.Delete, contentDescription = null, tint = RosePoetry, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp)); Text("Delete", color = RosePoetry)
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (note.isDeleted) "Erase Forever" else "Move to Trash", color = RosePoetry)
                         }
                     }
                 }

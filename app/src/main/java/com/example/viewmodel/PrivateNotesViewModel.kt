@@ -9,9 +9,13 @@ import com.example.data.NoteAiSuggestion
 import com.example.data.NoteChecklistItem
 import com.example.data.NoteCollection
 import com.example.data.NoteForm
+import com.example.data.NoteFormQuestion
+import com.example.data.NoteFormQuestionType
 import com.example.data.NoteFormResponse
 import com.example.data.NoteLockMode
 import com.example.data.NoteMood
+import com.example.data.isAgePrompt
+import com.example.data.isBirthdayPrompt
 import com.example.data.NoteNotificationPrefs
 import com.example.data.NotePrivacyLockStore
 import com.example.data.PrivateNote
@@ -292,6 +296,18 @@ class PrivateNotesViewModel(
         }
     }
 
+    fun addNotesToFolder(notes: List<PrivateNote>, folderId: String, folderName: String, onDone: () -> Unit = {}) {
+        if (notes.isEmpty()) return
+        viewModelScope.launch {
+            var moved = 0
+            notes.forEach { n ->
+                if (repo.moveNoteToFolder(n, folderId, folderName).isSuccess) moved += 1
+            }
+            _bannerMessage.value = if (moved > 0) "Added $moved note(s) to $folderName." else "Could not move selected notes."
+            onDone()
+        }
+    }
+
     fun toggleChecklistItem(note: PrivateNote, itemId: String) {
         viewModelScope.launch {
             repo.toggleChecklistItem(note, itemId)
@@ -310,24 +326,33 @@ class PrivateNotesViewModel(
     fun restoreNote(note: PrivateNote) {
         viewModelScope.launch {
             repo.restoreNote(note)
-                .onSuccess { _bannerMessage.value = "Note restored!" }
-                .onFailure { _bannerMessage.value = it.localizedMessage ?: "Failed to restore note." }
+                .onSuccess { _bannerMessage.value = "Recovered back to your notes!" }
+                .onFailure { _bannerMessage.value = it.localizedMessage ?: "Failed to recover note." }
         }
     }
 
     fun softDeleteNote(note: PrivateNote) {
         viewModelScope.launch {
             repo.softDeleteNote(note)
-                .onSuccess { _bannerMessage.value = "Moved to Trash." }
-                .onFailure { _bannerMessage.value = it.localizedMessage ?: "Failed to delete note." }
+                .onSuccess { _bannerMessage.value = "Moved to Trash. You have 30 days to recover it." }
+                .onFailure { _bannerMessage.value = it.localizedMessage ?: "Failed to move note to Trash." }
         }
     }
 
     fun permanentlyDeleteNote(note: PrivateNote) {
         viewModelScope.launch {
             repo.permanentlyDeleteNote(note)
-                .onSuccess { _bannerMessage.value = "Permanently deleted." }
-                .onFailure { _bannerMessage.value = it.localizedMessage ?: "Failed to delete note." }
+                .onSuccess { _bannerMessage.value = "Removed permanently." }
+                .onFailure { _bannerMessage.value = it.localizedMessage ?: "Failed to remove note." }
+        }
+    }
+
+    fun purgeExpiredTrash(notes: List<PrivateNote>) {
+        viewModelScope.launch {
+            val purged = repo.purgeExpiredTrashNotes(notes)
+            if (purged > 0) {
+                _bannerMessage.value = "Cleared $purged expired item(s) older than 30 days from Trash."
+            }
         }
     }
 
@@ -347,18 +372,29 @@ class PrivateNotesViewModel(
         viewModelScope.launch { repo.markPublishedStory(note) }
     }
 
-    fun createCollection(name: String, emoji: String, colorKey: String) {
+    fun createCollection(name: String, emoji: String, colorKey: String, onCreated: (String) -> Unit = {}) {
         viewModelScope.launch {
             repo.createCollection(name, emoji, colorKey)
-                .onSuccess { _bannerMessage.value = "Folder \"$name\" created." }
+                .onSuccess { id ->
+                    _bannerMessage.value = "Folder \"$name\" created."
+                    onCreated(id)
+                }
                 .onFailure { _bannerMessage.value = it.localizedMessage ?: "Could not create folder." }
+        }
+    }
+
+    fun renameCollection(colId: String, newName: String, newEmoji: String, newColorKey: String) {
+        viewModelScope.launch {
+            repo.renameCollection(colId, newName, newEmoji, newColorKey)
+                .onSuccess { _bannerMessage.value = "Folder renamed to \"$newName\"." }
+                .onFailure { _bannerMessage.value = it.localizedMessage ?: "Could not rename folder." }
         }
     }
 
     fun deleteCollection(colId: String) {
         viewModelScope.launch {
             repo.deleteCollection(colId)
-                .onSuccess { _bannerMessage.value = "Folder removed." }
+                .onSuccess { _bannerMessage.value = "Folder removed. Notes moved safely to My Thoughts." }
                 .onFailure { _bannerMessage.value = it.localizedMessage ?: "Could not remove folder." }
         }
     }
@@ -510,6 +546,39 @@ class PrivateNotesViewModel(
         viewModelScope.launch {
             repo.markFormResponseChecked(formId, respId, checked, ownerNote)
                 .onFailure { _bannerMessage.value = it.localizedMessage ?: "Could not update response." }
+        }
+    }
+
+    fun generateFormQuestions(
+        topic: String,
+        notesIndex: List<PrivateNote>,
+        onResult: (Result<List<NoteFormQuestion>>) -> Unit
+    ) {
+        _bannerMessage.value = "Princess Joy AI is drafting questions..."
+        viewModelScope.launch {
+            val res = aiHelper.generateSuggestion(NoteAiAction.DRAFT_FORM, topic, "", NoteMood.NONE, topic, notesIndex)
+            val mapped = res.map { sug ->
+                sug.outputText.lines()
+                    .map { it.trim().replaceFirst(Regex("^\\d+[.)]\\s*"), "") }
+                    .filter { it.isNotBlank() }
+                    .take(6)
+                    .map { prompt ->
+                        val type = when {
+                            isBirthdayPrompt(prompt) -> NoteFormQuestionType.DATE_PICKER
+                            isAgePrompt(prompt) -> NoteFormQuestionType.NUMBER_PICKER
+                            prompt.lowercase().contains("yes or no") || prompt.lowercase().startsWith("are you") || prompt.lowercase().startsWith("do you") -> NoteFormQuestionType.YES_NO
+                            else -> NoteFormQuestionType.SHORT_ANSWER
+                        }
+                        NoteFormQuestion(
+                            id = "q_${java.util.UUID.randomUUID().toString().take(6)}",
+                            prompt = prompt,
+                            type = type.name,
+                            minValue = if (isAgePrompt(prompt)) 10 else 1,
+                            maxValue = if (isAgePrompt(prompt)) 90 else 100
+                        )
+                    }
+            }
+            onResult(mapped)
         }
     }
 }
