@@ -14,6 +14,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
@@ -230,8 +231,7 @@ class SocialPlusRepository(
                     actor = actor,
                     type = NotificationType.STORY,
                     message = "${actor.displayName} sent $batchLabel to your story (Total: $latestCombinedSummary)",
-                    targetId = story.id,
-                    customId = "strx_${story.id}_$uid"
+                    targetId = story.id
                 )
             }
             Result.success(Unit)
@@ -479,16 +479,22 @@ class SocialPlusRepository(
 
     fun observeCollections(): Flow<List<PersonalCollection>> = flow {
         val uid = requireUserId()
+        val publicFlow = db.collection("collections")
+            .whereEqualTo("isPublic", true)
+            .snapshots()
+            .map { snap -> snap.toObjects(PersonalCollection::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+            .catch { emit(emptyList()) }
+        val mineFlow = db.collection("collections")
+            .whereEqualTo("ownerId", uid)
+            .snapshots()
+            .map { snap -> snap.toObjects(PersonalCollection::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+            .logAndRethrow(OperationType.LIST, "collections", uid)
         emitAll(
-            db.collection("collections")
-                .snapshots()
-                .map { snap ->
-                    snap.toObjects(PersonalCollection::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .filter { it.ownerId == uid || it.isPublic }
-                        .sortedByDescending { it.updatedAt?.seconds ?: 0L }
-                }
-                .flowOn(Dispatchers.Default)
-                .logAndRethrow(OperationType.LIST, "collections", uid)
+            combine(publicFlow, mineFlow) { pub, mine ->
+                (mine + pub)
+                    .distinctBy { it.id }
+                    .sortedByDescending { it.updatedAt?.seconds ?: 0L }
+            }.flowOn(Dispatchers.Default)
         )
     }
 
@@ -720,16 +726,27 @@ class SocialPlusRepository(
 
     fun observeCollabProjects(): Flow<List<CollabProject>> = flow {
         val uid = requireUserId()
+        val publishedFlow = db.collection("collab_projects")
+            .whereEqualTo("status", "PUBLISHED")
+            .snapshots()
+            .map { snap -> snap.toObjects(CollabProject::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+            .catch { emit(emptyList()) }
+        val ownedFlow = db.collection("collab_projects")
+            .whereEqualTo("ownerId", uid)
+            .snapshots()
+            .map { snap -> snap.toObjects(CollabProject::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+            .logAndRethrow(OperationType.LIST, "collab_projects", uid)
+        val collabFlow = db.collection("collab_projects")
+            .whereArrayContains("collaboratorIds", uid)
+            .snapshots()
+            .map { snap -> snap.toObjects(CollabProject::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+            .catch { emit(emptyList()) }
         emitAll(
-            db.collection("collab_projects")
-                .snapshots()
-                .map { snap ->
-                    snap.toObjects(CollabProject::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .filter { it.ownerId == uid || uid in it.collaboratorIds || it.status == "PUBLISHED" }
-                        .sortedByDescending { it.updatedAt?.seconds ?: 0L }
-                }
-                .flowOn(Dispatchers.Default)
-                .logAndRethrow(OperationType.LIST, "collab_projects", uid)
+            combine(publishedFlow, ownedFlow, collabFlow) { pub, owned, collab ->
+                (owned + collab + pub)
+                    .distinctBy { it.id }
+                    .sortedByDescending { it.updatedAt?.seconds ?: 0L }
+            }.flowOn(Dispatchers.Default)
         )
     }
 
@@ -1006,8 +1023,7 @@ class SocialPlusRepository(
                     actor = actor,
                     type = NotificationType.EVENT,
                     message = "Reminder saved for \"${event.title}\" (${event.dateLabel}).",
-                    targetId = event.id,
-                    customId = "ev_rsvp_${event.id}_$uid"
+                    targetId = event.id
                 )
             }
             Result.success(joined)

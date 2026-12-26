@@ -164,7 +164,9 @@ enum class NotificationType(val label: String) {
     EVENT("Event"),
     COLLAB("Collaboration"),
     VOICE("Voice"),
-    WEEKLY_AWARD("Weekly Award");
+    WEEKLY_AWARD("Weekly Award"),
+    NOTE_SHARE("Shared Note"),
+    NOTE_FORM("Note Form");
 
     companion object {
         fun fromRaw(raw: String): NotificationType =

@@ -508,44 +508,60 @@ class AngelrynViewModel(
             else litRepo.observeBookReviews(bookId)
         }.toSafeState(emptyList(), "reviews")
 
+    private val verifiedSelectedConv: Flow<Conversation?> =
+        combine(_selectedConversationId, conversationsState) { convId, state ->
+            val id = convId?.takeIf { it.isNotBlank() } ?: return@combine null
+            val list = (state as? UiState.Success)?.data ?: return@combine null
+            val conv = list.firstOrNull { it.id == id } ?: return@combine null
+            if (isAdmin || currentUserId in conv.participantIds) conv else null
+        }.distinctUntilChanged()
+
     val selectedMessages: StateFlow<List<DirectMessage>> =
-        _selectedConversationId.flatMapLatest { convId ->
-            if (convId.isNullOrBlank()) flowOf(emptyList())
-            else messengerRepo.observeMessages(convId)
-        }.toSafeState(emptyList(), "messages")
+        verifiedSelectedConv
+            .map { it?.id }
+            .distinctUntilChanged()
+            .flatMapLatest { convId ->
+                if (convId.isNullOrBlank()) flowOf(emptyList())
+                else messengerRepo.observeMessages(convId)
+            }.toSafeState(emptyList(), "messages")
+
+    private val verifiedSelectedGroupConvId: Flow<String?> =
+        verifiedSelectedConv
+            .map { conv -> conv?.takeIf { it.isGroup() }?.id }
+            .distinctUntilChanged()
 
     val selectedGroupPolls: StateFlow<List<GroupPoll>> =
-        _selectedConversationId.flatMapLatest { convId ->
+        verifiedSelectedGroupConvId.flatMapLatest { convId ->
             if (convId.isNullOrBlank()) flowOf(emptyList())
             else messengerRepo.observeGroupPolls(convId)
         }.toSafeState(emptyList(), "groupPolls")
 
     val selectedCollabPoems: StateFlow<List<CollaborativePoem>> =
-        _selectedConversationId.flatMapLatest { convId ->
+        verifiedSelectedGroupConvId.flatMapLatest { convId ->
             if (convId.isNullOrBlank()) flowOf(emptyList())
             else messengerRepo.observeCollaborativePoems(convId)
         }.toSafeState(emptyList(), "collabPoems")
 
     val selectedDailyQuestions: StateFlow<List<GroupDailyQuestion>> =
-        _selectedConversationId.flatMapLatest { convId ->
+        verifiedSelectedGroupConvId.flatMapLatest { convId ->
             if (convId.isNullOrBlank()) flowOf(emptyList())
             else messengerRepo.observeDailyQuestions(convId)
         }.toSafeState(emptyList(), "dailyQuestions")
 
     val selectedReadingRoomItems: StateFlow<List<GroupReadingItem>> =
-        _selectedConversationId.flatMapLatest { convId ->
+        verifiedSelectedGroupConvId.flatMapLatest { convId ->
             if (convId.isNullOrBlank()) flowOf(emptyList())
             else messengerRepo.observeReadingRoom(convId)
         }.toSafeState(emptyList(), "readingRoom")
 
     val selectedGroupEvents: StateFlow<List<GroupEvent>> =
-        _selectedConversationId.flatMapLatest { convId ->
+        verifiedSelectedGroupConvId.flatMapLatest { convId ->
             if (convId.isNullOrBlank()) flowOf(emptyList())
             else messengerRepo.observeGroupEvents(convId)
         }.toSafeState(emptyList(), "groupEvents")
 
     val selectedPoemRequests: StateFlow<List<PoemPermissionRequest>> =
-        _selectedConversationId.flatMapLatest { convId ->
+        verifiedSelectedGroupConvId.flatMapLatest { convId ->
             if (convId.isNullOrBlank()) flowOf(emptyList())
             else messengerRepo.observePoemPermissionRequests(convId)
         }.toSafeState(emptyList(), "poemRequests")
@@ -4165,7 +4181,7 @@ class AngelrynViewModel(
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     val recoveryInquiries: StateFlow<List<AccountRecoveryInquiry>> =
-        combine(myStaffRole, flowOf(isAdmin)) { staff, admin -> admin || staff != null }
+        combine(myStaffRole, flowOf(isAdmin)) { staff, admin -> admin || (staff?.active == true) }
             .flatMapLatest { allowed ->
                 if (allowed && staffRecoveryRepo != null) staffRecoveryRepo.observeAllInquiries()
                 else flowOf(emptyList())

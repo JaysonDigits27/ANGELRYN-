@@ -861,7 +861,6 @@ class SocialFeedRepository(
                     ).await()
                 }
                 if (post.authorId != uid) {
-                    val likeNotifId = "like_${post.id}_${uid}".take(128)
                     createNotificationInternal(
                         recipientId = post.authorId,
                         actorId = uid,
@@ -871,8 +870,7 @@ class SocialFeedRepository(
                         actorAvatarData = currentUser.avatarData,
                         type = NotificationType.LIKE,
                         message = "${currentUser.displayName} reacted ${reactionType.emoji} to \"${post.title.ifBlank { "your piece" }}\".",
-                        targetId = post.id,
-                        customId = likeNotifId
+                        targetId = post.id
                     )
                 }
             }
@@ -1271,7 +1269,6 @@ class SocialFeedRepository(
                         )
                     ).await()
                 }
-                val followNotifId = "follow_${uid}_${targetUser.userId}".take(128)
                 createNotificationInternal(
                     recipientId = targetUser.userId,
                     actorId = uid,
@@ -1281,8 +1278,7 @@ class SocialFeedRepository(
                     actorAvatarData = currentUser.avatarData,
                     type = NotificationType.FOLLOW,
                     message = "${currentUser.displayName} started following your poetry.",
-                    targetId = uid,
-                    customId = followNotifId
+                    targetId = uid
                 )
             }
             Result.success(Unit)
@@ -1808,7 +1804,7 @@ class SocialFeedRepository(
         }
         val path = "users/${recipient.userId}/notifications"
         return try {
-            val wishId = "bday_wish_${year}_${recipient.userId}_${uid}"
+            val wishId = "bday_wish_${year}_${UUID.randomUUID().toString().replace("-", "").take(12)}"
             val ref = db.collection("users").document(recipient.userId)
                 .collection("notifications").document(wishId)
             val body = message.trim().ifBlank {

@@ -372,7 +372,7 @@ class PrivateNotesRepository(
                 payload["createdAt"] = FieldValue.serverTimestamp()
             }
             // Use merge so edits never fail if a document was created offline or slightly earlier
-            notesCol(uid).document(noteId).set(payload, SetOptions.merge()).await()
+            notesCol(uid).document(noteId).set(payload.filterValues { it != null }, SetOptions.merge()).await()
             logActivity(
                 uid, noteId, displayName,
                 if (isNew) "CREATED" else "EDITED",
@@ -667,7 +667,7 @@ class PrivateNotesRepository(
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            sharedCol().document(shareId).set(payload).await()
+            sharedCol().document(shareId).set(payload.filterValues { it != null }).await()
             if (note.id.isNotBlank()) {
                 notesCol(uid).document(note.id).set(
                     mapOf(
@@ -688,7 +688,7 @@ class PrivateNotesRepository(
                 sendNoteNotification(
                     recipientId = friend.userId,
                     actor = owner,
-                    type = NotificationType.MESSAGE,
+                    type = NotificationType.NOTE_SHARE,
                     message = "shared a private note$perm: \"${label.take(60)}\"",
                     targetId = shareId
                 )
@@ -844,7 +844,7 @@ class PrivateNotesRepository(
                 sendNoteNotification(
                     recipientId = share.ownerId,
                     actor = viewer,
-                    type = NotificationType.STORY,
+                    type = NotificationType.NOTE_SHARE,
                     message = "opened your shared note \"${displayTitleOrSnippet(share.title, share.body, "Note").take(50)}\"",
                     targetId = share.id
                 )
@@ -871,7 +871,7 @@ class PrivateNotesRepository(
                 sendNoteNotification(
                     recipientId = share.ownerId,
                     actor = reactor,
-                    type = NotificationType.LIKE,
+                    type = NotificationType.NOTE_SHARE,
                     message = "reacted $emoji to your shared note \"${displayTitleOrSnippet(share.title, share.body, "Note").take(50)}\"",
                     targetId = share.id
                 )
@@ -906,7 +906,7 @@ class PrivateNotesRepository(
                 sendNoteNotification(
                     recipientId = share.ownerId,
                     actor = sender,
-                    type = NotificationType.REPLY,
+                    type = NotificationType.NOTE_SHARE,
                     message = "replied to your shared note: \"${clean.take(60)}\"",
                     targetId = share.id
                 )
@@ -1070,7 +1070,7 @@ class PrivateNotesRepository(
                 sendNoteNotification(
                     recipientId = form.ownerId,
                     actor = responder,
-                    type = NotificationType.MESSAGE,
+                    type = NotificationType.NOTE_FORM,
                     message = "answered your form \"${form.title.take(60)}\"",
                     targetId = form.id
                 )
@@ -1123,24 +1123,28 @@ class PrivateNotesRepository(
         message: String,
         targetId: String
     ) {
-        if (recipientId.isBlank() || recipientId == actor.userId) return
+        val actorUid = auth.currentUser?.uid ?: actor.userId
+        if (recipientId.isBlank() || actorUid.isBlank() || recipientId == actorUid) return
         runCatching {
             val notifId = "nt_${UUID.randomUUID().toString().replace("-", "").take(14)}"
-            db.collection("notifications").document(notifId).set(
-                mapOf(
-                    "recipientId" to recipientId,
-                    "actorId" to actor.userId,
-                    "actorName" to actor.displayName.ifBlank { "Poet" }.take(80),
-                    "actorUsername" to actor.username.take(40),
-                    "actorAvatarKey" to actor.avatarKey.ifBlank { "quill_navy" }.take(60),
-                    "type" to type.name,
-                    "message" to message.take(280),
-                    "targetId" to targetId.take(128),
-                    "readStatus" to false,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            db.collection("users").document(recipientId)
+                .collection("notifications").document(notifId)
+                .set(
+                    mapOf(
+                        "recipientId" to recipientId,
+                        "actorId" to actorUid,
+                        "actorName" to actor.displayName.ifBlank { "Poet" }.take(80),
+                        "actorUsername" to actor.username.take(40),
+                        "actorAvatarKey" to actor.avatarKey.ifBlank { "quill_navy" }.take(60),
+                        "type" to type.name,
+                        "message" to message.take(280),
+                        "targetId" to targetId.take(128),
+                        "secondaryTargetId" to "",
+                        "readStatus" to false,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
         }
     }
 

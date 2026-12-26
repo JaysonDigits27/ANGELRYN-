@@ -1454,18 +1454,29 @@ private fun AngelrynAppShell(
                                         }
                                         NotificationType.MESSAGE -> {
                                             val convId = notif.targetId
-                                            val existing = (conversationsState as? UiState.Success)?.data?.firstOrNull { it.id == convId }
-                                            val partnerId = notif.actorId
-                                            selectedConversation = existing ?: Conversation(
-                                                id = convId,
-                                                participantIds = listOf(vm.currentUserId, partnerId).filter { it.isNotBlank() }.sorted(),
-                                                participantNames = mapOf(
-                                                    vm.currentUserId to (currentUser?.displayName ?: "Me"),
-                                                    partnerId to notif.actorName.ifBlank { "Writer" }
-                                                )
-                                            )
-                                            vm.selectConversation(convId)
-                                            currentRoute = ROUTE_MESSAGES
+                                            if (convId.startsWith("sn_")) {
+                                                currentRoute = ROUTE_PRIVATE_NOTES
+                                            } else if (convId.startsWith("nf_")) {
+                                                pendingNoteFormId = convId
+                                                currentRoute = ROUTE_PRIVATE_NOTES
+                                            } else {
+                                                val existing = (conversationsState as? UiState.Success)?.data?.firstOrNull { it.id == convId }
+                                                if (existing != null) {
+                                                    selectedConversation = existing
+                                                    vm.selectConversation(convId)
+                                                } else {
+                                                    selectedConversation = null
+                                                    vm.selectConversation(null)
+                                                }
+                                                currentRoute = ROUTE_MESSAGES
+                                            }
+                                        }
+                                        NotificationType.NOTE_SHARE -> {
+                                            currentRoute = ROUTE_PRIVATE_NOTES
+                                        }
+                                        NotificationType.NOTE_FORM -> {
+                                            pendingNoteFormId = notif.targetId.takeIf { it.isNotBlank() }
+                                            currentRoute = ROUTE_PRIVATE_NOTES
                                         }
                                         NotificationType.ANONYMOUS_MESSAGE -> {
                                             highlightedNglMessageId = notif.targetId.takeIf { it.isNotBlank() }
@@ -1504,14 +1515,15 @@ private fun AngelrynAppShell(
                                         NotificationType.GROUP_EVENT,
                                         NotificationType.POEM_PERMISSION -> {
                                             val convId = notif.targetId
-                                            if (convId.isNotBlank()) {
-                                                val existing = (conversationsState as? UiState.Success)?.data?.firstOrNull { it.id == convId }
-                                                selectedConversation = existing ?: Conversation(
-                                                    id = convId,
-                                                    conversationType = "GROUP",
-                                                    groupName = "Group Circle"
-                                                )
+                                            val existing = if (convId.isNotBlank()) {
+                                                (conversationsState as? UiState.Success)?.data?.firstOrNull { it.id == convId }
+                                            } else null
+                                            if (existing != null) {
+                                                selectedConversation = existing
                                                 vm.selectConversation(convId)
+                                            } else {
+                                                selectedConversation = null
+                                                vm.selectConversation(null)
                                             }
                                             currentRoute = ROUTE_MESSAGES
                                         }

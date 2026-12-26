@@ -34,6 +34,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -117,12 +119,16 @@ class PrivateNotesViewModel(
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     val activeFormResponses: StateFlow<List<NoteFormResponse>> =
-        _selectedFormId.flatMapLatest { id ->
-            if (id.isNullOrBlank()) flowOf(emptyList()) else repo.observeFormResponses(id)
-        }.catch { e ->
-            if (e is CancellationException && e !is FirebaseFirestoreException) throw e
-            emit(emptyList())
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+        combine(_selectedFormId, myForms) { id, forms ->
+            id?.takeIf { formId -> forms.any { it.id == formId && it.ownerId == currentUserId } }
+        }
+            .distinctUntilChanged()
+            .flatMapLatest { id ->
+                if (id.isNullOrBlank()) flowOf(emptyList()) else repo.observeFormResponses(id)
+            }.catch { e ->
+                if (e is CancellationException && e !is FirebaseFirestoreException) throw e
+                emit(emptyList())
+            }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     val activityLogs: StateFlow<List<NoteActivityLog>> =
         repo.observeNoteActivity()
@@ -133,12 +139,16 @@ class PrivateNotesViewModel(
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     val selectedShareReplies: StateFlow<List<SharedNoteReply>> =
-        _selectedShareId.flatMapLatest { id ->
-            if (id.isNullOrBlank()) flowOf(emptyList()) else repo.observeSharedNoteReplies(id)
-        }.catch { e ->
-            if (e is CancellationException && e !is FirebaseFirestoreException) throw e
-            emit(emptyList())
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+        combine(_selectedShareId, sharedByMe, sharedWithMe) { id, byMe, withMe ->
+            id?.takeIf { sid -> byMe.any { it.id == sid } || withMe.any { it.id == sid } }
+        }
+            .distinctUntilChanged()
+            .flatMapLatest { id ->
+                if (id.isNullOrBlank()) flowOf(emptyList()) else repo.observeSharedNoteReplies(id)
+            }.catch { e ->
+                if (e is CancellationException && e !is FirebaseFirestoreException) throw e
+                emit(emptyList())
+            }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     fun loadLocalPrivacyState(context: Context) {
         val appCtx = context.applicationContext

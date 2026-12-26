@@ -108,6 +108,7 @@ class HelpSupportRepository(
     private suspend fun resolveFounderRecipientId(): String? {
         val byGold = runCatching {
             db.collection("users")
+                .whereEqualTo("publicAccount", true)
                 .whereEqualTo("verifiedBadgeTier", VerifiedBadgeTier.GOLD.name)
                 .limit(1)
                 .get()
@@ -120,6 +121,7 @@ class HelpSupportRepository(
 
         return runCatching {
             db.collection("users")
+                .whereEqualTo("publicAccount", true)
                 .whereEqualTo("username", FOUNDER_USERNAME)
                 .limit(1)
                 .get()

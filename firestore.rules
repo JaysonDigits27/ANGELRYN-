@@ -13,7 +13,7 @@ service cloud.firestore {
     }
 
     function isValidId(id) {
-      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
     function incoming() {
@@ -42,12 +42,17 @@ service cloud.firestore {
       return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is string);
     }
 
+    function convExists(convId) {
+      return exists(/databases/$(database)/documents/conversations/$(convId));
+    }
+
     function convData(convId) {
       return get(/databases/$(database)/documents/conversations/$(convId)).data;
     }
 
     function isPyramidHost(roomId) {
-      return get(/databases/$(database)/documents/pyramid_rooms/$(roomId)).data.hostId == request.auth.uid;
+      return pyramidRoomExists(roomId) &&
+             get(/databases/$(database)/documents/pyramid_rooms/$(roomId)).data.hostId == request.auth.uid;
     }
 
     function pyramidRoomExists(roomId) {
@@ -60,6 +65,7 @@ service cloud.firestore {
 
     function isConversationParticipant(convId) {
       return isSignedIn() &&
+             convExists(convId) &&
              request.auth.uid in convData(convId).participantIds;
     }
 
@@ -69,6 +75,10 @@ service cloud.firestore {
         request.auth.uid in convData.get('adminIds', []) ||
         request.auth.uid in convData.get('moderatorIds', [])
       );
+    }
+
+    function isConvGroupStaff(convId) {
+      return convExists(convId) && isGroupStaff(convData(convId));
     }
 
     function isGroupAdmin(convData) {
@@ -347,7 +357,8 @@ service cloud.firestore {
                'CHALLENGE', 'FRIEND_REQUEST', 'FRIEND_ACCEPT', 'MESSAGE',
                'ANONYMOUS_MESSAGE', 'VERIFICATION', 'GROUP_INVITE', 'GROUP_EVENT',
                'POEM_PERMISSION', 'ADMIN_NOTICE', 'HELP_SUPPORT', 'BIRTHDAY',
-               'STORY', 'COMMUNITY', 'EVENT', 'COLLAB', 'VOICE', 'WEEKLY_AWARD'
+               'STORY', 'COMMUNITY', 'EVENT', 'COLLAB', 'VOICE', 'WEEKLY_AWARD',
+               'NOTE_SHARE', 'NOTE_FORM'
              ] &&
              data.message is string && data.message.size() >= 1 && data.message.size() <= 300 &&
              data.targetId is string && data.targetId.size() <= 128 &&
@@ -951,12 +962,12 @@ service cloud.firestore {
     }
 
     function isEligibleForBlueBadge(uid) {
-      let userDoc = get(/databases/$(database)/documents/users/$(uid));
-      let userData = userDoc.data;
+      let userExists = exists(/databases/$(database)/documents/users/$(uid));
+      let userData = userExists ? get(/databases/$(database)/documents/users/$(uid)).data : {};
       let cfgExists = exists(/databases/$(database)/documents/payment_config/official);
       let cfg = cfgExists ? get(/databases/$(database)/documents/payment_config/official).data : {};
       return isAdmin() ||
-             (userDoc != null && (
+             (userExists && (
                userData.get('verifiedBadgeTier', 'NONE') != 'NONE' ||
                !cfg.get('blueBadgeRequireFounderUnlock', true) ||
                userData.get('blueBadgeEligible', false) == true ||
@@ -1251,6 +1262,7 @@ service cloud.firestore {
                          incoming().bookId == bookId &&
                          hasExactKeys(incoming(), ['bookId', 'authorId', 'chapterNumber', 'title', 'content', 'createdAt', 'updatedAt']) &&
                          isValidChapter(incoming()) &&
+                         exists(/databases/$(database)/documents/books/$(bookId)) &&
                          get(/databases/$(database)/documents/books/$(bookId)).data.authorId == request.auth.uid;
         allow update: if isSignedIn() && isValidId(chapterId) &&
                          isValidChapter(incoming()) &&
@@ -1386,7 +1398,11 @@ service cloud.firestore {
                        ) &&
                        isValidConversation(incoming());
       allow delete: if isAdmin() || (
-        isSignedIn() && existing().get('conversationType', 'DIRECT') == 'GROUP' && request.auth.uid == existing().get('createdBy', '')
+        isSignedIn() &&
+        existing().get('conversationType', 'DIRECT') == 'GROUP' && (
+          request.auth.uid == existing().get('createdBy', '') ||
+          (existing().participantIds.size() <= 1 && request.auth.uid in existing().participantIds)
+        )
       );
 
       match /messages/{messageId} {
@@ -1423,14 +1439,14 @@ service cloud.firestore {
                          );
         allow delete: if isSignedIn() && isValidId(messageId) && (
           existing().senderId == request.auth.uid ||
-          isGroupStaff(convData(conversationId)) ||
+          isConvGroupStaff(conversationId) ||
           isAdmin()
         );
       }
 
       match /polls/{pollId} {
-        allow get, list: if isSignedIn() && isValidId(conversationId) && (isConversationParticipant(conversationId) || isAdmin());
-        allow create: if isSignedIn() && isValidId(pollId) &&
+        allow get, list: if isConversationParticipant(conversationId) || isAdmin();
+        allow create: if isValidId(pollId) &&
                          isConversationParticipant(conversationId) &&
                          incoming().creatorId == request.auth.uid &&
                          incoming().conversationId == conversationId &&
@@ -1442,7 +1458,7 @@ service cloud.firestore {
                            'closed', 'votesByUser', 'createdAt', 'updatedAt'
                          ]) &&
                          isValidGroupPoll(incoming());
-        allow update: if isSignedIn() && isValidId(pollId) &&
+        allow update: if isValidId(pollId) &&
                          isConversationParticipant(conversationId) &&
                          isValidGroupPoll(incoming()) &&
                          incoming().conversationId == existing().conversationId &&
@@ -1459,25 +1475,25 @@ service cloud.firestore {
                             incoming().votesByUser.diff(existing().votesByUser).affectedKeys().hasOnly([request.auth.uid])) ||
                            // Poll creator or group staff closing poll
                            ((existing().creatorId == request.auth.uid ||
-                             isGroupStaff(convData(conversationId))) &&
+                             isConvGroupStaff(conversationId)) &&
                             incoming().votesByUser == existing().votesByUser &&
                             incoming().diff(existing()).affectedKeys().hasOnly(['closed', 'updatedAt']))
                          );
         allow delete: if isSignedIn() && isValidId(pollId) && (
           existing().creatorId == request.auth.uid ||
-          isGroupStaff(convData(conversationId)) ||
+          isConvGroupStaff(conversationId) ||
           isAdmin()
         );
       }
 
       match /collab_poems/{poemId} {
-        allow get, list: if isSignedIn() && isValidId(conversationId) && (isConversationParticipant(conversationId) || isAdmin());
-        allow create: if isSignedIn() && isValidId(poemId) &&
+        allow get, list: if isConversationParticipant(conversationId) || isAdmin();
+        allow create: if isValidId(poemId) &&
                          isConversationParticipant(conversationId) &&
                          incoming().conversationId == conversationId &&
                          incoming().creatorId == request.auth.uid &&
                          isValidCollaborativePoem(incoming());
-        allow update: if isSignedIn() && isValidId(poemId) &&
+        allow update: if isValidId(poemId) &&
                          isConversationParticipant(conversationId) &&
                          isValidCollaborativePoem(incoming()) &&
                          incoming().conversationId == existing().conversationId &&
@@ -1486,20 +1502,20 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly(['stanzas', 'completed', 'title', 'theme', 'updatedAt']);
         allow delete: if isSignedIn() && isValidId(poemId) && (
           existing().creatorId == request.auth.uid ||
-          isGroupStaff(convData(conversationId)) ||
+          isConvGroupStaff(conversationId) ||
           isAdmin()
         );
       }
 
       match /daily_questions/{questionId} {
-        allow get, list: if isSignedIn() && isValidId(conversationId) && (isConversationParticipant(conversationId) || isAdmin());
-        allow create: if isSignedIn() && isValidId(questionId) &&
+        allow get, list: if isConversationParticipant(conversationId) || isAdmin();
+        allow create: if isValidId(questionId) &&
                          isConversationParticipant(conversationId) &&
                          incoming().conversationId == conversationId &&
                          incoming().authorId == request.auth.uid &&
-                         isGroupStaff(convData(conversationId)) &&
+                         isConvGroupStaff(conversationId) &&
                          isValidDailyQuestion(incoming());
-        allow update: if isSignedIn() && isValidId(questionId) &&
+        allow update: if isValidId(questionId) &&
                          isConversationParticipant(conversationId) &&
                          isValidDailyQuestion(incoming()) &&
                          incoming().conversationId == existing().conversationId &&
@@ -1508,38 +1524,38 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly(['responses', 'updatedAt']);
         allow delete: if isSignedIn() && isValidId(questionId) && (
           existing().authorId == request.auth.uid ||
-          isGroupStaff(convData(conversationId)) ||
+          isConvGroupStaff(conversationId) ||
           isAdmin()
         );
       }
 
       match /reading_room/{itemId} {
-        allow get, list: if isSignedIn() && isValidId(conversationId) && (isConversationParticipant(conversationId) || isAdmin());
-        allow create: if isSignedIn() && isValidId(itemId) &&
+        allow get, list: if isConversationParticipant(conversationId) || isAdmin();
+        allow create: if isValidId(itemId) &&
                          isConversationParticipant(conversationId) &&
                          incoming().conversationId == conversationId &&
                          incoming().sharedById == request.auth.uid &&
                          isValidReadingItem(incoming());
-        allow update: if isSignedIn() && isValidId(itemId) &&
+        allow update: if isValidId(itemId) &&
                          isConversationParticipant(conversationId) &&
                          isValidReadingItem(incoming()) &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['currentReaderCount']);
         allow delete: if isSignedIn() && isValidId(itemId) && (
           existing().sharedById == request.auth.uid ||
-          isGroupStaff(convData(conversationId)) ||
+          isConvGroupStaff(conversationId) ||
           isAdmin()
         );
       }
 
       match /events/{eventId} {
-        allow get, list: if isSignedIn() && isValidId(conversationId) && (isConversationParticipant(conversationId) || isAdmin());
-        allow create: if isSignedIn() && isValidId(eventId) &&
+        allow get, list: if isConversationParticipant(conversationId) || isAdmin();
+        allow create: if isValidId(eventId) &&
                          isConversationParticipant(conversationId) &&
                          incoming().conversationId == conversationId &&
                          incoming().creatorId == request.auth.uid &&
-                         isGroupStaff(convData(conversationId)) &&
+                         isConvGroupStaff(conversationId) &&
                          isValidGroupEvent(incoming());
-        allow update: if isSignedIn() && isValidId(eventId) &&
+        allow update: if isValidId(eventId) &&
                          isConversationParticipant(conversationId) &&
                          isValidGroupEvent(incoming()) &&
                          incoming().conversationId == existing().conversationId &&
@@ -1548,20 +1564,20 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly(['attendeeIds', 'title', 'description', 'scheduledAtLabel', 'updatedAt']);
         allow delete: if isSignedIn() && isValidId(eventId) && (
           existing().creatorId == request.auth.uid ||
-          isGroupStaff(convData(conversationId)) ||
+          isConvGroupStaff(conversationId) ||
           isAdmin()
         );
       }
 
       match /poem_requests/{requestId} {
-        allow get, list: if isSignedIn() && isValidId(conversationId) && (isConversationParticipant(conversationId) || isAdmin());
-        allow create: if isSignedIn() && isValidId(requestId) &&
+        allow get, list: if isConversationParticipant(conversationId) || isAdmin();
+        allow create: if isValidId(requestId) &&
                          isConversationParticipant(conversationId) &&
                          incoming().conversationId == conversationId &&
                          incoming().requesterId == request.auth.uid &&
                          (incoming().status == 'PENDING' || (incoming().authorId == request.auth.uid && incoming().status == 'APPROVED')) &&
                          isValidPoemPermissionRequest(incoming());
-        allow update: if isSignedIn() && isValidId(requestId) &&
+        allow update: if isValidId(requestId) &&
                          isConversationParticipant(conversationId) &&
                          existing().authorId == request.auth.uid &&
                          existing().status == 'PENDING' &&
@@ -2044,6 +2060,7 @@ service cloud.firestore {
                             incoming().identityRevealed == existing().identityRevealed ||
                             (incoming().identityRevealed == true &&
                              existing().senderConsentedReveal == true &&
+                             exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
                              get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('anonymousRevealUnlocked', false) == true)
                           ) &&
                           incoming().diff(existing()).affectedKeys().hasOnly([
@@ -2833,18 +2850,26 @@ service cloud.firestore {
       return (!('title' in d) || (d.title is string && d.title.size() <= 160)) &&
              (!('body' in d) || (d.body is string && d.body.size() <= 50000));
     }
+    function sharedNoteExists(sid) {
+      return exists(/databases/$(database)/documents/shared_notes/$(sid));
+    }
     function sharedNoteData(sid) {
       return get(/databases/$(database)/documents/shared_notes/$(sid)).data;
     }
     function isNoteSharedMember(sid) {
-      return sharedNoteData(sid).ownerId == request.auth.uid ||
-             request.auth.uid in sharedNoteData(sid).recipientIds;
+      return sharedNoteExists(sid) && (
+        sharedNoteData(sid).ownerId == request.auth.uid ||
+        request.auth.uid in sharedNoteData(sid).recipientIds
+      );
+    }
+    function formExists(fid) {
+      return exists(/databases/$(database)/documents/note_forms/$(fid));
     }
     function formData(fid) {
       return get(/databases/$(database)/documents/note_forms/$(fid)).data;
     }
     function isFormOwner(fid) {
-      return formData(fid).ownerId == request.auth.uid;
+      return formExists(fid) && formData(fid).ownerId == request.auth.uid;
     }
     match /users/{userId}/private_notes/{noteId} {
       allow list: if isOwner(userId);
@@ -2888,13 +2913,13 @@ service cloud.firestore {
       );
       allow delete: if isSignedIn() && isValidId(shareId) && existing().ownerId == request.auth.uid;
       match /replies/{replyId} {
-        allow get, list: if isSignedIn() && isValidId(shareId) && isNoteSharedMember(shareId);
-        allow create: if isSignedIn() && isValidId(shareId) && isValidId(replyId) &&
+        allow get, list: if isSignedIn() && isNoteSharedMember(shareId);
+        allow create: if isSignedIn() && isValidId(replyId) &&
                          incoming().senderId == request.auth.uid && incoming().shareId == shareId &&
                          incoming().text is string && incoming().text.size() >= 1 && incoming().text.size() <= 500 &&
-                         sharedNoteData(shareId).revoked == false && isNoteSharedMember(shareId);
-        allow delete: if isSignedIn() && isValidId(shareId) && isValidId(replyId) &&
-                         (existing().senderId == request.auth.uid || sharedNoteData(shareId).ownerId == request.auth.uid);
+                         isNoteSharedMember(shareId) && sharedNoteData(shareId).revoked == false;
+        allow delete: if isSignedIn() && isValidId(replyId) &&
+                         (existing().senderId == request.auth.uid || (sharedNoteExists(shareId) && sharedNoteData(shareId).ownerId == request.auth.uid));
       }
     }
     match /note_forms/{formId} {
@@ -2908,16 +2933,14 @@ service cloud.firestore {
       );
       allow delete: if isSignedIn() && isValidId(formId) && existing().ownerId == request.auth.uid;
       match /responses/{respId} {
-        allow get: if isSignedIn() && isValidId(formId) &&
-                      (resource == null || existing().respondentId == request.auth.uid || isFormOwner(formId));
-        allow list: if isSignedIn() && isValidId(formId) && isFormOwner(formId);
-        allow create: if isSignedIn() && isValidId(formId) && isValidId(respId) &&
+        allow get: if isSignedIn() && (resource == null || existing().respondentId == request.auth.uid || isFormOwner(formId));
+        allow list: if isSignedIn() && isFormOwner(formId);
+        allow create: if isSignedIn() && isValidId(respId) &&
                          incoming().respondentId == request.auth.uid && incoming().formId == formId &&
-                         formData(formId).acceptingResponses == true;
-        allow update: if isSignedIn() && isValidId(formId) && isFormOwner(formId) &&
+                         formExists(formId) && formData(formId).acceptingResponses == true;
+        allow update: if isSignedIn() && isFormOwner(formId) &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['checked', 'ownerNote']);
-        allow delete: if isSignedIn() && isValidId(formId) &&
-                         (existing().respondentId == request.auth.uid || isFormOwner(formId));
+        allow delete: if isSignedIn() && (existing().respondentId == request.auth.uid || isFormOwner(formId));
       }
     }
   }

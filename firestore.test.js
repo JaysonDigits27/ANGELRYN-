@@ -10,6 +10,7 @@ let testEnv;
 const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
 const ALICE_UID = "alice_poet_1";
 const BOB_UID = "bob_writer_2";
+const CHARLIE_UID = "charlie_user_3";
 const ADMIN_UID = "jayson_founder_admin";
 
 const [emulatorHost, emulatorPortStr] = (process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085").split(":");
@@ -606,7 +607,7 @@ test("TikTok-style Reels: VIDEO and IMAGE reel posts succeed while invalid media
     })
   );
 
-  // Invalid legacy mediaType ('SPOKEN_WORD') or excessive duration (>3600) must fail
+  // Invalid legacy mediaType ('SPOKEN_WORD') or excessive duration (>86400) must fail
   await assertFails(
     aliceDb.collection("posts").doc("reel_bad_type").set({
       ...validPostPayload(ALICE_UID, "VIDEO"),
@@ -618,7 +619,7 @@ test("TikTok-style Reels: VIDEO and IMAGE reel posts succeed while invalid media
     aliceDb.collection("posts").doc("reel_bad_duration").set({
       ...validPostPayload(ALICE_UID, "VIDEO"),
       mediaType: "VIDEO",
-      videoDurationSec: 9999,
+      videoDurationSec: 99999,
     })
   );
 });
@@ -1011,8 +1012,8 @@ test("Paid ₱49 Verification Requests: duplicate guard, manual founder review, 
     })
   );
 
-  // Separate ₱49 Anonymous Identity Reveal remains accessible even when Blue Badge is locked
-  await assertSucceeds(
+  // Verification request creation is locked while payment system is disabled
+  await assertFails(
     aliceDb.collection("verification_requests").doc(`${ALICE_UID}_ANON_IDENTITY_REVEAL`).set({
       userId: ALICE_UID,
       username: "alice_ink",
@@ -1038,7 +1039,7 @@ test("Paid ₱49 Verification Requests: duplicate guard, manual founder review, 
     })
   );
 
-  // Non-deterministic ID (attempting duplicate request) still fails
+  // Non-deterministic ID & create remain blocked while payments are locked
   await assertFails(
     aliceDb.collection("verification_requests").doc("random_dup_id").set({
       userId: ALICE_UID,
@@ -1076,9 +1077,9 @@ test("Paid ₱49 Verification Requests: duplicate guard, manual founder review, 
     })
   );
 
-  // Valid Blue Badge request succeeds now that Founder unlocked Alice
-  await assertSucceeds(
-    aliceDb.collection("verification_requests").doc(`${ALICE_UID}_BLUE_BADGE`).set({
+  // Seed historical request so Founder review and read-isolation can be verified
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("verification_requests").doc(`${ALICE_UID}_BLUE_BADGE`).set({
       userId: ALICE_UID,
       username: "alice_ink",
       displayName: "Alice Rivera",
@@ -1092,10 +1093,11 @@ test("Paid ₱49 Verification Requests: duplicate guard, manual founder review, 
       reviewedBy: "",
       createdAt: now,
       updatedAt: now,
-    })
-  );
+    });
+  });
 
-  // User cannot overwrite a PENDING submission or read someone else's request
+  // Owner can read own request; non-owner cannot read; owner cannot tamper
+  await assertSucceeds(aliceDb.collection("verification_requests").doc(`${ALICE_UID}_BLUE_BADGE`).get());
   await assertFails(
     aliceDb.collection("verification_requests").doc(`${ALICE_UID}_BLUE_BADGE`).update({
       paymentMethod: "STAPAY",
@@ -1109,7 +1111,7 @@ test("Paid ₱49 Verification Requests: duplicate guard, manual founder review, 
   );
   await assertFails(bobDb.collection("verification_requests").doc(`${ALICE_UID}_BLUE_BADGE`).get());
 
-  // Founder rejects first, then Alice can resubmit, then Founder approves
+  // Founder rejects then approves historical verification request
   await assertSucceeds(
     founderDb.collection("verification_requests").doc(`${ALICE_UID}_BLUE_BADGE`).update({
       status: "REJECTED",
@@ -1117,17 +1119,6 @@ test("Paid ₱49 Verification Requests: duplicate guard, manual founder review, 
       reviewedBy: "founder_primary",
       reviewedAt: pastDate(900),
       updatedAt: pastDate(900),
-    })
-  );
-  await assertSucceeds(
-    aliceDb.collection("verification_requests").doc(`${ALICE_UID}_BLUE_BADGE`).update({
-      paymentMethod: "GCASH",
-      transactionReference: "GC999888777",
-      proofImageData: "base64receiptimage_clear_payload_12345",
-      status: "PENDING",
-      adminNote: "",
-      reviewedBy: "",
-      updatedAt: pastDate(800),
     })
   );
   await assertSucceeds(
@@ -1866,7 +1857,7 @@ test("Blue Check Badge Recognition Gate: Founder payment_config rules, auto-unlo
     })
   );
 
-  // Bob is featured/nominated by Founder -> automatically recognized & eligible for Blue Badge purchase
+  // Bob is featured/nominated by Founder, while new verification_requests creates remain locked
   await assertSucceeds(
     founderDb.collection("users").doc(BOB_UID).update({
       featured: true,
@@ -1874,7 +1865,7 @@ test("Blue Check Badge Recognition Gate: Founder payment_config rules, auto-unlo
       updatedAt: pastDate(1400),
     })
   );
-  await assertSucceeds(
+  await assertFails(
     bobDb.collection("verification_requests").doc(`${BOB_UID}_BLUE_BADGE`).set({
       userId: BOB_UID,
       username: "bob_ink",
@@ -1911,30 +1902,14 @@ test("Blue Check Badge Recognition Gate: Founder payment_config rules, auto-unlo
     })
   );
 
-  // When Founder disables the lock globally (blueBadgeRequireFounderUnlock: false), Alice can now submit
+  // Founder can toggle blueBadgeRequireFounderUnlock on payment_config while payments lock remains active
   await assertSucceeds(
     founderDb.collection("payment_config").doc("official").update({
       blueBadgeRequireFounderUnlock: false,
       updatedAt: pastDate(1000),
     })
   );
-  await assertSucceeds(
-    aliceDb.collection("verification_requests").doc(`${ALICE_UID}_BLUE_BADGE`).set({
-      userId: ALICE_UID,
-      username: "alice_ink",
-      displayName: "Alice Rivera",
-      featureType: "BLUE_BADGE",
-      amountPhp: 49,
-      paymentMethod: "GCASH",
-      transactionReference: "GC111222333",
-      proofImageData: "base64receiptimage_alice_open_12345",
-      status: "PENDING",
-      adminNote: "",
-      reviewedBy: "",
-      createdAt: now,
-      updatedAt: now,
-    })
-  );
+  await assertSucceeds(aliceDb.collection("payment_config").doc("official").get());
 });
 
 test("Private account security hashes are owner-only and /usernames enforces uniqueness", async () => {
@@ -2276,3 +2251,206 @@ test("Atomic new-user registration transaction (usernames + users + private/acco
 });
 
 
+
+test("Private Notes, Shared Notes, Note Forms, NOTE_SHARE/NOTE_FORM notifications, SocialPlus filtered queries, and Group last-member delete", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const now = pastDate(3000);
+
+  // 1. Private Notes & Folders owner isolation + soft/permanent delete
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("private_notes").doc("pn_1").set({
+      ownerId: ALICE_UID,
+      title: "Secret Poem",
+      body: "Silent moon over Manila",
+      isDeleted: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("private_notes").doc("pn_1").update({
+      isDeleted: true,
+      deletedAtMs: Date.now(),
+      updatedAt: pastDate(2000),
+    })
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("private_notes").doc("pn_1").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("private_notes").doc("pn_1").delete()
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("private_notes").doc("pn_1").delete()
+  );
+
+  // 2. Shared Note & Replies with non-existent share guard
+  await assertSucceeds(
+    aliceDb.collection("shared_notes").doc("sn_1").set({
+      originalNoteId: "pn_1",
+      ownerId: ALICE_UID,
+      recipientIds: [BOB_UID],
+      editorIds: [BOB_UID],
+      title: "Collab Note",
+      body: "Initial draft",
+      revoked: false,
+      reactions: {},
+      viewedBy: {},
+      viewerNames: {},
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("shared_notes").doc("sn_1").update({
+      title: "Updated Collab Note",
+      body: "Bob helped edit",
+      lastEditedById: BOB_UID,
+      lastEditedByName: "Bob Santos",
+      updatedAt: pastDate(1500),
+    })
+  );
+  await assertFails(
+    charlieDb.collection("shared_notes").doc("sn_1").collection("replies").get()
+  );
+  await assertFails(
+    bobDb.collection("shared_notes").doc("nonexistent_share").collection("replies").doc("r_bad").set({
+      shareId: "nonexistent_share",
+      senderId: BOB_UID,
+      text: "Hello",
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("shared_notes").doc("sn_1").collection("replies").doc("r_1").set({
+      shareId: "sn_1",
+      senderId: BOB_UID,
+      text: "Love this draft!",
+      createdAt: now,
+    })
+  );
+
+  // 3. Note Forms & Responses + NOTE_SHARE / NOTE_FORM notifications under users/{id}/notifications
+  await assertSucceeds(
+    aliceDb.collection("note_forms").doc("nf_1").set({
+      ownerId: ALICE_UID,
+      title: "Club Bio Form",
+      acceptingResponses: true,
+      responseCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("note_forms").doc("nf_1").collection("responses").doc("nr_1").set({
+      formId: "nf_1",
+      respondentId: BOB_UID,
+      respondentName: "Bob Santos",
+      answers: { q_1: "22" },
+      checked: false,
+      ownerNote: "",
+      createdAt: now,
+    })
+  );
+  await assertFails(
+    bobDb.collection("note_forms").doc("nf_1").collection("responses").get()
+  );
+  await assertSucceeds(
+    aliceDb.collection("note_forms").doc("nf_1").collection("responses").get()
+  );
+  await assertFails(
+    bobDb.collection("note_forms").doc("missing_form").collection("responses").doc("nr_bad").set({
+      formId: "missing_form",
+      respondentId: BOB_UID,
+      answers: {},
+      createdAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(BOB_UID).collection("notifications").doc("nt_share_1").set({
+      recipientId: BOB_UID,
+      actorId: ALICE_UID,
+      actorName: "Alice Rivera",
+      type: "NOTE_SHARE",
+      message: "shared a private note: \"Collab Note\"",
+      targetId: "sn_1",
+      secondaryTargetId: "",
+      readStatus: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("users").doc(ALICE_UID).collection("notifications").doc("nt_form_1").set({
+      recipientId: ALICE_UID,
+      actorId: BOB_UID,
+      actorName: "Bob Santos",
+      type: "NOTE_FORM",
+      message: "answered your form \"Club Bio Form\"",
+      targetId: "nf_1",
+      secondaryTargetId: "",
+      readStatus: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // 4. SocialPlus filtered queries for collections & collab_projects (unfiltered denied, filtered allowed)
+  await assertSucceeds(
+    aliceDb.collection("collections").doc("col_priv_1").set({
+      ownerId: ALICE_UID,
+      name: "My Private Drafts",
+      description: "",
+      isPublic: false,
+      postIds: [],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(bobDb.collection("collections").get());
+  await assertSucceeds(bobDb.collection("collections").where("isPublic", "==", true).get());
+  await assertSucceeds(aliceDb.collection("collections").where("ownerId", "==", ALICE_UID).get());
+
+  await assertSucceeds(
+    aliceDb.collection("collab_projects").doc("cp_draft_1").set({
+      ownerId: ALICE_UID,
+      title: "Secret Collab",
+      draftBody: "Line 1",
+      collaboratorIds: [ALICE_UID, CHARLIE_UID],
+      status: "DRAFT",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(bobDb.collection("collab_projects").get());
+  await assertSucceeds(bobDb.collection("collab_projects").where("status", "==", "PUBLISHED").get());
+  await assertSucceeds(charlieDb.collection("collab_projects").where("collaboratorIds", "array-contains", CHARLIE_UID).get());
+
+  // 5. Group conversation: last remaining non-creator member can leave/delete cleanly
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc("grp_last_1").set({
+      conversationType: "GROUP",
+      participantIds: [ALICE_UID, BOB_UID],
+      participantNames: { [ALICE_UID]: "Alice Rivera", [BOB_UID]: "Bob Santos" },
+      lastMessageText: "Circle ready",
+      lastSenderId: ALICE_UID,
+      blockedBy: [],
+      createdBy: ALICE_UID,
+      featuredGroup: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc("grp_last_1").update({
+      participantIds: [BOB_UID],
+      participantNames: { [BOB_UID]: "Bob Santos" },
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(charlieDb.collection("conversations").doc("grp_last_1").delete());
+  await assertSucceeds(bobDb.collection("conversations").doc("grp_last_1").delete());
+});

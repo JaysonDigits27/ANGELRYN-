@@ -67,7 +67,9 @@ fun NotificationType.category(): NotificationCategory = when (this) {
     NotificationType.VOICE,
     NotificationType.COLLAB -> NotificationCategory.SOCIAL
     NotificationType.MESSAGE,
-    NotificationType.ANONYMOUS_MESSAGE -> NotificationCategory.MESSAGES
+    NotificationType.ANONYMOUS_MESSAGE,
+    NotificationType.NOTE_SHARE,
+    NotificationType.NOTE_FORM -> NotificationCategory.MESSAGES
     NotificationType.BIRTHDAY -> NotificationCategory.BIRTHDAYS
     NotificationType.GROUP_INVITE,
     NotificationType.GROUP_EVENT,

@@ -579,7 +579,7 @@ class PyramidRepository(
                 }
                 postMessageInternal(roomId, host, "SYSTEM", seatNo?.toLong() ?: 0L, noteText)
                 runCatching {
-                    val notifId = "pyr_app_${roomId}_${request.userId}".take(128)
+                    val notifId = "pyr_app_${java.util.UUID.randomUUID().toString().replace("-", "").take(14)}"
                     db.collection("users").document(request.userId).collection("notifications").document(notifId).set(
                         mapOf(
                             "recipientId" to request.userId,
@@ -613,7 +613,7 @@ class PyramidRepository(
         friendId: String
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
-        val notifId = "pyr_inv_${room.id}_${friendId}".take(128)
+        val notifId = "pyr_inv_${java.util.UUID.randomUUID().toString().replace("-", "").take(14)}"
         return try {
             db.collection("users").document(friendId).collection("notifications").document(notifId).set(
                 mapOf(
