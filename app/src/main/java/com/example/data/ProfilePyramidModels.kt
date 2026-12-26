@@ -68,6 +68,62 @@ data class ProfilePyramidMessage(
 )
 
 /**
+ * Builds the deterministic list of Pyramid owner IDs whose messages belong in a user's
+ * Pyramid Connection feed (always starting with [primaryOwnerId], then [pinnedFriendIds],
+ * then remaining [friendIds] sorted for listener stability).
+ */
+fun buildConnectedPyramidOwnerIds(
+    primaryOwnerId: String,
+    pinnedFriendIds: List<String>,
+    friendIds: Collection<String>,
+    maxCount: Int = 25
+): List<String> {
+    val cleanPrimary = primaryOwnerId.trim()
+    val result = LinkedHashSet<String>()
+    if (cleanPrimary.isNotBlank()) result.add(cleanPrimary)
+    pinnedFriendIds.asSequence()
+        .map { it.trim() }
+        .filter { it.isNotBlank() && it != cleanPrimary }
+        .forEach { if (result.size < maxCount) result.add(it) }
+    friendIds.asSequence()
+        .map { it.trim() }
+        .filter { it.isNotBlank() && it != cleanPrimary }
+        .sorted()
+        .forEach { if (result.size < maxCount) result.add(it) }
+    return result.toList()
+}
+
+/**
+ * Merges messages across connected users' pyramids, deduplicating by (ownerId, id),
+ * sorting chronologically (oldest -> newest, pending local timestamps last), and capping at [limit].
+ */
+fun mergePyramidConnectionMessages(
+    perOwnerLists: List<List<ProfilePyramidMessage>>,
+    limit: Int = 120
+): List<ProfilePyramidMessage> {
+    if (perOwnerLists.isEmpty()) return emptyList()
+    val byKey = LinkedHashMap<String, ProfilePyramidMessage>()
+    perOwnerLists.forEach { list ->
+        list.forEach { msg ->
+            if (msg.text.isNotBlank() || msg.id.isNotBlank()) {
+                val key = "${msg.ownerId.trim()}:${msg.id.trim()}"
+                val prev = byKey[key]
+                if (prev == null || (prev.createdAt == null && msg.createdAt != null) || msg.seenBy.size > prev.seenBy.size) {
+                    byKey[key] = msg
+                }
+            }
+        }
+    }
+    return byKey.values
+        .sortedWith(
+            compareBy<ProfilePyramidMessage> { it.createdAt?.seconds ?: Long.MAX_VALUE }
+                .thenBy { it.createdAt?.nanoseconds ?: Int.MAX_VALUE }
+                .thenBy { it.id }
+        )
+        .takeLast(limit.coerceAtLeast(1))
+}
+
+/**
  * Dynamically builds pyramid triangle rows with NO hard friend cap:
  * 1 friend -> [1]
  * 2-3 friends -> [1, 2]

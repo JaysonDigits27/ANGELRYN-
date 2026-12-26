@@ -68,6 +68,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -269,6 +270,7 @@ private fun AppContent() {
                         merlitaImpostorRepo = com.example.data.MerlitaImpostorRepository(db, Firebase.auth),
                         staffRecoveryRepo = com.example.data.StaffAndRecoveryRepository(db, Firebase.auth),
                         wilmaSearchRepo = com.example.data.WilmaSearchAssistantRepository(),
+                        pyramidQuizRepo = com.example.data.PyramidQuizRepository(db, Firebase.auth),
                         notifPrefs = app.getSharedPreferences("angelryn_notif_prefs", android.content.Context.MODE_PRIVATE),
                         currentUserId = uid,
                         currentUserEmail = user.email.orEmpty(),
@@ -367,6 +369,7 @@ private fun AngelrynAppShell(
     var selectedBook by remember { mutableStateOf<Book?>(null) }
     var selectedConversation by remember { mutableStateOf<Conversation?>(null) }
     var pendingNoteFormId by remember { mutableStateOf<String?>(null) }
+    var deepLinkQuizTriggerNonce by remember { mutableIntStateOf(0) }
     var selectedLiveRoomId by remember { mutableStateOf<String?>(null) }
     var selectedPyramidRoomId by remember { mutableStateOf<String?>(null) }
 
@@ -1562,6 +1565,14 @@ private fun AngelrynAppShell(
                                         NotificationType.WEEKLY_AWARD -> {
                                             currentRoute = ROUTE_DISCOVER
                                         }
+                                        NotificationType.QUIZ_INVITE -> {
+                                            val rid = notif.targetId
+                                            if (rid.isNotBlank()) {
+                                                vm.openDeepLinkedQuizRoom(rid)
+                                                deepLinkQuizTriggerNonce++
+                                            }
+                                            currentRoute = ROUTE_PROFILE
+                                        }
                                     }
                                 }
                             )
@@ -1586,6 +1597,13 @@ private fun AngelrynAppShell(
                                     pendingNoteFormId = formId
                                     currentRoute = ROUTE_PRIVATE_NOTES
                                 },
+                                onOpenQuizRoom = { roomId ->
+                                    vm.openDeepLinkedQuizRoom(roomId)
+                                    deepLinkQuizTriggerNonce++
+                                    inspectWriterId = null
+                                    vm.selectWriter(null)
+                                    currentRoute = ROUTE_PROFILE
+                                },
                                 onReportTarget = { reportTarget = it }
                             )
 
@@ -1599,6 +1617,16 @@ private fun AngelrynAppShell(
                                 val myImpostorGames by vm.myImpostorGames.collectAsStateWithLifecycle()
                                 val myImpostorMessages by vm.myImpostorMessages.collectAsStateWithLifecycle()
                                 val selImpostorId by vm.selectedImpostorGameId.collectAsStateWithLifecycle()
+                                val quizRooms by vm.pyramidQuizRooms.collectAsStateWithLifecycle()
+                                val selQuizRoomId by vm.selectedQuizRoomId.collectAsStateWithLifecycle()
+                                val quizQuestions by vm.selectedQuizQuestions.collectAsStateWithLifecycle()
+                                val quizPlayers by vm.selectedQuizPlayers.collectAsStateWithLifecycle()
+                                val quizAiDrafts by vm.quizAiDraftQuestions.collectAsStateWithLifecycle()
+                                val isQuizBusy by vm.quizBusy.collectAsStateWithLifecycle()
+                                val quizErr by vm.quizError.collectAsStateWithLifecycle()
+                                val groupConversations = remember(conversationsState) {
+                                    (conversationsState as? UiState.Success)?.data?.filter { it.conversationType == "GROUP" }.orEmpty()
+                                }
                                 ProfileScreen(
                                     currentUser = currentUser,
                                     userPosts = myPosts,
@@ -1695,8 +1723,8 @@ private fun AngelrynAppShell(
                                     onMarkPyramidMessagesSeen = { msgs ->
                                         vm.markProfilePyramidMessagesSeen(vm.currentUserId, msgs)
                                     },
-                                    onDeletePyramidMessage = { msgId ->
-                                        vm.deleteProfilePyramidMessage(vm.currentUserId, msgId)
+                                    onDeletePyramidMessage = { msg ->
+                                        vm.deleteProfilePyramidMessage(vm.currentUserId, msg)
                                     },
                                     impostorGames = myImpostorGames,
                                     selectedImpostorGameId = selImpostorId,
@@ -1734,7 +1762,32 @@ private fun AngelrynAppShell(
                                     onSendImpostorMessage = { game, text ->
                                         vm.sendImpostorClueMessage(vm.currentUserId, game, text)
                                     },
-                                    onClearImpostorError = vm::clearImpostorError
+                                    onClearImpostorError = vm::clearImpostorError,
+                                    groupConversations = groupConversations,
+                                    quizRooms = quizRooms,
+                                    selectedQuizRoomId = selQuizRoomId,
+                                    quizQuestions = quizQuestions,
+                                    quizPlayers = quizPlayers,
+                                    quizAiDraftQuestions = quizAiDrafts,
+                                    isQuizBusy = isQuizBusy,
+                                    quizError = quizErr,
+                                    onSelectQuizRoom = vm::selectQuizRoom,
+                                    onOpenDeepLinkedQuizRoom = vm::openDeepLinkedQuizRoom,
+                                    onGenerateAiQuizQuestions = vm::generateAiQuizQuestions,
+                                    onClearQuizDraftQuestions = vm::clearQuizDraftQuestions,
+                                    onLaunchQuizRoom = { nick, animal, title, topic, src, allF, picked, elim, sec, qs ->
+                                        vm.launchQuizRoom(vm.currentUserId, nick, animal, title, topic, src, allF, picked, elim, sec, qs)
+                                    },
+                                    onJoinOrUpdateQuizRacer = vm::joinOrUpdateQuizRacer,
+                                    onStartQuizRace = vm::startQuizRace,
+                                    onSubmitQuizAnswer = vm::submitQuizAnswer,
+                                    onAdvanceOrFinishQuiz = vm::advanceOrFinishQuiz,
+                                    onShareQuizToGroupChat = vm::shareQuizToGroupChat,
+                                    onShareQuizResultToFeed = vm::shareQuizResultToPublicFeed,
+                                    onDeleteQuizRoom = vm::deleteQuizRoom,
+                                    onQuizCopyFeedback = { msg -> vm.showBanner(msg) },
+                                    onClearQuizError = vm::clearQuizError,
+                                    deepLinkQuizTriggerNonce = deepLinkQuizTriggerNonce
                                 )
                             }
 
@@ -2229,6 +2282,7 @@ private fun AngelrynAppShell(
             pyramidConfig = viewedPyramidConfig,
             pyramidMessages = viewedPyramidMessages,
             writersById = writersById,
+            friendIds = friendIds,
             onOpenFriendProfile = { uid ->
                 inspectWriterId = uid
                 vm.selectWriter(uid)
@@ -2257,8 +2311,8 @@ private fun AngelrynAppShell(
             onMarkPyramidMessagesSeen = { msgs ->
                 vm.markProfilePyramidMessagesSeen(writer.userId, msgs)
             },
-            onDeletePyramidMessage = { msgId ->
-                vm.deleteProfilePyramidMessage(writer.userId, msgId)
+            onDeletePyramidMessage = { msg ->
+                vm.deleteProfilePyramidMessage(writer.userId, msg)
             },
             impostorGames = viewedImpostorGames,
             selectedImpostorGameId = selImpostorId,
@@ -2297,6 +2351,34 @@ private fun AngelrynAppShell(
                 vm.sendImpostorClueMessage(writer.userId, game, text)
             },
             onClearImpostorError = vm::clearImpostorError,
+            currentUserDisplayName = currentUser?.displayName?.ifBlank { "Racer" } ?: "Racer",
+            groupConversations = remember(conversationsState) {
+                (conversationsState as? UiState.Success)?.data?.filter { it.conversationType == "GROUP" }.orEmpty()
+            },
+            quizRooms = vm.pyramidQuizRooms.collectAsStateWithLifecycle().value,
+            selectedQuizRoomId = vm.selectedQuizRoomId.collectAsStateWithLifecycle().value,
+            quizQuestions = vm.selectedQuizQuestions.collectAsStateWithLifecycle().value,
+            quizPlayers = vm.selectedQuizPlayers.collectAsStateWithLifecycle().value,
+            quizAiDraftQuestions = vm.quizAiDraftQuestions.collectAsStateWithLifecycle().value,
+            isQuizBusy = vm.quizBusy.collectAsStateWithLifecycle().value,
+            quizError = vm.quizError.collectAsStateWithLifecycle().value,
+            onSelectQuizRoom = vm::selectQuizRoom,
+            onOpenDeepLinkedQuizRoom = vm::openDeepLinkedQuizRoom,
+            onGenerateAiQuizQuestions = vm::generateAiQuizQuestions,
+            onClearQuizDraftQuestions = vm::clearQuizDraftQuestions,
+            onLaunchQuizRoom = { nick, animal, title, topic, src, allF, picked, elim, sec, qs ->
+                vm.launchQuizRoom(writer.userId, nick, animal, title, topic, src, allF, picked, elim, sec, qs)
+            },
+            onJoinOrUpdateQuizRacer = vm::joinOrUpdateQuizRacer,
+            onStartQuizRace = vm::startQuizRace,
+            onSubmitQuizAnswer = vm::submitQuizAnswer,
+            onAdvanceOrFinishQuiz = vm::advanceOrFinishQuiz,
+            onShareQuizToGroupChat = vm::shareQuizToGroupChat,
+            onShareQuizResultToFeed = vm::shareQuizResultToPublicFeed,
+            onDeleteQuizRoom = vm::deleteQuizRoom,
+            onQuizCopyFeedback = { msg -> vm.showBanner(msg) },
+            onClearQuizError = vm::clearQuizError,
+            deepLinkQuizTriggerNonce = deepLinkQuizTriggerNonce,
             onBookmarkClick = vm::toggleBookmark,
             onSharePost = { post -> vm.sharePost(post.id) },
             onRepostPost = { post -> repostTarget = post },
@@ -2668,6 +2750,7 @@ private fun MessagesTabRoute(
     onAuthorClick: (String) -> Unit,
     onOpenPoemComposer: (title: String, body: String) -> Unit,
     onOpenNoteForm: (String) -> Unit = {},
+    onOpenQuizRoom: (String) -> Unit = {},
     onReportTarget: (ReportTarget) -> Unit
 ) {
     val conversationsState by vm.conversationsState.collectAsStateWithLifecycle()
@@ -2826,6 +2909,7 @@ private fun MessagesTabRoute(
             onOpenPoemComposer("Inspired by Circle", msgText)
         },
         onOpenNoteForm = onOpenNoteForm,
+        onOpenQuizRoom = onOpenQuizRoom,
         onReportUser = { userId ->
             onReportTarget(
                 ReportTarget(

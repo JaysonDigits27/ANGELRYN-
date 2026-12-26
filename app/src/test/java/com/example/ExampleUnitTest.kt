@@ -1501,5 +1501,202 @@ class ExampleUnitTest {
     )
     assertEquals("animal_fox", liveKey)
     assertNull(liveData)
+
+    // Connected Pyramid owner list prioritizes primary owner, then pinned, then sorted friends without duplicates
+    val targetOwners = com.example.data.buildConnectedPyramidOwnerIds(
+      primaryOwnerId = "me",
+      pinnedFriendIds = listOf("me", "f2", "f2", " ", "f1"),
+      friendIds = setOf("f3", "f1", "me", "f4"),
+      maxCount = 4
+    )
+    assertEquals(listOf("me", "f2", "f1", "f3"), targetOwners)
+
+    // Cross-pyramid message merge deduplicates by (ownerId, id) and preserves chronological order across friends
+    val msgFromMe = oldMsg.copy(
+      id = "m_me",
+      ownerId = "me",
+      senderId = "me",
+      text = "Kumusta pyramid!",
+      createdAt = com.google.firebase.Timestamp(200L, 0)
+    )
+    val msgFromFriend = com.example.data.ProfilePyramidMessage(
+      id = "m_f1",
+      ownerId = "f1",
+      senderId = "f1",
+      senderName = "Maria",
+      text = "Okay naman dito sa pyramid!",
+      createdAt = com.google.firebase.Timestamp(100L, 0)
+    )
+    val msgFromFriendDupBetter = msgFromFriend.copy(seenBy = listOf("f1", "me"))
+    val msgPending = com.example.data.ProfilePyramidMessage(
+      id = "m_pending",
+      ownerId = "f2",
+      senderId = "f2",
+      senderName = "Jose",
+      text = "Just sent!",
+      createdAt = null
+    )
+    val merged = com.example.data.mergePyramidConnectionMessages(
+      listOf(
+        listOf(msgFromMe, msgFromFriend),
+        listOf(msgFromFriendDupBetter, msgPending)
+      )
+    )
+    assertEquals(listOf("m_f1", "m_me", "m_pending"), merged.map { it.id })
+    assertEquals(listOf("f1", "me"), merged.first().seenBy)
+  }
+
+  @Test
+  fun pyramidQuizRaceEngineAndBulkImport_workCleanly() {
+    // 1. AI cap strictly 1..50; Custom Admin allows 100+ up to 250
+    assertEquals(1, com.example.data.clampAiQuizQuestionCount(0))
+    assertEquals(50, com.example.data.clampAiQuizQuestionCount(50))
+    assertEquals(50, com.example.data.clampAiQuizQuestionCount(120))
+    assertEquals(1, com.example.data.clampCustomQuizQuestionCount(0))
+    assertEquals(100, com.example.data.clampCustomQuizQuestionCount(100))
+    assertEquals(150, com.example.data.clampCustomQuizQuestionCount(150))
+    assertEquals(250, com.example.data.clampCustomQuizQuestionCount(400))
+
+    // 2. Multiple choice A/B/C/D and Identification matching (case, spaces, punctuation, synonyms)
+    val mcQuestion = com.example.data.PyramidQuizQuestion(
+      id = "q1",
+      prompt = "Capital of the Philippines?",
+      type = com.example.data.QuizQuestionType.MULTIPLE_CHOICE.name,
+      options = listOf("Cebu", "Manila", "Davao", "Baguio"),
+      correctIndex = 1
+    )
+    assertTrue(com.example.data.isQuizAnswerCorrect(mcQuestion, chosenOptionIndex = 1))
+    assertFalse(com.example.data.isQuizAnswerCorrect(mcQuestion, chosenOptionIndex = 0))
+    assertFalse(com.example.data.isQuizAnswerCorrect(mcQuestion, chosenOptionIndex = 99))
+
+    val idQuestion = com.example.data.PyramidQuizQuestion(
+      id = "q2",
+      prompt = "Who wrote Noli Me Tangere?",
+      type = com.example.data.QuizQuestionType.IDENTIFICATION.name,
+      acceptedAnswer = "Jose Rizal | Dr. Jose Rizal"
+    )
+    assertTrue(com.example.data.isQuizAnswerCorrect(idQuestion, typedAnswer = "  jose   rizal! "))
+    assertTrue(com.example.data.isQuizAnswerCorrect(idQuestion, typedAnswer = "dr. jose rizal"))
+    assertFalse(com.example.data.isQuizAnswerCorrect(idQuestion, typedAnswer = "Andres Bonifacio"))
+
+    // 3. Kahoot points: 0 when wrong; faster + streak gives higher points
+    assertEquals(0L, com.example.data.computeKahootPoints(false, 15_000L, 20_000L, 3L))
+    val fastPoints = com.example.data.computeKahootPoints(true, 18_000L, 20_000L, 2L)
+    val slowPoints = com.example.data.computeKahootPoints(true, 2_000L, 20_000L, 0L)
+    assertTrue(fastPoints > slowPoints)
+    assertTrue(fastPoints >= 1000L)
+
+    // 4. Elimination preserves player's earned score on the ranking dashboard and orders accurately
+    val eliminatedHighScorer = com.example.data.PyramidQuizPlayer(
+      userId = "u1",
+      nickname = "QuickFox",
+      animalKey = com.example.data.QuizAnimal.FOX.key,
+      score = 2400L,
+      correctCount = 2L,
+      wrongCount = 1L,
+      eliminated = true,
+      answeredQuestionIndices = listOf(0L, 1L, 2L)
+    )
+    val activeLeader = com.example.data.PyramidQuizPlayer(
+      userId = "u2",
+      nickname = "CleverOwl",
+      animalKey = com.example.data.QuizAnimal.OWL.key,
+      score = 3100L,
+      correctCount = 3L,
+      wrongCount = 0L,
+      eliminated = false,
+      answeredQuestionIndices = listOf(0L, 1L, 2L)
+    )
+    val ranked = com.example.data.rankQuizPlayers(listOf(eliminatedHighScorer, activeLeader))
+    assertEquals(listOf("u2", "u1"), ranked.map { it.userId })
+    assertEquals(2400L, ranked[1].score)
+    assertTrue(ranked[1].eliminated)
+    val leaderProgress = com.example.data.computeRacerTrackProgress(activeLeader, questionCount = 5, topScore = 3100L)
+    val eliminatedProgress = com.example.data.computeRacerTrackProgress(eliminatedHighScorer, questionCount = 5, topScore = 3100L)
+    assertTrue(leaderProgress > eliminatedProgress)
+    assertTrue(eliminatedProgress in 0.06f..0.94f)
+
+    // 5. Group chat invite formatting and angelryn://pyramid-quiz/{id} deep-link parsing
+    val formattedMsg = com.example.data.formatQuizShareMessage(
+      roomId = "qrm_abc123",
+      title = "Science Battle",
+      topic = "Biology",
+      questionCount = 25
+    )
+    val parsedFromMarker = com.example.data.parseQuizShareMessage(formattedMsg)
+    assertNotNull(parsedFromMarker)
+    assertEquals("qrm_abc123", parsedFromMarker!!.roomId)
+    assertTrue(parsedFromMarker.titleLine.contains("Science Battle"))
+
+    val parsedFromRawLink = com.example.data.parseQuizShareMessage("Join now: angelryn://pyramid-quiz/room_987654")
+    assertNotNull(parsedFromRawLink)
+    assertEquals("room_987654", parsedFromRawLink!!.roomId)
+    assertNull(com.example.data.parseQuizShareMessage("Just a normal group message"))
+
+    // 6. Bulk Custom Admin parser supports importing 110 mixed A/B/C/D and Identification lines
+    val bulkText = buildString {
+      for (i in 1..60) {
+        appendLine("MC Question $i | OptA | OptB | OptC | OptD | B")
+      }
+      for (i in 61..110) {
+        appendLine("ID: Identification Question $i | Answer$i")
+      }
+    }
+    val imported = com.example.data.parseBulkCustomQuizLines(bulkText)
+    assertEquals(110, imported.size)
+    assertEquals(com.example.data.QuizQuestionType.MULTIPLE_CHOICE, imported[0].typeEnum())
+    assertEquals(1, imported[0].correctIndex)
+    assertEquals(com.example.data.QuizQuestionType.IDENTIFICATION, imported[60].typeEnum())
+    assertEquals("Answer61", imported[60].acceptedAnswer)
+
+    // 7. Public Feed summary podium formatting
+    val room = com.example.data.PyramidQuizRoom(
+      id = "qrm_abc123",
+      title = "Midterm Review Race",
+      topic = "World History",
+      questionCount = 5L,
+      eliminateOnWrong = true,
+      hostName = "Teacher Ana"
+    )
+    val (postTitle, postBody) = com.example.data.buildQuizFeedSummaryPost(room, ranked)
+    assertTrue(postTitle.contains("Midterm Review Race"))
+    assertTrue(postBody.contains("CleverOwl"))
+    assertTrue(postBody.contains("QuickFox"))
+    assertTrue(postBody.contains("(Eliminated)"))
+    assertTrue(postBody.contains("#PyramidQuiz"))
+  }
+
+  @Test
+  fun mediaPostFallbackAndVideoUriValidation_workCleanly() {
+    assertEquals(
+      "Sunset Spoken Word",
+      com.example.data.resolvePostBodyWithMediaFallback("", title = "Sunset Spoken Word", mediaType = "VIDEO")
+    )
+    assertEquals(
+      "Shared a spoken-word video reel on ANGELRYN.",
+      com.example.data.resolvePostBodyWithMediaFallback("   ", title = "", mediaType = "VIDEO")
+    )
+    assertEquals(
+      "Shared a photo reel on ANGELRYN.",
+      com.example.data.resolvePostBodyWithMediaFallback("", title = "", mediaType = "IMAGE")
+    )
+    assertEquals(
+      "Explicit verse body",
+      com.example.data.resolvePostBodyWithMediaFallback("  Explicit verse body ", title = "Title", mediaType = "VIDEO")
+    )
+    assertEquals("", com.example.data.resolvePostBodyWithMediaFallback("  ", title = "", mediaType = "NONE"))
+
+    assertEquals(1L, com.example.data.clampVideoDurationSec(0L, mediaType = "VIDEO", postTypeName = PostType.VIDEO.name))
+    assertEquals(125L, com.example.data.clampVideoDurationSec(125L, mediaType = "VIDEO", postTypeName = PostType.VIDEO.name))
+    assertEquals(86400L, com.example.data.clampVideoDurationSec(999999L, mediaType = "VIDEO", postTypeName = PostType.VIDEO.name))
+    assertEquals(45L, com.example.data.clampVideoDurationSec(0L, mediaType = "NONE", postTypeName = PostType.VIDEO.name))
+    assertEquals(0L, com.example.data.clampVideoDurationSec(0L, mediaType = "NONE", postTypeName = PostType.POEM.name))
+
+    assertTrue(com.example.data.isPlayableVideoUriFormat("https://cdn.angelryn.app/clip.mp4"))
+    assertTrue(com.example.data.isPlayableVideoUriFormat("file:///data/user/0/app/files/reels/reel_1.mp4"))
+    assertTrue(com.example.data.isPlayableVideoUriFormat("content://media/picker/0/123"))
+    assertFalse(com.example.data.isPlayableVideoUriFormat(null))
+    assertFalse(com.example.data.isPlayableVideoUriFormat("   "))
+    assertFalse(com.example.data.isPlayableVideoUriFormat("invalid://scheme"))
   }
 }

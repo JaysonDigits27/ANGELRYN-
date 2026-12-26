@@ -8,6 +8,9 @@ import com.google.firebase.firestore.Query
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.tasks.await
 
 class ProfilePyramidRepository(
@@ -58,11 +61,35 @@ class ProfilePyramidRepository(
                     doc.toObject(
                         ProfilePyramidMessage::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    )?.copy(id = doc.id)
+                    )?.copy(id = doc.id, ownerId = ownerId)
                 }.orEmpty()
                 trySend(list)
             }
         awaitClose { listener.remove() }
+    }
+
+    /**
+     * Observes the unified Pyramid Connection chat feed across [primaryOwnerId] and
+     * all connected friends in [connectedOwnerIds] so messages posted by connected users
+     * on their own Pyramids or on this Pyramid are all visible together.
+     */
+    fun observeConnectionMessages(
+        primaryOwnerId: String,
+        connectedOwnerIds: List<String> = emptyList()
+    ): Flow<List<ProfilePyramidMessage>> {
+        val targets = (listOf(primaryOwnerId) + connectedOwnerIds)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .take(25)
+        if (targets.isEmpty()) return flowOf(emptyList())
+        if (targets.size == 1) return observeMessages(targets.first())
+        val perOwnerFlows = targets.map { oid ->
+            observeMessages(oid).onStart { emit(emptyList()) }
+        }
+        return combine(perOwnerFlows) { lists ->
+            mergePyramidConnectionMessages(lists.toList())
+        }
     }
 
     suspend fun saveConfig(
@@ -131,25 +158,30 @@ class ProfilePyramidRepository(
         }
     }
 
-    suspend fun markMessagesSeen(ownerId: String, messages: List<ProfilePyramidMessage>): Result<Unit> {
+    suspend fun markMessagesSeen(fallbackOwnerId: String, messages: List<ProfilePyramidMessage>): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
-        if (ownerId.isBlank() || messages.isEmpty()) return Result.success(Unit)
+        if (messages.isEmpty()) return Result.success(Unit)
         val unseen = messages.filter {
             it.id.isNotBlank() && it.senderId != uid && uid !in it.seenBy
         }.takeLast(30)
         if (unseen.isEmpty()) return Result.success(Unit)
-        val col = pyramidDoc(ownerId).collection("messages")
         var lastError: Exception? = null
-        unseen.forEach { msg ->
-            runCatching {
-                col.document(msg.id).update("seenBy", FieldValue.arrayUnion(uid)).await()
-            }.onFailure { err ->
-                if (err is kotlinx.coroutines.CancellationException) throw err
-                lastError = err as? Exception
+        var lastTargetOwnerId = fallbackOwnerId
+        unseen.groupBy { it.ownerId.ifBlank { fallbackOwnerId } }.forEach { (targetOwnerId, groupMsgs) ->
+            if (targetOwnerId.isBlank()) return@forEach
+            lastTargetOwnerId = targetOwnerId
+            val col = pyramidDoc(targetOwnerId).collection("messages")
+            groupMsgs.forEach { msg ->
+                runCatching {
+                    col.document(msg.id).update("seenBy", FieldValue.arrayUnion(uid)).await()
+                }.onFailure { err ->
+                    if (err is kotlinx.coroutines.CancellationException) throw err
+                    lastError = err as? Exception
+                }
             }
         }
         return if (lastError != null) {
-            handleFirestoreError(lastError!!, OperationType.UPDATE, "profile_pyramids/$ownerId/messages")
+            handleFirestoreError(lastError!!, OperationType.UPDATE, "profile_pyramids/$lastTargetOwnerId/messages")
             Result.failure(lastError!!)
         } else {
             Result.success(Unit)
@@ -169,4 +201,7 @@ class ProfilePyramidRepository(
             Result.failure(e)
         }
     }
+
+    suspend fun deleteMessage(fallbackOwnerId: String, message: ProfilePyramidMessage): Result<Unit> =
+        deleteMessage(message.ownerId.ifBlank { fallbackOwnerId }, message.id)
 }

@@ -243,15 +243,17 @@ class MessengerRepository(
         }
         return try {
             val snap = db.collection("conversations")
-                .whereEqualTo("conversationType", "GROUP")
                 .whereEqualTo("inviteCode", cleanCode)
-                .limit(1)
+                .limit(5)
                 .get()
                 .await()
-            val doc = snap.documents.firstOrNull()
+            val matched = snap.documents
+                .firstNotNullOfOrNull { doc ->
+                    val decoded = doc.toObject(Conversation::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    if (decoded != null && decoded.conversationType == "GROUP") doc to decoded else null
+                }
                 ?: return Result.failure(IllegalArgumentException("No group found for invite code \"$cleanCode\"."))
-            val conv = doc.toObject(Conversation::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                ?: return Result.failure(IllegalStateException("Could not decode group details."))
+            val (doc, conv) = matched
             if (uid !in conv.participantIds) {
                 val updatedIds = (conv.participantIds + uid).distinct().take(100)
                 val updatedNames = conv.participantNames.toMutableMap().apply {

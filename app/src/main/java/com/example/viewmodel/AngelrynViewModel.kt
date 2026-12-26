@@ -1,6 +1,7 @@
 package com.example.viewmodel
 
 import android.content.Context
+import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -20,6 +21,16 @@ import com.example.data.ProfilePyramidLayout
 import com.example.data.ProfilePyramidMessage
 import com.example.data.ProfilePyramidRepository
 import com.example.data.ProfilePyramidTheme
+import com.example.data.PyramidQuizPlayer
+import com.example.data.PyramidQuizQuestion
+import com.example.data.PyramidQuizRepository
+import com.example.data.PyramidQuizRoom
+import com.example.data.QuizAnimal
+import com.example.data.QuizGenerationFormat
+import com.example.data.QuizSourceType
+import com.example.data.buildConnectedPyramidOwnerIds
+import com.example.data.buildQuizFeedSummaryPost
+import com.example.data.formatQuizShareMessage
 import com.example.data.ShadowCyberRepository
 import com.example.data.StaffAndRecoveryRepository
 import com.example.data.WilmaSearchAssistantRepository
@@ -200,6 +211,7 @@ class AngelrynViewModel(
     private val merlitaImpostorRepo: MerlitaImpostorRepository? = null,
     private val staffRecoveryRepo: StaffAndRecoveryRepository? = null,
     private val wilmaSearchRepo: WilmaSearchAssistantRepository? = null,
+    private val pyramidQuizRepo: PyramidQuizRepository? = null,
     private val notifPrefs: android.content.SharedPreferences? = null,
     val currentUserId: String,
     val currentUserEmail: String,
@@ -3761,7 +3773,22 @@ class AngelrynViewModel(
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), ProfilePyramidConfig(ownerId = currentUserId))
 
     val myProfilePyramidMessages: StateFlow<List<ProfilePyramidMessage>> =
-        (profilePyramidRepo?.observeMessages(currentUserId) ?: flowOf(emptyList()))
+        combine(myProfilePyramidConfig, friendIds) { cfg, friends ->
+            buildConnectedPyramidOwnerIds(
+                primaryOwnerId = currentUserId,
+                pinnedFriendIds = cfg.pinnedFriendIds,
+                friendIds = friends,
+                maxCount = 25
+            )
+        }
+            .distinctUntilChanged()
+            .flatMapLatest { targetOwnerIds ->
+                if (targetOwnerIds.isEmpty() || profilePyramidRepo == null) flowOf(emptyList())
+                else profilePyramidRepo.observeConnectionMessages(
+                    primaryOwnerId = currentUserId,
+                    connectedOwnerIds = targetOwnerIds.drop(1)
+                )
+            }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     private val _viewedPyramidOwnerId = MutableStateFlow<String?>(null)
@@ -3773,10 +3800,34 @@ class AngelrynViewModel(
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), ProfilePyramidConfig())
 
     val viewedProfilePyramidMessages: StateFlow<List<ProfilePyramidMessage>> =
-        _viewedPyramidOwnerId.flatMapLatest { oid ->
-            if (oid.isNullOrBlank() || profilePyramidRepo == null) flowOf(emptyList())
-            else profilePyramidRepo.observeMessages(oid)
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+        combine(_viewedPyramidOwnerId, viewedProfilePyramidConfig, friendIds) { oid, cfg, myFriends ->
+            val targetOwner = oid?.trim().orEmpty()
+            if (targetOwner.isBlank()) {
+                emptyList()
+            } else {
+                val extraFriends = if (targetOwner in myFriends && currentUserId.isNotBlank()) {
+                    listOf(currentUserId)
+                } else {
+                    emptyList()
+                }
+                buildConnectedPyramidOwnerIds(
+                    primaryOwnerId = targetOwner,
+                    pinnedFriendIds = cfg.pinnedFriendIds,
+                    friendIds = extraFriends,
+                    maxCount = 20
+                )
+            }
+        }
+            .distinctUntilChanged()
+            .flatMapLatest { targetOwnerIds ->
+                val primary = targetOwnerIds.firstOrNull().orEmpty()
+                if (primary.isBlank() || profilePyramidRepo == null) flowOf(emptyList())
+                else profilePyramidRepo.observeConnectionMessages(
+                    primaryOwnerId = primary,
+                    connectedOwnerIds = targetOwnerIds.drop(1)
+                )
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     fun selectProfilePyramidOwner(ownerId: String?) {
         _viewedPyramidOwnerId.value = ownerId?.takeIf { it.isNotBlank() }
@@ -3813,9 +3864,17 @@ class AngelrynViewModel(
 
     fun markProfilePyramidMessagesSeen(ownerId: String, messages: List<ProfilePyramidMessage>) {
         val repo = profilePyramidRepo ?: return
-        if (ownerId.isBlank() || messages.isEmpty()) return
+        if (messages.isEmpty()) return
         viewModelScope.launch {
             repo.markMessagesSeen(ownerId, messages)
+        }
+    }
+
+    fun deleteProfilePyramidMessage(ownerId: String, message: ProfilePyramidMessage) {
+        val repo = profilePyramidRepo ?: return
+        viewModelScope.launch {
+            repo.deleteMessage(ownerId, message)
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not delete message." }
         }
     }
 
@@ -4130,6 +4189,236 @@ class AngelrynViewModel(
         viewModelScope.launch {
             repo.sendClueMessage(ownerId, game, me, text)
                 .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not send clue." }
+        }
+    }
+
+    // =========================================================================
+    // Pyramid 2D Kahoot Quiz Race (AI 50Q, File/Link->AI, Custom 100+, Ranking)
+    // =========================================================================
+    private val _deepLinkedQuizRoomId = MutableStateFlow<String?>(null)
+    private val _selectedQuizRoomId = MutableStateFlow<String?>(null)
+    val selectedQuizRoomId: StateFlow<String?> = _selectedQuizRoomId.asStateFlow()
+
+    private val _quizAiDraftQuestions = MutableStateFlow<List<PyramidQuizQuestion>>(emptyList())
+    val quizAiDraftQuestions: StateFlow<List<PyramidQuizQuestion>> = _quizAiDraftQuestions.asStateFlow()
+
+    private val _quizBusy = MutableStateFlow(false)
+    val quizBusy: StateFlow<Boolean> = _quizBusy.asStateFlow()
+
+    private val _quizError = MutableStateFlow<String?>(null)
+    val quizError: StateFlow<String?> = _quizError.asStateFlow()
+
+    val pyramidQuizRooms: StateFlow<List<PyramidQuizRoom>> =
+        _deepLinkedQuizRoomId.flatMapLatest { linkedId ->
+            pyramidQuizRepo?.observeAccessibleQuizRooms(currentUserId, linkedId) ?: flowOf(emptyList())
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val selectedQuizQuestions: StateFlow<List<PyramidQuizQuestion>> =
+        _selectedQuizRoomId.flatMapLatest { rid ->
+            if (rid.isNullOrBlank() || pyramidQuizRepo == null) flowOf(emptyList())
+            else pyramidQuizRepo.observeQuestionSet(rid)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val selectedQuizPlayers: StateFlow<List<PyramidQuizPlayer>> =
+        _selectedQuizRoomId.flatMapLatest { rid ->
+            if (rid.isNullOrBlank() || pyramidQuizRepo == null) flowOf(emptyList())
+            else pyramidQuizRepo.observePlayers(rid)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    fun clearQuizError() {
+        _quizError.value = null
+    }
+
+    fun clearQuizDraftQuestions() {
+        _quizAiDraftQuestions.value = emptyList()
+    }
+
+    fun selectQuizRoom(roomId: String?) {
+        _selectedQuizRoomId.value = roomId
+        _quizError.value = null
+    }
+
+    fun openDeepLinkedQuizRoom(roomId: String) {
+        val clean = roomId.trim()
+        if (clean.isBlank()) return
+        _deepLinkedQuizRoomId.value = clean
+        _selectedQuizRoomId.value = clean
+        _quizError.value = null
+    }
+
+    fun generateAiQuizQuestions(
+        topic: String,
+        count: Int,
+        format: QuizGenerationFormat,
+        sourceUrlOrNotes: String = "",
+        pickedUri: Uri? = null,
+        context: Context? = null
+    ) {
+        val repo = pyramidQuizRepo ?: return
+        viewModelScope.launch {
+            _quizBusy.value = true
+            _quizError.value = null
+            _actionBanner.value = "AI is generating quiz questions..."
+            repo.generateAiQuiz(topic, count, format, sourceUrlOrNotes, pickedUri, context)
+                .onSuccess { list ->
+                    _quizAiDraftQuestions.value = list
+                    _actionBanner.value = "AI built ${list.size} quiz questions!"
+                }
+                .onFailure {
+                    val msg = it.localizedMessage ?: "AI could not generate the quiz right now."
+                    _quizError.value = msg
+                    _actionBanner.value = msg
+                }
+            _quizBusy.value = false
+        }
+    }
+
+    fun launchQuizRoom(
+        ownerId: String,
+        hostNickname: String,
+        hostAnimal: QuizAnimal,
+        title: String,
+        topic: String,
+        sourceType: QuizSourceType,
+        inviteAllFriends: Boolean,
+        invitedFriends: List<UserProfile>,
+        eliminateOnWrong: Boolean,
+        secondsPerQuestion: Int,
+        questions: List<PyramidQuizQuestion>
+    ) {
+        val repo = pyramidQuizRepo ?: return
+        val me = activeUserOrFallback()
+        viewModelScope.launch {
+            _quizBusy.value = true
+            _quizError.value = null
+            repo.createQuizRoom(
+                ownerId = ownerId,
+                host = me,
+                hostNickname = hostNickname,
+                hostAnimal = hostAnimal,
+                title = title,
+                topic = topic,
+                sourceType = sourceType,
+                inviteAllFriends = inviteAllFriends,
+                invitedFriends = invitedFriends,
+                eliminateOnWrong = eliminateOnWrong,
+                secondsPerQuestion = secondsPerQuestion,
+                questions = questions
+            ).onSuccess { newId ->
+                _selectedQuizRoomId.value = newId
+                _quizAiDraftQuestions.value = emptyList()
+                _actionBanner.value = "2D Quiz Room launched! Friends invited & invite link ready."
+            }.onFailure {
+                val msg = it.localizedMessage ?: "Could not launch quiz room."
+                _quizError.value = msg
+                _actionBanner.value = msg
+            }
+            _quizBusy.value = false
+        }
+    }
+
+    fun joinOrUpdateQuizRacer(room: PyramidQuizRoom, nickname: String, animal: QuizAnimal) {
+        val repo = pyramidQuizRepo ?: return
+        val me = activeUserOrFallback()
+        viewModelScope.launch {
+            repo.joinOrUpdateRacer(room, me, nickname, animal)
+                .onSuccess { _actionBanner.value = "${animal.badgeEmoji} ${nickname.ifBlank { me.displayName }} is on the 2D track!" }
+                .onFailure {
+                    val msg = it.localizedMessage ?: "Could not join quiz race."
+                    _quizError.value = msg
+                    _actionBanner.value = msg
+                }
+        }
+    }
+
+    fun startQuizRace(room: PyramidQuizRoom) {
+        val repo = pyramidQuizRepo ?: return
+        viewModelScope.launch {
+            repo.startQuizRace(room)
+                .onSuccess { _actionBanner.value = "Quiz Race Started! Answer fast for bonus points!" }
+                .onFailure {
+                    val msg = it.localizedMessage ?: "Could not start race."
+                    _quizError.value = msg
+                    _actionBanner.value = msg
+                }
+        }
+    }
+
+    fun submitQuizAnswer(
+        room: PyramidQuizRoom,
+        player: PyramidQuizPlayer,
+        question: PyramidQuizQuestion,
+        chosenOptionIndex: Int?,
+        typedAnswer: String?
+    ) {
+        val repo = pyramidQuizRepo ?: return
+        viewModelScope.launch {
+            repo.submitPlayerAnswer(room, player, question, chosenOptionIndex, typedAnswer)
+                .onSuccess { correct ->
+                    _actionBanner.value = if (correct) "Correct answer! Your 2D racer surged ahead!"
+                    else if (room.eliminateOnWrong) "Wrong answer — Eliminated! Your score remains visible on the dashboard."
+                    else "Wrong answer! Get ready for the next question."
+                }
+                .onFailure {
+                    val msg = it.localizedMessage ?: "Could not submit answer."
+                    _quizError.value = msg
+                    _actionBanner.value = msg
+                }
+        }
+    }
+
+    fun advanceOrFinishQuiz(
+        room: PyramidQuizRoom,
+        rankedPlayers: List<PyramidQuizPlayer>,
+        forceFinish: Boolean = false
+    ) {
+        val repo = pyramidQuizRepo ?: return
+        viewModelScope.launch {
+            repo.advanceOrFinishQuiz(room, rankedPlayers, forceFinish)
+                .onFailure {
+                    val msg = it.localizedMessage ?: "Could not advance quiz."
+                    _quizError.value = msg
+                    _actionBanner.value = msg
+                }
+        }
+    }
+
+    fun shareQuizToGroupChat(conversation: Conversation, room: PyramidQuizRoom) {
+        val msgText = formatQuizShareMessage(
+            roomId = room.id,
+            title = room.title,
+            topic = room.topic,
+            questionCount = room.questionCount.toInt()
+        )
+        sendMessage(conversation = conversation, text = msgText)
+        _actionBanner.value = "Quiz link shared to \"${conversation.groupName.ifBlank { "Chat" }}\"!"
+    }
+
+    fun shareQuizResultToPublicFeed(room: PyramidQuizRoom, rankedPlayers: List<PyramidQuizPlayer>) {
+        val (postTitle, postBody) = buildQuizFeedSummaryPost(room, rankedPlayers)
+        createPost(
+            postType = PostType.THOUGHT,
+            category = "General Knowledge",
+            title = postTitle,
+            body = postBody,
+            hashtags = listOf("#PyramidQuiz", "#ANGELRYN", "#QuizRace"),
+            visibility = "PUBLIC"
+        )
+        viewModelScope.launch {
+            pyramidQuizRepo?.markFeedShared(room.id)
+        }
+        _actionBanner.value = "Quiz results shared publicly to News Feed!"
+    }
+
+    fun deleteQuizRoom(room: PyramidQuizRoom) {
+        val repo = pyramidQuizRepo ?: return
+        viewModelScope.launch {
+            repo.deleteQuizRoom(room.id)
+                .onSuccess {
+                    if (_selectedQuizRoomId.value == room.id) _selectedQuizRoomId.value = null
+                    _actionBanner.value = "Quiz room deleted."
+                }
+                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not delete quiz room." }
         }
     }
 

@@ -76,7 +76,8 @@ fun NotificationType.category(): NotificationCategory = when (this) {
     NotificationType.POEM_PERMISSION,
     NotificationType.COMMUNITY -> NotificationCategory.COMMUNITIES
     NotificationType.CHALLENGE,
-    NotificationType.WEEKLY_AWARD -> NotificationCategory.CHALLENGES
+    NotificationType.WEEKLY_AWARD,
+    NotificationType.QUIZ_INVITE -> NotificationCategory.CHALLENGES
     NotificationType.EVENT -> NotificationCategory.EVENTS
     NotificationType.VERIFICATION,
     NotificationType.ADMIN_NOTICE,

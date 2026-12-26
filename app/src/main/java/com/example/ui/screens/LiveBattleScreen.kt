@@ -577,18 +577,29 @@ private fun ActiveLiveStageView(
     }
 
     var tts by remember { mutableStateOf<TextToSpeech?>(null) }
+    var ttsInitialized by remember { mutableStateOf(false) }
+    var pendingSpeakTarget by remember { mutableStateOf<Triple<String, String, String>?>(null) }
     LaunchedEffect(Unit) {
         kotlinx.coroutines.delay(150L)
         var engine: TextToSpeech? = null
         engine = TextToSpeech(context.applicationContext) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 engine?.language = Locale.US
+                ttsInitialized = true
+                val pending = pendingSpeakTarget
+                if (pending != null) {
+                    pendingSpeakTarget = null
+                    speakingSide = pending.first
+                    engine?.speak(pending.second, TextToSpeech.QUEUE_FLUSH, null, pending.third)
+                }
             }
         }
         tts = engine
     }
     DisposableEffect(Unit) {
         onDispose {
+            pendingSpeakTarget = null
+            ttsInitialized = false
             tts?.stop()
             tts?.shutdown()
             tts = null
@@ -836,17 +847,31 @@ private fun ActiveLiveStageView(
                 onToggleSpeak = {
                     val verse = room.hostVerse.ifBlank { "${room.hostName} is performing live on ANGELRYN." }
                     if (speakingSide == "HOST") {
+                        pendingSpeakTarget = null
                         tts?.stop()
                         speakingSide = null
-                    } else {
-                        val activeTts = tts ?: TextToSpeech(context.applicationContext) { status ->
-                            if (status == TextToSpeech.SUCCESS) {
-                                tts?.language = Locale.US
-                                tts?.speak(verse, TextToSpeech.QUEUE_FLUSH, null, "live_host")
-                            }
-                        }.also { tts = it }
+                    } else if (tts != null && ttsInitialized) {
                         speakingSide = "HOST"
-                        activeTts.speak(verse, TextToSpeech.QUEUE_FLUSH, null, "live_host")
+                        tts?.speak(verse, TextToSpeech.QUEUE_FLUSH, null, "live_host")
+                    } else {
+                        pendingSpeakTarget = Triple("HOST", verse, "live_host")
+                        speakingSide = "HOST"
+                        if (tts == null) {
+                            var engine: TextToSpeech? = null
+                            engine = TextToSpeech(context.applicationContext) { status ->
+                                if (status == TextToSpeech.SUCCESS) {
+                                    engine?.language = Locale.US
+                                    ttsInitialized = true
+                                    val pending = pendingSpeakTarget
+                                    if (pending != null) {
+                                        pendingSpeakTarget = null
+                                        speakingSide = pending.first
+                                        engine?.speak(pending.second, TextToSpeech.QUEUE_FLUSH, null, pending.third)
+                                    }
+                                }
+                            }
+                            tts = engine
+                        }
                     }
                 }
             )
@@ -913,17 +938,31 @@ private fun ActiveLiveStageView(
                         onToggleSpeak = {
                             val verse = room.opponentVerse.ifBlank { "${room.opponentName} is battling live on ANGELRYN." }
                             if (speakingSide == "OPPONENT") {
+                                pendingSpeakTarget = null
                                 tts?.stop()
                                 speakingSide = null
-                            } else {
-                                val activeTts = tts ?: TextToSpeech(context.applicationContext) { status ->
-                                    if (status == TextToSpeech.SUCCESS) {
-                                        tts?.language = Locale.US
-                                        tts?.speak(verse, TextToSpeech.QUEUE_FLUSH, null, "live_opp")
-                                    }
-                                }.also { tts = it }
+                            } else if (tts != null && ttsInitialized) {
                                 speakingSide = "OPPONENT"
-                                activeTts.speak(verse, TextToSpeech.QUEUE_FLUSH, null, "live_opp")
+                                tts?.speak(verse, TextToSpeech.QUEUE_FLUSH, null, "live_opp")
+                            } else {
+                                pendingSpeakTarget = Triple("OPPONENT", verse, "live_opp")
+                                speakingSide = "OPPONENT"
+                                if (tts == null) {
+                                    var engine: TextToSpeech? = null
+                                    engine = TextToSpeech(context.applicationContext) { status ->
+                                        if (status == TextToSpeech.SUCCESS) {
+                                            engine?.language = Locale.US
+                                            ttsInitialized = true
+                                            val pending = pendingSpeakTarget
+                                            if (pending != null) {
+                                                pendingSpeakTarget = null
+                                                speakingSide = pending.first
+                                                engine?.speak(pending.second, TextToSpeech.QUEUE_FLUSH, null, pending.third)
+                                            }
+                                        }
+                                    }
+                                    tts = engine
+                                }
                             }
                         }
                     )

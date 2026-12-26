@@ -67,18 +67,20 @@ class LiteratureRepository(
 
     fun observeUserBooks(authorId: String): Flow<List<Book>> = flow {
         val uid = requireUserId()
-        val query = if (authorId == uid) {
+        val isOwnProfile = authorId == uid
+        val query = if (isOwnProfile) {
             db.collection("books").whereEqualTo("authorId", authorId)
         } else {
-            db.collection("books")
-                .whereEqualTo("authorId", authorId)
-                .whereEqualTo("visibility", "PUBLIC")
+            db.collection("books").whereEqualTo("visibility", "PUBLIC")
         }
         emitAll(
             query
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(Book::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .let { books ->
+                            if (isOwnProfile) books else books.filter { it.authorId == authorId }
+                        }
                         .sortedByDescending { it.createdAt?.seconds ?: 0L }
                 }
                 .flowOn(Dispatchers.Default)

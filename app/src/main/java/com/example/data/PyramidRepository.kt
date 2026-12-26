@@ -171,17 +171,6 @@ class PyramidRepository(
         }
         val seatRef = db.collection("pyramid_rooms").document(roomId).collection("seats").document("seat_$seatNumber")
         return try {
-            val snap = seatRef.get().await()
-            val occupantId = snap.getString("userId").orEmpty()
-            if (snap.exists() && occupantId.isNotBlank() && occupantId != uid) {
-                return Result.failure(IllegalStateException("Seat #$seatNumber is already occupied."))
-            }
-            if (previousSeatNumber != null && previousSeatNumber != seatNumber && previousSeatNumber in 1..PYRAMID_SEAT_COUNT) {
-                runCatching {
-                    db.collection("pyramid_rooms").document(roomId)
-                        .collection("seats").document("seat_$previousSeatNumber").delete().await()
-                }
-            }
             val nowMs = System.currentTimeMillis()
             val payload = mutableMapOf<String, Any>(
                 "roomId" to roomId,
@@ -197,7 +186,20 @@ class PyramidRepository(
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             user.avatarData?.takeIf { it.isNotBlank() }?.let { payload["avatarData"] = it.take(195000) }
-            seatRef.set(payload).await()
+            db.runTransaction { tx ->
+                val snap = tx.get(seatRef)
+                val occupantId = snap.getString("userId").orEmpty()
+                if (snap.exists() && occupantId.isNotBlank() && occupantId != uid) {
+                    throw IllegalStateException("Seat #$seatNumber is already occupied.")
+                }
+                tx.set(seatRef, payload)
+            }.await()
+            if (previousSeatNumber != null && previousSeatNumber != seatNumber && previousSeatNumber in 1..PYRAMID_SEAT_COUNT) {
+                runCatching {
+                    db.collection("pyramid_rooms").document(roomId)
+                        .collection("seats").document("seat_$previousSeatNumber").delete().await()
+                }
+            }
             postMessageInternal(
                 roomId = roomId,
                 sender = user,
@@ -471,14 +473,25 @@ class PyramidRepository(
 
     suspend fun adjustViewerCount(roomId: String, delta: Long): Result<Unit> {
         val safeDelta = delta.coerceIn(-1L, 1L)
+        if (safeDelta == 0L) return Result.success(Unit)
         return try {
             requireUserId()
-            db.collection("pyramid_rooms").document(roomId).update(
-                mapOf(
-                    "viewerCount" to FieldValue.increment(safeDelta),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val roomRef = db.collection("pyramid_rooms").document(roomId)
+            db.runTransaction { tx ->
+                val snap = tx.get(roomRef)
+                if (!snap.exists()) return@runTransaction
+                val cur = snap.getLong("viewerCount") ?: 0L
+                val next = (cur + safeDelta).coerceAtLeast(0L)
+                if (next != cur) {
+                    tx.update(
+                        roomRef,
+                        mapOf(
+                            "viewerCount" to next,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+            }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

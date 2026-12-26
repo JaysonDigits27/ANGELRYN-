@@ -152,25 +152,43 @@ class LiveBattleRepository(
         if (room.hostId == uid) return Result.failure(IllegalArgumentException("You are already hosting this stage."))
         val path = "live_rooms/${room.id}"
         return try {
-            val nowMs = System.currentTimeMillis()
-            val endsAtMs = nowMs + room.roundDurationSec.coerceIn(30L, 600L) * 1000L
-            db.collection("live_rooms").document(room.id).update(
-                mapOf(
-                    "opponentId" to uid,
-                    "opponentName" to challenger.displayName.ifBlank { "Challenger" }.take(80),
-                    "opponentUsername" to challenger.username.ifBlank { "poet" }.take(40),
-                    "opponentAvatarKey" to challenger.avatarKey.ifBlank { "crescent_lavender" }.take(60),
-                    "opponentVerse" to openingVerse.trim().take(4000),
-                    "status" to LiveRoomStatus.LIVE.name,
-                    "battleStartedAtMs" to nowMs,
-                    "battleEndsAtMs" to endsAtMs,
-                    "updatedAt" to FieldValue.serverTimestamp()
+            val roomRef = db.collection("live_rooms").document(room.id)
+            val durationSec = room.roundDurationSec.coerceIn(30L, 600L)
+            db.runTransaction { tx ->
+                val snap = tx.get(roomRef)
+                if (!snap.exists()) {
+                    throw IllegalStateException("Live battle room no longer exists.")
+                }
+                val currentStatus = snap.getString("status").orEmpty()
+                val currentOpponentId = snap.getString("opponentId").orEmpty()
+                val hostId = snap.getString("hostId").orEmpty()
+                if (hostId == uid) {
+                    throw IllegalArgumentException("You are already hosting this stage.")
+                }
+                if (currentStatus != LiveRoomStatus.WAITING_OPPONENT.name || currentOpponentId.isNotBlank()) {
+                    throw IllegalStateException("Another poet just accepted this PK challenge.")
+                }
+                val nowMs = System.currentTimeMillis()
+                val endsAtMs = nowMs + durationSec * 1000L
+                tx.update(
+                    roomRef,
+                    mapOf(
+                        "opponentId" to uid,
+                        "opponentName" to challenger.displayName.ifBlank { "Challenger" }.take(80),
+                        "opponentUsername" to challenger.username.ifBlank { "poet" }.take(40),
+                        "opponentAvatarKey" to challenger.avatarKey.ifBlank { "crescent_lavender" }.take(60),
+                        "opponentVerse" to openingVerse.trim().take(4000),
+                        "status" to LiveRoomStatus.LIVE.name,
+                        "battleStartedAtMs" to nowMs,
+                        "battleEndsAtMs" to endsAtMs,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
                 )
-            ).await()
+            }.await()
             postSystemMessageInternal(
                 roomId = room.id,
                 sender = challenger,
-                text = "⚔️ ${challenger.displayName} entered the stage! ${room.roundDurationSec.formatMmSs()} PK Poetry Battle started!"
+                text = "⚔️ ${challenger.displayName} entered the stage! ${durationSec.formatMmSs()} PK Poetry Battle started!"
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -253,22 +271,36 @@ class LiveBattleRepository(
         val path = "live_rooms/${room.id}"
         return try {
             requireUserId()
-            if (room.status == LiveRoomStatus.ENDED.name && room.winnerSide.isNotBlank()) {
-                return Result.success(Unit)
-            }
-            val winner = when {
-                room.roomType == LiveRoomType.SOLO.name -> "HOST"
-                room.hostScore > room.opponentScore -> "HOST"
-                room.opponentScore > room.hostScore -> "OPPONENT"
-                else -> "DRAW"
-            }
-            db.collection("live_rooms").document(room.id).update(
-                mapOf(
-                    "status" to LiveRoomStatus.ENDED.name,
-                    "winnerSide" to winner,
-                    "updatedAt" to FieldValue.serverTimestamp()
+            val roomRef = db.collection("live_rooms").document(room.id)
+            db.runTransaction { tx ->
+                val snap = tx.get(roomRef)
+                if (!snap.exists()) return@runTransaction
+                val currentStatus = snap.getString("status").orEmpty()
+                val currentWinner = snap.getString("winnerSide").orEmpty()
+                if (currentStatus == LiveRoomStatus.ENDED.name && currentWinner.isNotBlank()) {
+                    return@runTransaction
+                }
+                if (currentStatus !in listOf(LiveRoomStatus.WAITING_OPPONENT.name, LiveRoomStatus.LIVE.name)) {
+                    return@runTransaction
+                }
+                val liveRoomType = snap.getString("roomType").orEmpty()
+                val hostScore = snap.getLong("hostScore") ?: 0L
+                val oppScore = snap.getLong("opponentScore") ?: 0L
+                val winner = when {
+                    liveRoomType == LiveRoomType.SOLO.name -> "HOST"
+                    hostScore > oppScore -> "HOST"
+                    oppScore > hostScore -> "OPPONENT"
+                    else -> "DRAW"
+                }
+                tx.update(
+                    roomRef,
+                    mapOf(
+                        "status" to LiveRoomStatus.ENDED.name,
+                        "winnerSide" to winner,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
                 )
-            ).await()
+            }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -374,15 +406,27 @@ class LiveBattleRepository(
 
     suspend fun adjustViewerCount(room: LiveRoom, delta: Long): Result<Unit> {
         if (room.status == LiveRoomStatus.ENDED.name) return Result.success(Unit)
-        if (delta < 0L && room.viewerCount <= 0L) return Result.success(Unit)
+        val safeDelta = delta.coerceIn(-1L, 1L)
+        if (safeDelta == 0L) return Result.success(Unit)
         return try {
             requireUserId()
-            db.collection("live_rooms").document(room.id).update(
-                mapOf(
-                    "viewerCount" to FieldValue.increment(delta.coerceIn(-1L, 1L)),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val roomRef = db.collection("live_rooms").document(room.id)
+            db.runTransaction { tx ->
+                val snap = tx.get(roomRef)
+                if (!snap.exists()) return@runTransaction
+                if (snap.getString("status") == LiveRoomStatus.ENDED.name) return@runTransaction
+                val cur = snap.getLong("viewerCount") ?: 0L
+                val next = (cur + safeDelta).coerceAtLeast(0L)
+                if (next != cur) {
+                    tx.update(
+                        roomRef,
+                        mapOf(
+                            "viewerCount" to next,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+            }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

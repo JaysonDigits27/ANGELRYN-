@@ -58,6 +58,26 @@ object MediaUtils {
         digest.joinToString("") { "%02x".format(it) }.take(16)
     }.getOrDefault("")
 
+    fun isVideoUriPlayable(context: Context, uriStr: String?): Boolean {
+        if (uriStr.isNullOrBlank()) return false
+        val trimmed = uriStr.trim()
+        val lower = trimmed.lowercase()
+        return when {
+            lower.startsWith("https://") || lower.startsWith("http://") -> true
+            lower.startsWith("file://") -> {
+                val path = runCatching { Uri.parse(trimmed).path }.getOrNull().orEmpty()
+                path.isNotBlank() && File(path).let { it.exists() && it.length() > 0L }
+            }
+            lower.startsWith("content://") -> {
+                runCatching {
+                    val uri = Uri.parse(trimmed)
+                    context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { true } ?: false
+                }.getOrDefault(false)
+            }
+            else -> false
+        }
+    }
+
     suspend fun readDocumentAttachment(context: Context, uri: Uri): Result<DocumentAttachment> =
         withContext(Dispatchers.IO) {
             runCatching {

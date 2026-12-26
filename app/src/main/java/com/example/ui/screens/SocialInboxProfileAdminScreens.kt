@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -130,6 +131,7 @@ import com.example.data.Bookmark
 import com.example.data.COMMUNITY_GUIDELINES
 import com.example.data.COVER_THEMES
 import com.example.data.Challenge
+import com.example.data.Conversation
 import com.example.data.FOUNDER_DISPLAY_CREDIT
 import com.example.data.FriendStatus
 import com.example.data.NotificationItem
@@ -650,7 +652,7 @@ fun ProfileScreen(
     ) -> Unit = { _, _, _, _, _, _, _ -> },
     onSendPyramidMessage: (text: String, replyToName: String) -> Unit = { _, _ -> },
     onMarkPyramidMessagesSeen: (messages: List<com.example.data.ProfilePyramidMessage>) -> Unit = {},
-    onDeletePyramidMessage: (messageId: String) -> Unit = {},
+    onDeletePyramidMessage: (com.example.data.ProfilePyramidMessage) -> Unit = {},
     impostorGames: List<com.example.data.ImpostorGameRoom> = emptyList(),
     selectedImpostorGameId: String? = null,
     impostorMessages: List<com.example.data.ImpostorGameMessage> = emptyList(),
@@ -667,7 +669,30 @@ fun ProfileScreen(
     onVoteImpostor: (com.example.data.ImpostorGameRoom, String) -> Unit = { _, _ -> },
     onLeaveImpostorGame: (com.example.data.ImpostorGameRoom) -> Unit = {},
     onSendImpostorMessage: (com.example.data.ImpostorGameRoom, String) -> Unit = { _, _ -> },
-    onClearImpostorError: () -> Unit = {}
+    onClearImpostorError: () -> Unit = {},
+    groupConversations: List<Conversation> = emptyList(),
+    quizRooms: List<com.example.data.PyramidQuizRoom> = emptyList(),
+    selectedQuizRoomId: String? = null,
+    quizQuestions: List<com.example.data.PyramidQuizQuestion> = emptyList(),
+    quizPlayers: List<com.example.data.PyramidQuizPlayer> = emptyList(),
+    quizAiDraftQuestions: List<com.example.data.PyramidQuizQuestion> = emptyList(),
+    isQuizBusy: Boolean = false,
+    quizError: String? = null,
+    onSelectQuizRoom: (String?) -> Unit = {},
+    onOpenDeepLinkedQuizRoom: (String) -> Unit = {},
+    onGenerateAiQuizQuestions: (String, Int, com.example.data.QuizGenerationFormat, String, Uri?, Context?) -> Unit = { _, _, _, _, _, _ -> },
+    onClearQuizDraftQuestions: () -> Unit = {},
+    onLaunchQuizRoom: (String, com.example.data.QuizAnimal, String, String, com.example.data.QuizSourceType, Boolean, List<UserProfile>, Boolean, Int, List<com.example.data.PyramidQuizQuestion>) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
+    onJoinOrUpdateQuizRacer: (com.example.data.PyramidQuizRoom, String, com.example.data.QuizAnimal) -> Unit = { _, _, _ -> },
+    onStartQuizRace: (com.example.data.PyramidQuizRoom) -> Unit = {},
+    onSubmitQuizAnswer: (com.example.data.PyramidQuizRoom, com.example.data.PyramidQuizPlayer, com.example.data.PyramidQuizQuestion, Int?, String?) -> Unit = { _, _, _, _, _ -> },
+    onAdvanceOrFinishQuiz: (com.example.data.PyramidQuizRoom, List<com.example.data.PyramidQuizPlayer>, Boolean) -> Unit = { _, _, _ -> },
+    onShareQuizToGroupChat: (Conversation, com.example.data.PyramidQuizRoom) -> Unit = { _, _ -> },
+    onShareQuizResultToFeed: (com.example.data.PyramidQuizRoom, List<com.example.data.PyramidQuizPlayer>) -> Unit = { _, _ -> },
+    onDeleteQuizRoom: (com.example.data.PyramidQuizRoom) -> Unit = {},
+    onQuizCopyFeedback: (String) -> Unit = {},
+    onClearQuizError: () -> Unit = {},
+    deepLinkQuizTriggerNonce: Int = 0
 ) {
     var showAvatarDialog by remember { mutableStateOf(false) }
     var showCoverDialog by remember { mutableStateOf(false) }
@@ -1093,7 +1118,31 @@ fun ProfileScreen(
                 onVoteImpostor = onVoteImpostor,
                 onLeaveImpostorGame = onLeaveImpostorGame,
                 onSendImpostorMessage = onSendImpostorMessage,
-                onClearImpostorError = onClearImpostorError
+                onClearImpostorError = onClearImpostorError,
+                currentUserDisplayName = profile.displayName.ifBlank { "Host" },
+                groupConversations = groupConversations,
+                quizRooms = quizRooms,
+                selectedQuizRoomId = selectedQuizRoomId,
+                quizQuestions = quizQuestions,
+                quizPlayers = quizPlayers,
+                quizAiDraftQuestions = quizAiDraftQuestions,
+                isQuizBusy = isQuizBusy,
+                quizError = quizError,
+                onSelectQuizRoom = onSelectQuizRoom,
+                onOpenDeepLinkedQuizRoom = onOpenDeepLinkedQuizRoom,
+                onGenerateAiQuizQuestions = onGenerateAiQuizQuestions,
+                onClearQuizDraftQuestions = onClearQuizDraftQuestions,
+                onLaunchQuizRoom = onLaunchQuizRoom,
+                onJoinOrUpdateQuizRacer = onJoinOrUpdateQuizRacer,
+                onStartQuizRace = onStartQuizRace,
+                onSubmitQuizAnswer = onSubmitQuizAnswer,
+                onAdvanceOrFinishQuiz = onAdvanceOrFinishQuiz,
+                onShareQuizToGroupChat = onShareQuizToGroupChat,
+                onShareQuizResultToFeed = onShareQuizResultToFeed,
+                onDeleteQuizRoom = onDeleteQuizRoom,
+                onQuizCopyFeedback = onQuizCopyFeedback,
+                onClearQuizError = onClearQuizError,
+                deepLinkQuizTriggerNonce = deepLinkQuizTriggerNonce
             )
         }
 
@@ -2214,12 +2263,13 @@ fun WriterPortfolioDialog(
     pyramidMessages: List<com.example.data.ProfilePyramidMessage> = emptyList(),
     writersById: Map<String, UserProfile> = emptyMap(),
     allPostsById: Map<String, Post> = emptyMap(),
+    friendIds: Set<String> = emptySet(),
     onOpenFriendProfile: (String) -> Unit = {},
     onMessageFriend: (UserProfile) -> Unit = {},
     onBlockFromPyramid: (UserProfile) -> Unit = {},
     onSendPyramidMessage: (text: String, replyToName: String) -> Unit = { _, _ -> },
     onMarkPyramidMessagesSeen: (messages: List<com.example.data.ProfilePyramidMessage>) -> Unit = {},
-    onDeletePyramidMessage: (messageId: String) -> Unit = {},
+    onDeletePyramidMessage: (com.example.data.ProfilePyramidMessage) -> Unit = {},
     impostorGames: List<com.example.data.ImpostorGameRoom> = emptyList(),
     selectedImpostorGameId: String? = null,
     impostorMessages: List<com.example.data.ImpostorGameMessage> = emptyList(),
@@ -2236,7 +2286,31 @@ fun WriterPortfolioDialog(
     onVoteImpostor: (com.example.data.ImpostorGameRoom, String) -> Unit = { _, _ -> },
     onLeaveImpostorGame: (com.example.data.ImpostorGameRoom) -> Unit = {},
     onSendImpostorMessage: (com.example.data.ImpostorGameRoom, String) -> Unit = { _, _ -> },
-    onClearImpostorError: () -> Unit = {}
+    onClearImpostorError: () -> Unit = {},
+    currentUserDisplayName: String = "Racer",
+    groupConversations: List<Conversation> = emptyList(),
+    quizRooms: List<com.example.data.PyramidQuizRoom> = emptyList(),
+    selectedQuizRoomId: String? = null,
+    quizQuestions: List<com.example.data.PyramidQuizQuestion> = emptyList(),
+    quizPlayers: List<com.example.data.PyramidQuizPlayer> = emptyList(),
+    quizAiDraftQuestions: List<com.example.data.PyramidQuizQuestion> = emptyList(),
+    isQuizBusy: Boolean = false,
+    quizError: String? = null,
+    onSelectQuizRoom: (String?) -> Unit = {},
+    onOpenDeepLinkedQuizRoom: (String) -> Unit = {},
+    onGenerateAiQuizQuestions: (String, Int, com.example.data.QuizGenerationFormat, String, Uri?, Context?) -> Unit = { _, _, _, _, _, _ -> },
+    onClearQuizDraftQuestions: () -> Unit = {},
+    onLaunchQuizRoom: (String, com.example.data.QuizAnimal, String, String, com.example.data.QuizSourceType, Boolean, List<UserProfile>, Boolean, Int, List<com.example.data.PyramidQuizQuestion>) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
+    onJoinOrUpdateQuizRacer: (com.example.data.PyramidQuizRoom, String, com.example.data.QuizAnimal) -> Unit = { _, _, _ -> },
+    onStartQuizRace: (com.example.data.PyramidQuizRoom) -> Unit = {},
+    onSubmitQuizAnswer: (com.example.data.PyramidQuizRoom, com.example.data.PyramidQuizPlayer, com.example.data.PyramidQuizQuestion, Int?, String?) -> Unit = { _, _, _, _, _ -> },
+    onAdvanceOrFinishQuiz: (com.example.data.PyramidQuizRoom, List<com.example.data.PyramidQuizPlayer>, Boolean) -> Unit = { _, _, _ -> },
+    onShareQuizToGroupChat: (Conversation, com.example.data.PyramidQuizRoom) -> Unit = { _, _ -> },
+    onShareQuizResultToFeed: (com.example.data.PyramidQuizRoom, List<com.example.data.PyramidQuizPlayer>) -> Unit = { _, _ -> },
+    onDeleteQuizRoom: (com.example.data.PyramidQuizRoom) -> Unit = {},
+    onQuizCopyFeedback: (String) -> Unit = {},
+    onClearQuizError: () -> Unit = {},
+    deepLinkQuizTriggerNonce: Int = 0
 ) {
     val context = LocalContext.current
     val writerIsOnline = isOnline || writer.isCurrentlyOnline()
@@ -2570,7 +2644,7 @@ fun WriterPortfolioDialog(
                             config = pyramidConfig,
                             messages = pyramidMessages,
                             writersById = writersById,
-                            fallbackFriendIds = emptySet(),
+                            fallbackFriendIds = if (writer.userId in friendIds && currentUserId.isNotBlank()) setOf(currentUserId) else emptySet(),
                             onOpenFriendProfile = onOpenFriendProfile,
                             onMessageFriend = onMessageFriend,
                             onBlockUser = onBlockFromPyramid,
@@ -2593,7 +2667,31 @@ fun WriterPortfolioDialog(
                             onVoteImpostor = onVoteImpostor,
                             onLeaveImpostorGame = onLeaveImpostorGame,
                             onSendImpostorMessage = onSendImpostorMessage,
-                            onClearImpostorError = onClearImpostorError
+                            onClearImpostorError = onClearImpostorError,
+                            currentUserDisplayName = currentUserDisplayName,
+                            groupConversations = groupConversations,
+                            quizRooms = quizRooms,
+                            selectedQuizRoomId = selectedQuizRoomId,
+                            quizQuestions = quizQuestions,
+                            quizPlayers = quizPlayers,
+                            quizAiDraftQuestions = quizAiDraftQuestions,
+                            isQuizBusy = isQuizBusy,
+                            quizError = quizError,
+                            onSelectQuizRoom = onSelectQuizRoom,
+                            onOpenDeepLinkedQuizRoom = onOpenDeepLinkedQuizRoom,
+                            onGenerateAiQuizQuestions = onGenerateAiQuizQuestions,
+                            onClearQuizDraftQuestions = onClearQuizDraftQuestions,
+                            onLaunchQuizRoom = onLaunchQuizRoom,
+                            onJoinOrUpdateQuizRacer = onJoinOrUpdateQuizRacer,
+                            onStartQuizRace = onStartQuizRace,
+                            onSubmitQuizAnswer = onSubmitQuizAnswer,
+                            onAdvanceOrFinishQuiz = onAdvanceOrFinishQuiz,
+                            onShareQuizToGroupChat = onShareQuizToGroupChat,
+                            onShareQuizResultToFeed = onShareQuizResultToFeed,
+                            onDeleteQuizRoom = onDeleteQuizRoom,
+                            onQuizCopyFeedback = onQuizCopyFeedback,
+                            onClearQuizError = onClearQuizError,
+                            deepLinkQuizTriggerNonce = deepLinkQuizTriggerNonce
                         )
                     }
 

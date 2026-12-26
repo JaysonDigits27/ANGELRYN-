@@ -1315,6 +1315,12 @@ fun MerlitaImpostorPyramidSection(
                     HorizontalDivider(color = borderColor.copy(alpha = 0.35f))
 
                     // Clue & Discussion Chat Thread
+                    val discussionScrollState = rememberScrollState()
+                    LaunchedEffect(gameMessages.size, gameMessages.lastOrNull()?.id) {
+                        if (gameMessages.isNotEmpty()) {
+                            discussionScrollState.animateScrollTo(discussionScrollState.maxValue)
+                        }
+                    }
                     Text(
                         text = "Discussion Chat (${gameMessages.size})",
                         style = MaterialTheme.typography.labelMedium,
@@ -1325,7 +1331,7 @@ fun MerlitaImpostorPyramidSection(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(max = 170.dp)
-                            .verticalScroll(rememberScrollState()),
+                            .verticalScroll(discussionScrollState),
                         verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         if (gameMessages.isEmpty()) {

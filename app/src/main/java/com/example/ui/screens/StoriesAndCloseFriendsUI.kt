@@ -1725,8 +1725,23 @@ fun StoryViewerDialog(
                 }
             }
 
-            // Video playback (trim-aware, capped at 50s)
-            if (story.mediaType == "VIDEO" && videoPlayUri != null) {
+            // Render photo/thumbnail backdrop first so cross-device video stories always have a crisp visual fallback
+            if (storyBitmap != null) {
+                Image(
+                    bitmap = storyBitmap.asImageBitmap(),
+                    contentDescription = "Story image",
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop
+                )
+            }
+
+            // Video playback (trim-aware, capped at 50s) only when playable on this device
+            val localContext = LocalContext.current
+            val canPlayVideo = remember(story.id, story.mediaUri) {
+                MediaUtils.isVideoUriPlayable(localContext, story.mediaUri)
+            }
+            var videoPlayFailed by remember(story.id) { mutableStateOf(false) }
+            if (story.mediaType == "VIDEO" && videoPlayUri != null && canPlayVideo && !videoPlayFailed) {
                 key(story.id) {
                     var videoRef by remember { mutableStateOf<VideoView?>(null) }
                     val startMs = (story.trimStartSec * 1000L).toInt().coerceAtLeast(0)
@@ -1752,7 +1767,10 @@ fun StoryViewerDialog(
                         factory = { ctx ->
                             VideoView(ctx).apply {
                                 setVideoURI(videoPlayUri)
-                                setOnErrorListener { _, _, _ -> true }
+                                setOnErrorListener { _, _, _ ->
+                                    videoPlayFailed = true
+                                    true
+                                }
                                 setOnPreparedListener { mp ->
                                     mp.isLooping = true
                                     if (story.musicVideoId.isNotBlank()) mp.setVolume(0.25f, 0.25f)
@@ -1764,13 +1782,6 @@ fun StoryViewerDialog(
                         }
                     )
                 }
-            } else if (storyBitmap != null) {
-                Image(
-                    bitmap = storyBitmap.asImageBitmap(),
-                    contentDescription = "Story image",
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop
-                )
             }
 
             Box(

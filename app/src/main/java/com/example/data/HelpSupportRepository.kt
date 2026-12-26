@@ -106,30 +106,20 @@ class HelpSupportRepository(
     }
 
     private suspend fun resolveFounderRecipientId(): String? {
-        val byGold = runCatching {
+        val docs = runCatching {
             db.collection("users")
                 .whereEqualTo("publicAccount", true)
-                .whereEqualTo("verifiedBadgeTier", VerifiedBadgeTier.GOLD.name)
-                .limit(1)
                 .get()
                 .await()
                 .documents
-                .firstOrNull()
-                ?.id
-        }.getOrNull()
+        }.getOrNull().orEmpty()
+        val byGold = docs.firstOrNull {
+            it.getString("verifiedBadgeTier").equals(VerifiedBadgeTier.GOLD.name, ignoreCase = true)
+        }?.id
         if (!byGold.isNullOrBlank()) return byGold
-
-        return runCatching {
-            db.collection("users")
-                .whereEqualTo("publicAccount", true)
-                .whereEqualTo("username", FOUNDER_USERNAME)
-                .limit(1)
-                .get()
-                .await()
-                .documents
-                .firstOrNull()
-                ?.id
-        }.getOrNull()
+        return docs.firstOrNull {
+            it.getString("username").equals(FOUNDER_USERNAME, ignoreCase = true)
+        }?.id
     }
 
     private suspend fun sendHelpNotification(

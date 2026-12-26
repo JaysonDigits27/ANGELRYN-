@@ -119,7 +119,9 @@ import com.example.data.UiState
 import com.example.data.UserProfile
 import com.example.data.VerifiedBadgeTier
 import com.example.data.badgeTier
+import com.example.data.clampVideoDurationSec
 import com.example.data.formatMmSs
+import com.example.data.resolvePostBodyWithMediaFallback
 import com.example.ui.components.PostCard
 import com.example.ui.components.QuoteCardVisual
 import com.example.ui.components.WriterAvatar
@@ -134,6 +136,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 
 @Composable
 fun QuoteStudioScreen(
@@ -307,18 +310,29 @@ fun VideoHubScreen(
     var isMuted by remember { mutableStateOf(false) }
 
     var tts by remember { mutableStateOf<TextToSpeech?>(null) }
+    var ttsInitialized by remember { mutableStateOf(false) }
+    var pendingSpeakRequest by remember { mutableStateOf<Pair<String, String>?>(null) }
     LaunchedEffect(Unit) {
         delay(150L)
         var engine: TextToSpeech? = null
         engine = TextToSpeech(context.applicationContext) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 engine?.language = Locale.US
+                ttsInitialized = true
+                val pending = pendingSpeakRequest
+                if (pending != null) {
+                    pendingSpeakRequest = null
+                    speakingPostId = pending.first
+                    engine?.speak(pending.second, TextToSpeech.QUEUE_FLUSH, null, pending.first)
+                }
             }
         }
         tts = engine
     }
     DisposableEffect(Unit) {
         onDispose {
+            pendingSpeakRequest = null
+            ttsInitialized = false
             tts?.stop()
             tts?.shutdown()
             tts = null
@@ -470,14 +484,10 @@ fun VideoHubScreen(
                 var showDoubleTapHeart by remember(post.id) { mutableStateOf(false) }
                 var mediaPlayerRef by remember(post.id) { mutableStateOf<MediaPlayer?>(null) }
 
+                val playerReleased = remember(post.id, post.mediaUri) { AtomicBoolean(false) }
+
                 val canPlayVideoFile = remember(post.mediaUri) {
-                    val uriStr = post.mediaUri
-                    when {
-                        uriStr.isNullOrBlank() -> false
-                        uriStr.startsWith("file://") -> File(Uri.parse(uriStr).path.orEmpty()).exists()
-                        uriStr.startsWith("content://") || uriStr.startsWith("http://") || uriStr.startsWith("https://") -> true
-                        else -> false
-                    }
+                    MediaUtils.isVideoUriPlayable(context, post.mediaUri)
                 }
 
                 LaunchedEffect(showDoubleTapHeart) {
@@ -554,10 +564,12 @@ fun VideoHubScreen(
                     if (canPlayVideoFile && !videoLoadFailed && isActivePage) {
                         DisposableEffect(post.id, post.mediaUri) {
                             onDispose {
-                                runCatching { mediaPlayerRef?.stop() }
-                                runCatching { mediaPlayerRef?.release() }
-                                mediaPlayerRef = null
-                                isMediaPrepared = false
+                                if (playerReleased.compareAndSet(false, true)) {
+                                    runCatching { mediaPlayerRef?.stop() }
+                                    runCatching { mediaPlayerRef?.release() }
+                                    mediaPlayerRef = null
+                                    isMediaPrepared = false
+                                }
                             }
                         }
                         AndroidView(
@@ -566,12 +578,14 @@ fun VideoHubScreen(
                                     isOpaque = false
                                     surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                                         private var activeSurface: Surface? = null
+                                        private var ownedPlayer: MediaPlayer? = null
 
                                         override fun onSurfaceTextureAvailable(
                                             surfaceTexture: SurfaceTexture,
                                             width: Int,
                                             height: Int
                                         ) {
+                                            playerReleased.set(false)
                                             runCatching {
                                                 val surface = Surface(surfaceTexture).also { activeSurface = it }
                                                 val player = MediaPlayer().apply {
@@ -584,6 +598,10 @@ fun VideoHubScreen(
                                                         true
                                                     }
                                                     setOnPreparedListener { mp ->
+                                                        if (playerReleased.get()) {
+                                                            runCatching { mp.release() }
+                                                            return@setOnPreparedListener
+                                                        }
                                                         mediaPlayerRef = mp
                                                         isMediaPrepared = true
                                                         val vol = if (isMuted) 0f else 1f
@@ -597,6 +615,7 @@ fun VideoHubScreen(
                                                     }
                                                     prepareAsync()
                                                 }
+                                                ownedPlayer = player
                                                 mediaPlayerRef = player
                                             }.onFailure {
                                                 videoLoadFailed = true
@@ -610,10 +629,13 @@ fun VideoHubScreen(
                                         ) = Unit
 
                                         override fun onSurfaceTextureDestroyed(surfaceTexture: SurfaceTexture): Boolean {
-                                            runCatching { mediaPlayerRef?.stop() }
-                                            runCatching { mediaPlayerRef?.release() }
-                                            mediaPlayerRef = null
-                                            isMediaPrepared = false
+                                            if (playerReleased.compareAndSet(false, true)) {
+                                                runCatching { ownedPlayer?.stop() }
+                                                runCatching { ownedPlayer?.release() }
+                                                ownedPlayer = null
+                                                mediaPlayerRef = null
+                                                isMediaPrepared = false
+                                            }
                                             runCatching { activeSurface?.release() }
                                             activeSurface = null
                                             return true
@@ -788,17 +810,36 @@ fun VideoHubScreen(
                             OutlinedButton(
                                 onClick = {
                                     if (isSpeaking) {
+                                        pendingSpeakRequest = null
                                         tts?.stop()
                                         speakingPostId = null
                                     } else {
-                                        val activeTts = tts ?: TextToSpeech(context.applicationContext) { status ->
-                                            if (status == TextToSpeech.SUCCESS) {
-                                                tts?.language = Locale.US
-                                                tts?.speak(post.body, TextToSpeech.QUEUE_FLUSH, null, post.id)
+                                        val speakText = post.body.ifBlank {
+                                            post.title.ifBlank { "Spoken poetry reel by ${post.authorName}" }
+                                        }
+                                        if (tts != null && ttsInitialized) {
+                                            speakingPostId = post.id
+                                            tts?.speak(speakText, TextToSpeech.QUEUE_FLUSH, null, post.id)
+                                        } else {
+                                            pendingSpeakRequest = post.id to speakText
+                                            speakingPostId = post.id
+                                            if (tts == null) {
+                                                var engine: TextToSpeech? = null
+                                                engine = TextToSpeech(context.applicationContext) { status ->
+                                                    if (status == TextToSpeech.SUCCESS) {
+                                                        engine?.language = Locale.US
+                                                        ttsInitialized = true
+                                                        val pending = pendingSpeakRequest
+                                                        if (pending != null) {
+                                                            pendingSpeakRequest = null
+                                                            speakingPostId = pending.first
+                                                            engine?.speak(pending.second, TextToSpeech.QUEUE_FLUSH, null, pending.first)
+                                                        }
+                                                    }
+                                                }
+                                                tts = engine
                                             }
-                                        }.also { tts = it }
-                                        speakingPostId = post.id
-                                        activeTts.speak(post.body, TextToSpeech.QUEUE_FLUSH, null, post.id)
+                                        }
                                     }
                                 },
                                 colors = ButtonDefaults.outlinedButtonColors(
@@ -1161,14 +1202,20 @@ private fun UploadVideoDialog(
                 )
             Button(
                 onClick = {
+                    val resolvedBody = resolvePostBodyWithMediaFallback(script, title, pickedMediaType)
+                    val resolvedDuration = clampVideoDurationSec(
+                        durationSec = durationSec,
+                        mediaType = pickedMediaType,
+                        postTypeName = PostType.VIDEO.name
+                    )
                     onUpload(
                         title.trim(),
-                        script.trim(),
+                        resolvedBody,
                         category,
                         pickedMediaType,
                         pickedMediaData,
                         pickedVideoUri,
-                        0L // No forced duration limit on Reels/Videos
+                        resolvedDuration
                     )
                 },
                 enabled = canPublish,

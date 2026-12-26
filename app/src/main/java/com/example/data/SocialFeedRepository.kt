@@ -445,11 +445,11 @@ class SocialFeedRepository(
         val uid = requireUserId()
         emitAll(
             db.collection("posts")
-                .whereEqualTo("visibility", "FOLLOWERS")
                 .whereArrayContains("closeFriendAllowedIds", uid)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(Post::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .filter { it.visibility == "FOLLOWERS" }
                         .sortedByDescending { it.createdAt?.seconds ?: 0L }
                 }
                 .flowOn(Dispatchers.Default)
@@ -486,18 +486,20 @@ class SocialFeedRepository(
 
     fun observeUserPosts(authorId: String): Flow<List<Post>> = flow {
         val uid = requireUserId()
-        val query = if (authorId == uid) {
+        val isOwnProfile = authorId == uid
+        val query = if (isOwnProfile) {
             db.collection("posts").whereEqualTo("authorId", authorId)
         } else {
-            db.collection("posts")
-                .whereEqualTo("authorId", authorId)
-                .whereEqualTo("visibility", "PUBLIC")
+            db.collection("posts").whereEqualTo("visibility", "PUBLIC")
         }
         emitAll(
             query
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(Post::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .let { posts ->
+                            if (isOwnProfile) posts else posts.filter { it.authorId == authorId }
+                        }
                         .sortedByDescending { it.createdAt?.seconds ?: 0L }
                 }
                 .flowOn(Dispatchers.Default)
@@ -637,7 +639,7 @@ class SocialFeedRepository(
         val postId = "post_${UUID.randomUUID().toString().replace("-", "").take(16)}"
         val path = "posts/$postId"
         return try {
-            val trimmedBody = body.trim()
+            val trimmedBody = resolvePostBodyWithMediaFallback(body, title, mediaType)
             require(trimmedBody.isNotEmpty()) { "Content body cannot be empty." }
             require(trimmedBody.length <= 10_000) { "Content is too long (maximum 10,000 characters)." }
             val trimmedTitle = title.trim()
@@ -1181,6 +1183,8 @@ class SocialFeedRepository(
                     .filter { it.isNotBlank() && it != uid }
                     .distinct()
                     .take(100)
+            } else {
+                updates["closeFriendAllowedIds"] = emptyList<String>()
             }
             db.collection("posts").document(postId).update(updates).await()
             Result.success(Unit)

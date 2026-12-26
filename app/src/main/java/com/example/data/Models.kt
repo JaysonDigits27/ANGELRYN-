@@ -166,7 +166,8 @@ enum class NotificationType(val label: String) {
     VOICE("Voice"),
     WEEKLY_AWARD("Weekly Award"),
     NOTE_SHARE("Shared Note"),
-    NOTE_FORM("Note Form");
+    NOTE_FORM("Note Form"),
+    QUIZ_INVITE("Quiz Race Invite");
 
     companion object {
         fun fromRaw(raw: String): NotificationType =
@@ -1162,3 +1163,42 @@ data class PaymentConfig(
     val blueBadgeLockReason: String = "Blue Check Badge is locked for now because your account is not yet recognized as a well-known ANGELRYN writer. Keep sharing quality poetry, grow your readers, or wait for the Founder to unlock your access.",
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
+
+fun resolvePostBodyWithMediaFallback(
+    rawBody: String,
+    title: String = "",
+    mediaType: String = "NONE"
+): String {
+    val trimmed = rawBody.trim()
+    if (trimmed.isNotEmpty()) return trimmed
+    val cleanTitle = title.trim()
+    return when (mediaType.uppercase()) {
+        "VIDEO" -> cleanTitle.ifBlank { "Shared a spoken-word video reel on ANGELRYN." }
+        "IMAGE" -> cleanTitle.ifBlank { "Shared a photo reel on ANGELRYN." }
+        else -> ""
+    }
+}
+
+fun clampVideoDurationSec(
+    durationSec: Long,
+    mediaType: String = "NONE",
+    postTypeName: String = PostType.POEM.name
+): Long {
+    val upperMedia = mediaType.uppercase()
+    return when {
+        upperMedia == "VIDEO" -> durationSec.coerceIn(1L, 86400L)
+        upperMedia == "IMAGE" -> durationSec.coerceIn(0L, 86400L)
+        postTypeName == PostType.VIDEO.name -> (if (durationSec <= 0L) 45L else durationSec).coerceIn(15L, 86400L)
+        else -> durationSec.coerceIn(0L, 86400L)
+    }
+}
+
+fun isPlayableVideoUriFormat(uriStr: String?): Boolean {
+    if (uriStr.isNullOrBlank()) return false
+    val lower = uriStr.trim().lowercase()
+    return lower.startsWith("https://") ||
+        lower.startsWith("http://") ||
+        lower.startsWith("file://") ||
+        lower.startsWith("content://")
+}
+

@@ -117,7 +117,9 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import android.widget.VideoView
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.data.Book
@@ -245,6 +247,7 @@ fun MessagesScreen(
     onRespondPoemRequest: (PoemPermissionRequest, Boolean) -> Unit = { _, _ -> },
     onOpenPoemDraftFromMessage: (String) -> Unit = {},
     onOpenNoteForm: (String) -> Unit = {},
+    onOpenQuizRoom: (String) -> Unit = {},
     onReportUser: (String) -> Unit,
     onReportGroup: (Conversation) -> Unit = {},
     onCopyFeedback: () -> Unit = {},
@@ -372,6 +375,7 @@ fun MessagesScreen(
 
         var editingMessagePair by remember { mutableStateOf<Pair<DirectMessage, Boolean>?>(null) }
         var fullscreenImageBase64 by remember { mutableStateOf<String?>(null) }
+        var previewVideoMsg by remember { mutableStateOf<DirectMessage?>(null) }
         var previewTextDoc by remember { mutableStateOf<Pair<String, String>?>(null) }
         var seenByDialogMsg by remember { mutableStateOf<DirectMessage?>(null) }
 
@@ -1000,19 +1004,7 @@ fun MessagesScreen(
                                                     .heightIn(min = 120.dp, max = 200.dp)
                                                     .clip(RoundedCornerShape(12.dp))
                                                     .background(DeepNavy)
-                                                    .clickable {
-                                                        msg.mediaUri?.let { uriStr ->
-                                                            runCatching {
-                                                                val intent = Intent(Intent.ACTION_VIEW).apply {
-                                                                    setDataAndType(Uri.parse(uriStr), "video/*")
-                                                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                                                }
-                                                                context.startActivity(intent)
-                                                            }.onFailure {
-                                                                mediaError = "Video saved locally by sender; no compatible player found."
-                                                            }
-                                                        }
-                                                    },
+                                                    .clickable { previewVideoMsg = msg },
                                                 contentAlignment = Alignment.Center
                                             ) {
                                                 if (decodedPhoto != null) {
@@ -1165,6 +1157,9 @@ fun MessagesScreen(
                                         val noteFormLink = remember(msg.text) {
                                             com.example.data.parseNoteFormShareMessage(msg.text)
                                         }
+                                        val quizInviteLink = remember(msg.text) {
+                                            com.example.data.parseQuizShareMessage(msg.text)
+                                        }
                                         if (noteFormLink != null) {
                                             Surface(
                                                 shape = RoundedCornerShape(14.dp),
@@ -1195,6 +1190,40 @@ fun MessagesScreen(
                                                         modifier = Modifier.heightIn(min = 48.dp)
                                                     ) {
                                                         Text("Answer Form")
+                                                    }
+                                                }
+                                            }
+                                        } else if (quizInviteLink != null) {
+                                            Surface(
+                                                shape = RoundedCornerShape(14.dp),
+                                                color = if (isMine) PureWhite.copy(alpha = 0.16f) else EmeraldSuccess.copy(alpha = 0.14f),
+                                                border = BorderStroke(1.dp, if (isMine) LiteraryGold.copy(alpha = 0.55f) else EmeraldSuccess.copy(alpha = 0.55f)),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable { onOpenQuizRoom(quizInviteLink.roomId) }
+                                                    .testTag("messenger_quiz_invite_${quizInviteLink.roomId}")
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier.padding(12.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "🏆 Pyramid 2D Quiz Race",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (isMine) LiteraryGold else EmeraldSuccess
+                                                    )
+                                                    Text(
+                                                        text = quizInviteLink.titleLine,
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (isMine) PureWhite else MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                    Button(
+                                                        onClick = { onOpenQuizRoom(quizInviteLink.roomId) },
+                                                        modifier = Modifier.heightIn(min = 48.dp)
+                                                    ) {
+                                                        Text("Play in Pyramid Connection")
                                                     }
                                                 }
                                             }
@@ -2235,6 +2264,70 @@ fun MessagesScreen(
                     }
                 },
                 confirmButton = { TextButton(onClick = { previewSharedMsg = null }) { Text("Close") } }
+            )
+        }
+
+        previewVideoMsg?.let { videoMsg ->
+            val canPlayLocalVideo = remember(videoMsg.id, videoMsg.mediaUri) {
+                MediaUtils.isVideoUriPlayable(context, videoMsg.mediaUri)
+            }
+            var videoPlaybackFailed by remember(videoMsg.id) { mutableStateOf(false) }
+            val thumbBitmap = MediaUtils.rememberBase64Bitmap(videoMsg.mediaData)
+            AlertDialog(
+                onDismissRequest = { previewVideoMsg = null },
+                title = { Text("Video Clip • ${videoMsg.audioDurationSec.formatMmSs()}") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(220.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(DeepNavy),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (thumbBitmap != null) {
+                                Image(
+                                    bitmap = thumbBitmap.asImageBitmap(),
+                                    contentDescription = "Video thumbnail",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                            if (canPlayLocalVideo && !videoPlaybackFailed && !videoMsg.mediaUri.isNullOrBlank()) {
+                                var videoRef by remember(videoMsg.id) { mutableStateOf<VideoView?>(null) }
+                                DisposableEffect(videoMsg.id) {
+                                    onDispose { runCatching { videoRef?.stopPlayback() } }
+                                }
+                                AndroidView(
+                                    factory = { ctx ->
+                                        VideoView(ctx).apply {
+                                            setVideoURI(Uri.parse(videoMsg.mediaUri))
+                                            setOnErrorListener { _, _, _ ->
+                                                videoPlaybackFailed = true
+                                                true
+                                            }
+                                            setOnPreparedListener { mp ->
+                                                mp.isLooping = true
+                                                start()
+                                            }
+                                            videoRef = this
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                        }
+                        if (!canPlayLocalVideo || videoPlaybackFailed) {
+                            Text(
+                                text = "Preview thumbnail shown — the original full-resolution clip is stored on the sender's device.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { previewVideoMsg = null }) { Text("Close") } }
             )
         }
 

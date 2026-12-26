@@ -131,8 +131,10 @@ import com.example.data.Comment
 import com.example.data.DeveloperProfile
 import com.example.data.detectPostLanguage
 import com.example.data.badgeTier
+import com.example.data.clampVideoDurationSec
 import com.example.data.formatPostDateLabel
 import com.example.data.isCurrentlyOnline
+import com.example.data.resolvePostBodyWithMediaFallback
 import com.example.data.FOUNDER_DISPLAY_CREDIT
 import com.example.data.FOUNDER_NAME
 import com.example.data.FOUNDER_PRIMARY_EMAIL
@@ -2979,18 +2981,17 @@ fun PostComposerSheet(
                     publishError = null
                     isSubmitting = true
                     val tags = hashtagsInput.split(Regex("[,\\s]+")).filter { it.isNotBlank() }
-                    val finalDuration = if (pickedMediaType == "VIDEO") {
-                        pickedVideoDurationSec.coerceIn(1L, 86400L)
-                    } else if (postType == PostType.VIDEO) {
-                        45L
-                    } else {
-                        0L
-                    }
+                    val resolvedBody = resolvePostBodyWithMediaFallback(body, title, pickedMediaType)
+                    val finalDuration = clampVideoDurationSec(
+                        durationSec = if (pickedMediaType == "VIDEO") pickedVideoDurationSec else 0L,
+                        mediaType = pickedMediaType,
+                        postTypeName = postType.name
+                    )
                     onPublish(
                         postType,
                         category,
                         title,
-                        body,
+                        resolvedBody,
                         tags,
                         quoteBackground,
                         quoteFontStyle,
@@ -3011,7 +3012,9 @@ fun PostComposerSheet(
                         }
                     }
                 },
-                enabled = body.trim().isNotEmpty() && !isProcessingMedia && !isSubmitting,
+                enabled = (body.trim().isNotEmpty() || pickedMediaType in setOf("IMAGE", "VIDEO")) &&
+                    !isProcessingMedia &&
+                    !isSubmitting,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp)

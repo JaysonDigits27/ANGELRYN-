@@ -2454,3 +2454,102 @@ test("Private Notes, Shared Notes, Note Forms, NOTE_SHARE/NOTE_FORM notification
   await assertFails(charlieDb.collection("conversations").doc("grp_last_1").delete());
   await assertSucceeds(bobDb.collection("conversations").doc("grp_last_1").delete());
 });
+
+test("Pyramid 2D Kahoot Quiz Rooms: invite/link isolation, question_sets, player score isolation, and QUIZ_INVITE notifications", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const now = pastDate(2000);
+
+  // Alice creates a 2D Quiz room inviting Bob (All/Custom friends)
+  await assertSucceeds(
+    aliceDb.collection("pyramid_quiz_rooms").doc("pquiz_test1").set({
+      ownerId: ALICE_UID,
+      hostId: ALICE_UID,
+      hostName: "Alice Rivera",
+      title: "School Science Race",
+      topic: "Science",
+      sourceType: "AI_TOPIC",
+      inviteAllFriends: false,
+      invitedUserIds: [ALICE_UID, BOB_UID],
+      status: "LOBBY",
+      eliminateOnWrong: true,
+      secondsPerQuestion: 20,
+      questionCount: 2,
+      currentQuestionIndex: 0,
+      questionStartedAtMs: 0,
+      questionEndsAtMs: 0,
+      feedShared: false,
+      winnerName: "",
+      winnerScore: 0,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Host Alice uploads question set (supports up to 250 questions for custom 100+)
+  await assertSucceeds(
+    aliceDb.collection("pyramid_quiz_rooms").doc("pquiz_test1").collection("question_sets").doc("main").set({
+      roomId: "pquiz_test1",
+      hostId: ALICE_UID,
+      questions: [
+        { id: "q_1", prompt: "H2O is?", type: "IDENTIFICATION", options: [], correctIndex: 0, acceptedAnswer: "Water" }
+      ],
+    })
+  );
+
+  // Invited Bob can list rooms where he is invited; uninvited Charlie cannot list Bob/Alice's private room
+  await assertSucceeds(bobDb.collection("pyramid_quiz_rooms").where("invitedUserIds", "array-contains", BOB_UID).get());
+  await assertFails(charlieDb.collection("pyramid_quiz_rooms").where("hostId", "==", ALICE_UID).get());
+
+  // Bob joins with his own nickname & 2D animal, but cannot overwrite Alice's player doc
+  await assertSucceeds(
+    bobDb.collection("pyramid_quiz_rooms").doc("pquiz_test1").collection("players").doc(BOB_UID).set({
+      roomId: "pquiz_test1",
+      displayName: "Bob Santos",
+      nickname: "SpeedyFox",
+      animalKey: "fox",
+      score: 0,
+      eliminated: false,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    bobDb.collection("pyramid_quiz_rooms").doc("pquiz_test1").collection("players").doc(ALICE_UID).set({
+      roomId: "pquiz_test1",
+      nickname: "Hacker",
+      score: 99999,
+    })
+  );
+
+  // Bob cannot hijack host status or advance questions; host Alice can start & advance
+  await assertFails(
+    bobDb.collection("pyramid_quiz_rooms").doc("pquiz_test1").update({
+      status: "PLAYING",
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("pyramid_quiz_rooms").doc("pquiz_test1").update({
+      status: "PLAYING",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // QUIZ_INVITE notification succeeds
+  await assertSucceeds(
+    aliceDb.collection("users").doc(BOB_UID).collection("notifications").doc("nq_1").set({
+      recipientId: BOB_UID,
+      actorId: ALICE_UID,
+      actorName: "Alice Rivera",
+      type: "QUIZ_INVITE",
+      message: "invited you to 2D Quiz Race: \"School Science Race\"!",
+      targetId: "pquiz_test1",
+      secondaryTargetId: ALICE_UID,
+      readStatus: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+});
+

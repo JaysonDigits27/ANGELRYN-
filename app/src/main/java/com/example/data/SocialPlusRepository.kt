@@ -111,7 +111,7 @@ class SocialPlusRepository(
             val payload = mutableMapOf<String, Any>(
                 "authorId" to uid,
                 "authorName" to author.displayName.ifBlank { "Poet" }.take(80),
-                "authorUsername" to author.username.take(40),
+                "authorUsername" to author.username.ifBlank { "poet" }.take(40),
                 "authorAvatarKey" to author.avatarKey.ifBlank { "quill_navy" }.take(60),
                 "mediaType" to resolvedType,
                 "text" to text.trim().take(1200),
