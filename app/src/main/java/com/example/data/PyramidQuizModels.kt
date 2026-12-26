@@ -11,6 +11,7 @@ const val PYRAMID_QUIZ_CUSTOM_MAX_QUESTIONS = 250
 const val PYRAMID_QUIZ_DEFAULT_SECONDS = 20
 const val PYRAMID_QUIZ_MIN_SECONDS = 10
 const val PYRAMID_QUIZ_MAX_SECONDS = 60
+const val PYRAMID_QUIZ_RANK_SECONDS = 10
 const val PYRAMID_QUIZ_LINK_PREFIX = "angelryn://pyramid-quiz/"
 const val PYRAMID_QUIZ_MSG_PREFIX = "[[ANGELRYN_QUIZ:"
 
@@ -128,12 +129,14 @@ data class PyramidQuizRoom(
     val inviteAllFriends: Boolean = true,
     val invitedUserIds: List<String> = emptyList(),
     val status: String = "LOBBY", // LOBBY | PLAYING | FINISHED
+    val phase: String = "QUESTION", // QUESTION | RANKING | FINISHED
     val eliminateOnWrong: Boolean = true,
     val secondsPerQuestion: Long = PYRAMID_QUIZ_DEFAULT_SECONDS.toLong(),
     val questionCount: Long = 0L,
     val currentQuestionIndex: Long = 0L,
     val questionStartedAtMs: Long = 0L,
     val questionEndsAtMs: Long = 0L,
+    val rankingEndsAtMs: Long = 0L,
     val feedShared: Boolean = false,
     val winnerName: String = "",
     val winnerScore: Long = 0L,
@@ -143,6 +146,14 @@ data class PyramidQuizRoom(
     fun sourceEnum(): QuizSourceType = QuizSourceType.fromRaw(sourceType)
     fun clampedSeconds(): Int = secondsPerQuestion.toInt().coerceIn(PYRAMID_QUIZ_MIN_SECONDS, PYRAMID_QUIZ_MAX_SECONDS)
     fun activeQuestionIdx(): Int = currentQuestionIndex.toInt().coerceAtLeast(0)
+    fun isRankingPhase(): Boolean = status == "PLAYING" && phase.equals("RANKING", ignoreCase = true)
+}
+
+fun computeQuizCountdownSeconds(endsAtMs: Long, nowMs: Long, maxSeconds: Int): Int {
+    if (endsAtMs <= 0L) return 0
+    val safeMaxMs = maxSeconds.coerceAtLeast(1) * 1000L
+    val remainingMs = (endsAtMs - nowMs).coerceIn(0L, safeMaxMs)
+    return ((remainingMs + 999L) / 1000L).toInt()
 }
 
 fun clampAiQuizQuestionCount(requested: Int): Int =
@@ -241,6 +252,7 @@ data class ParsedQuizInviteMessage(
 
 private val QUIZ_ID_REGEX = Regex("^[a-zA-Z0-9_\\-]{4,80}$")
 private val QUIZ_DEEP_LINK_REGEX = Regex("angelryn://pyramid-quiz/([a-zA-Z0-9_\\-]{4,80})")
+private val QUIZ_EMBEDDED_ID_REGEX = Regex("\\b(pquiz_[a-zA-Z0-9_\\-]{4,80})\\b", RegexOption.IGNORE_CASE)
 
 fun parseQuizShareMessage(text: String): ParsedQuizInviteMessage? {
     if (text.startsWith(PYRAMID_QUIZ_MSG_PREFIX)) {
@@ -258,10 +270,32 @@ fun parseQuizShareMessage(text: String): ParsedQuizInviteMessage? {
             }
         }
     }
-    val linkMatch = QUIZ_DEEP_LINK_REGEX.find(text) ?: return null
-    val roomId = linkMatch.groupValues.getOrNull(1)?.trim().orEmpty()
-    if (!QUIZ_ID_REGEX.matches(roomId)) return null
-    return ParsedQuizInviteMessage(roomId = roomId, titleLine = "Pyramid 2D Quiz Race")
+    val linkMatch = QUIZ_DEEP_LINK_REGEX.find(text)
+    if (linkMatch != null) {
+        val roomId = linkMatch.groupValues.getOrNull(1)?.trim().orEmpty()
+        if (QUIZ_ID_REGEX.matches(roomId)) {
+            return ParsedQuizInviteMessage(roomId = roomId, titleLine = "Pyramid 2D Quiz Race")
+        }
+    }
+    val embeddedMatch = QUIZ_EMBEDDED_ID_REGEX.find(text)
+    if (embeddedMatch != null) {
+        val roomId = embeddedMatch.groupValues.getOrNull(1)?.trim().orEmpty()
+        if (QUIZ_ID_REGEX.matches(roomId)) {
+            return ParsedQuizInviteMessage(roomId = roomId, titleLine = "Pyramid 2D Quiz Race")
+        }
+    }
+    return null
+}
+
+fun extractQuizRoomIdFromInput(rawInput: String): String? {
+    parseQuizShareMessage(rawInput)?.roomId?.let { return it }
+    val trimmed = rawInput.trim().trim('.', ',', '!', '?', '"', '\'', ')', '(')
+    if (trimmed.isBlank()) return null
+    val afterSlash = trimmed.substringAfterLast('/').trim()
+    if (afterSlash.startsWith("pquiz_", ignoreCase = true) && QUIZ_ID_REGEX.matches(afterSlash)) {
+        return afterSlash
+    }
+    return trimmed.takeIf { QUIZ_ID_REGEX.matches(it) }
 }
 
 /**
@@ -380,3 +414,83 @@ fun buildQuizFeedSummaryPost(
     }.trim()
     return postTitle to lines
 }
+
+fun buildQuizInviteFeedPost(room: PyramidQuizRoom): Triple<String, String, List<String>> {
+    val cleanTitle = room.title.trim().ifBlank { "Pyramid 2D Quiz Race" }
+    val cleanTopic = room.topic.trim().ifBlank { "General Knowledge" }
+    val postTitle = "🏆 Join 2D Quiz Race: $cleanTitle"
+    val body = buildString {
+        appendLine("Admin: ${room.hostName.ifBlank { "Host" }} • Topic: $cleanTopic • ${room.questionCount} Questions")
+        appendLine("Mode: ${if (room.eliminateOnWrong) "Elimination Race" else "Points Race"} (${room.clampedSeconds()}s/question)")
+        appendLine()
+        appendLine("Room ID: ${room.id}")
+        appendLine("Tap below or paste the Room ID inside Pyramid Connection -> 2D Quiz to join with your animal racer!")
+        appendLine(buildPyramidQuizInviteLink(room.id))
+    }.trim()
+    val tags = listOf("#PyramidQuiz", "#QuizInvite", "#ANGELRYN")
+    return Triple(postTitle, body, tags)
+}
+
+fun buildQuizPrivateNoteTitleAndBody(
+    room: PyramidQuizRoom,
+    rankedPlayers: List<PyramidQuizPlayer>
+): Pair<String, String> {
+    val cleanTitle = room.title.trim().ifBlank { "2D Quiz Race" }
+    val noteTitle = "🏆 Quiz Results: $cleanTitle (${room.id})".take(150)
+    val winner = rankedPlayers.firstOrNull()
+    val noteBody = buildString {
+        appendLine("Room ID: ${room.id}")
+        appendLine("Invite Link: ${buildPyramidQuizInviteLink(room.id)}")
+        appendLine("Admin: ${room.hostName.ifBlank { "Host" }}")
+        appendLine("Topic: ${room.topic.ifBlank { "General Knowledge" }} • ${room.questionCount} Questions")
+        appendLine("Mode: ${if (room.eliminateOnWrong) "Elimination Race" else "Points Race"}")
+        if (winner != null) {
+            appendLine("Winner: ${winner.animalEnum().badgeEmoji} ${winner.effectiveNickname()} — ${winner.score} pts")
+        }
+        appendLine()
+        appendLine("=== FINAL RANKINGS (${rankedPlayers.size} Players) ===")
+        if (rankedPlayers.isEmpty()) {
+            appendLine("No player scores recorded.")
+        } else {
+            rankedPlayers.forEachIndexed { idx, p ->
+                val medal = when (idx) {
+                    0 -> "🥇 #1"
+                    1 -> "🥈 #2"
+                    2 -> "🥉 #3"
+                    else -> "#${idx + 1}"
+                }
+                val elimLabel = if (p.eliminated) " [Eliminated]" else ""
+                appendLine("$medal ${p.animalEnum().badgeEmoji} ${p.effectiveNickname()} — ${p.score} pts (${p.correctCount}✓ / ${p.wrongCount}✗)$elimLabel")
+            }
+        }
+    }.trim()
+    return noteTitle to noteBody
+}
+
+fun buildQuizGroupScoreShareMessage(
+    room: PyramidQuizRoom,
+    rankedPlayers: List<PyramidQuizPlayer>
+): String {
+    val cleanTitle = room.title.trim().ifBlank { "Pyramid 2D Quiz Race" }
+    val cleanTopic = room.topic.trim().ifBlank { "General Knowledge" }
+    val scoresBlock = if (rankedPlayers.isEmpty()) {
+        "No scores yet."
+    } else {
+        rankedPlayers.take(15).mapIndexed { idx, p ->
+            val medal = when (idx) {
+                0 -> "🥇 #1"
+                1 -> "🥈 #2"
+                2 -> "🥉 #3"
+                else -> "#${idx + 1}"
+            }
+            "$medal ${p.animalEnum().badgeEmoji} ${p.effectiveNickname()}: ${p.score} pts (${p.correctCount}✓)"
+        }.joinToString("\n")
+    }
+    return buildString {
+        appendLine("$PYRAMID_QUIZ_MSG_PREFIX${room.id.trim()}]] $cleanTitle • Final Group Scoreboard")
+        appendLine("Topic: $cleanTopic • Room ID: ${room.id}")
+        appendLine(scoresBlock)
+        append(buildPyramidQuizInviteLink(room.id))
+    }
+}
+

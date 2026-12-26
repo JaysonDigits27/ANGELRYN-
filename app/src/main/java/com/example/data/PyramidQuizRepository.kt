@@ -513,6 +513,23 @@ class PyramidQuizRepository(
         awaitClose { reg.remove() }
     }
 
+    suspend fun fetchRoomById(roomId: String): Result<PyramidQuizRoom?> {
+        val clean = roomId.trim()
+        if (clean.isBlank()) return Result.success(null)
+        return try {
+            val snap = roomDoc(clean).get().await()
+            val room = snap.toObject(
+                PyramidQuizRoom::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            )?.takeIf { snap.exists() }?.copy(id = snap.id)
+            Result.success(room)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            handleFirestoreError(e, OperationType.GET, "pyramid_quiz_rooms/$clean")
+            Result.failure(e)
+        }
+    }
+
     suspend fun createQuizRoom(
         ownerId: String,
         host: UserProfile,
@@ -547,7 +564,7 @@ class PyramidQuizRepository(
             .take(250)
         val cleanTitle = title.trim().ifBlank { "Pyramid Quiz Race" }.take(80)
         val cleanTopic = topic.trim().ifBlank { "General Knowledge" }.take(60)
-        val cleanHostName = host.displayName.ifBlank { "Host" }.take(80)
+        val cleanHostName = host.displayName.trim().ifBlank { "Host" }.take(80)
         val safeSec = secondsPerQuestion.coerceIn(PYRAMID_QUIZ_MIN_SECONDS, PYRAMID_QUIZ_MAX_SECONDS).toLong()
 
         val roomPayload = mapOf(
@@ -560,12 +577,14 @@ class PyramidQuizRepository(
             "inviteAllFriends" to inviteAllFriends,
             "invitedUserIds" to invitedIds,
             "status" to "LOBBY",
+            "phase" to "QUESTION",
             "eliminateOnWrong" to eliminateOnWrong,
             "secondsPerQuestion" to safeSec,
             "questionCount" to cleanQuestions.size.toLong(),
             "currentQuestionIndex" to 0L,
             "questionStartedAtMs" to 0L,
             "questionEndsAtMs" to 0L,
+            "rankingEndsAtMs" to 0L,
             "feedShared" to false,
             "winnerName" to "",
             "winnerScore" to 0L,
@@ -613,29 +632,33 @@ class PyramidQuizRepository(
             ref.collection("question_sets").document("main").set(questionSetPayload).await()
             ref.collection("players").document(uid).set(hostPlayerPayload).await()
 
-            // Best-effort invite notifications so friends receive instant deep-link invites
-            invitedFriends.filter { it.userId != uid }.take(30).forEach { friend ->
-                runCatching {
-                    val nid = "n_${UUID.randomUUID().toString().replace("-", "").take(14)}"
-                    db.collection("users").document(friend.userId).collection("notifications").document(nid)
-                        .set(
-                            mapOf(
-                                "recipientId" to friend.userId,
-                                "actorId" to uid,
-                                "actorName" to cleanHostName,
-                                "actorUsername" to host.username.ifBlank { "writer" }.take(40),
-                                "actorAvatarKey" to host.avatarKey.ifBlank { "quill_navy" }.take(60),
-                                "type" to NotificationType.QUIZ_INVITE.name,
-                                "message" to "invited you to 2D Quiz Race: \"$cleanTitle\" (${cleanQuestions.size}Q)!",
-                                "targetId" to roomId,
-                                "secondaryTargetId" to ownerId.ifBlank { uid },
-                                "readStatus" to false,
-                                "createdAt" to FieldValue.serverTimestamp(),
-                                "updatedAt" to FieldValue.serverTimestamp()
-                            )
-                        ).await()
+            // Best-effort invite notifications so every invited friend receives an instant deep-link invite
+            invitedFriends
+                .filter { it.userId.isNotBlank() && it.userId != uid }
+                .distinctBy { it.userId }
+                .take(200)
+                .forEach { friend ->
+                    runCatching {
+                        val nid = "n_${UUID.randomUUID().toString().replace("-", "").take(14)}"
+                        db.collection("users").document(friend.userId).collection("notifications").document(nid)
+                            .set(
+                                mapOf(
+                                    "recipientId" to friend.userId,
+                                    "actorId" to uid,
+                                    "actorName" to cleanHostName,
+                                    "actorUsername" to host.username.ifBlank { "writer" }.take(40),
+                                    "actorAvatarKey" to host.avatarKey.ifBlank { "quill_navy" }.take(60),
+                                    "type" to NotificationType.QUIZ_INVITE.name,
+                                    "message" to "invited you to 2D Quiz ($roomId): \"$cleanTitle\" (${cleanQuestions.size}Q)!",
+                                    "targetId" to roomId,
+                                    "secondaryTargetId" to ownerId.ifBlank { uid },
+                                    "readStatus" to false,
+                                    "createdAt" to FieldValue.serverTimestamp(),
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            ).await()
+                    }
                 }
-            }
             Result.success(roomId)
         } catch (e: Exception) {
             if (e is CancellationException) throw e
@@ -714,9 +737,33 @@ class PyramidQuizRepository(
             roomDoc(room.id).update(
                 mapOf(
                     "status" to "PLAYING",
+                    "phase" to "QUESTION",
                     "currentQuestionIndex" to 0L,
                     "questionStartedAtMs" to now,
                     "questionEndsAtMs" to ends,
+                    "rankingEndsAtMs" to 0L,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            handleFirestoreError(e, OperationType.UPDATE, "pyramid_quiz_rooms/${room.id}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun startQuestionRankingPhase(room: PyramidQuizRoom): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (uid != room.hostId) return Result.failure(IllegalStateException("Only the Quiz Admin can advance phases."))
+        if (room.status != "PLAYING" || room.isRankingPhase()) return Result.success(Unit)
+        val now = System.currentTimeMillis()
+        val rankEnds = now + PYRAMID_QUIZ_RANK_SECONDS * 1000L
+        return try {
+            roomDoc(room.id).update(
+                mapOf(
+                    "phase" to "RANKING",
+                    "rankingEndsAtMs" to rankEnds,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -737,6 +784,7 @@ class PyramidQuizRepository(
     ): Result<Boolean> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         if (room.status != "PLAYING") return Result.failure(IllegalStateException("The quiz race is not active."))
+        if (room.isRankingPhase()) return Result.failure(IllegalStateException("Time's up! Viewing the 10-second live rankings."))
         if (player.eliminated) return Result.failure(IllegalStateException("You are eliminated from the race, but you can still watch the scores!"))
         val qIdx = room.activeQuestionIdx().toLong()
         if (qIdx in player.answeredQuestionIndices) {
@@ -796,6 +844,8 @@ class PyramidQuizRepository(
                 roomDoc(room.id).update(
                     mapOf(
                         "status" to "FINISHED",
+                        "phase" to "FINISHED",
+                        "rankingEndsAtMs" to 0L,
                         "winnerName" to (winner?.effectiveNickname() ?: ""),
                         "winnerScore" to (winner?.score ?: 0L),
                         "updatedAt" to FieldValue.serverTimestamp()
@@ -806,6 +856,8 @@ class PyramidQuizRepository(
                 val ends = now + room.clampedSeconds() * 1000L
                 roomDoc(room.id).update(
                     mapOf(
+                        "phase" to "QUESTION",
+                        "rankingEndsAtMs" to 0L,
                         "currentQuestionIndex" to nextIdx.toLong(),
                         "questionStartedAtMs" to now,
                         "questionEndsAtMs" to ends,

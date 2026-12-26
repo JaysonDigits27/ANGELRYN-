@@ -1699,4 +1699,57 @@ class ExampleUnitTest {
     assertFalse(com.example.data.isPlayableVideoUriFormat("   "))
     assertFalse(com.example.data.isPlayableVideoUriFormat("invalid://scheme"))
   }
+
+  @Test
+  fun quizRoomIdExtraction_tenSecondRanking_andNotesResultBuilders_workCleanly() {
+    // 1. Room ID extraction from deep link, Room ID text, or bare ID
+    assertEquals("pquiz_abc123", com.example.data.extractQuizRoomIdFromInput("angelryn://pyramid-quiz/pquiz_abc123"))
+    assertEquals("pquiz_xyz789", com.example.data.extractQuizRoomIdFromInput("Join my quiz! Room ID: pquiz_xyz789"))
+    assertEquals("pquiz_9988", com.example.data.extractQuizRoomIdFromInput("  pquiz_9988  "))
+    assertNull(com.example.data.extractQuizRoomIdFromInput("   "))
+
+    // 2. 10-second ranking phase & per-second countdown
+    val rankRoom = com.example.data.PyramidQuizRoom(
+      id = "pquiz_rank1",
+      title = "Literary Finals",
+      topic = "Poetry",
+      questionCount = 10L,
+      status = "PLAYING",
+      phase = "RANKING",
+      rankingEndsAtMs = 20_000L,
+      hostName = "Teacher Ana"
+    )
+    assertTrue(rankRoom.isRankingPhase())
+    assertFalse(rankRoom.copy(phase = "QUESTION").isRankingPhase())
+    assertEquals(10, com.example.data.computeQuizCountdownSeconds(20_000L, 10_000L, com.example.data.PYRAMID_QUIZ_RANK_SECONDS))
+    assertEquals(7, com.example.data.computeQuizCountdownSeconds(20_000L, 13_500L, com.example.data.PYRAMID_QUIZ_RANK_SECONDS))
+    assertEquals(1, com.example.data.computeQuizCountdownSeconds(20_000L, 19_900L, com.example.data.PYRAMID_QUIZ_RANK_SECONDS))
+    assertEquals(0, com.example.data.computeQuizCountdownSeconds(20_000L, 20_500L, com.example.data.PYRAMID_QUIZ_RANK_SECONDS))
+
+    // 3. Invite Feed Post includes Room ID & clickable invite link
+    val (inviteTitle, inviteBody, inviteTags) = com.example.data.buildQuizInviteFeedPost(rankRoom)
+    assertTrue(inviteTitle.contains("Literary Finals"))
+    assertTrue(inviteBody.contains("pquiz_rank1"))
+    assertTrue(inviteBody.contains("angelryn://pyramid-quiz/pquiz_rank1"))
+    assertNotNull(com.example.data.parseQuizShareMessage(inviteBody))
+    assertTrue("#PyramidQuiz" in inviteTags)
+
+    // 4. Private Note & Group Scoreboard formatters preserve rankings & scores
+    val players = listOf(
+      com.example.data.PyramidQuizPlayer(userId = "u1", nickname = "FoxRacer", animalKey = "FOX", score = 2500L, correctCount = 3L, wrongCount = 0L),
+      com.example.data.PyramidQuizPlayer(userId = "u2", nickname = "OwlRacer", animalKey = "OWL", score = 1200L, correctCount = 1L, wrongCount = 2L, eliminated = true)
+    )
+    val (noteTitle, noteBody) = com.example.data.buildQuizPrivateNoteTitleAndBody(rankRoom, players)
+    assertTrue(noteTitle.contains("Literary Finals"))
+    assertTrue(noteBody.contains("pquiz_rank1"))
+    assertTrue(noteBody.contains("FoxRacer"))
+    assertTrue(noteBody.contains("2500 pts"))
+    assertTrue(noteBody.contains("OwlRacer"))
+    assertTrue(noteBody.contains("[Eliminated]"))
+
+    val groupScoreMsg = com.example.data.buildQuizGroupScoreShareMessage(rankRoom, players)
+    assertTrue(groupScoreMsg.contains("pquiz_rank1"))
+    assertTrue(groupScoreMsg.contains("FoxRacer"))
+    assertTrue(groupScoreMsg.contains("2500 pts"))
+  }
 }

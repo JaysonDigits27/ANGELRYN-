@@ -369,6 +369,7 @@ private fun AngelrynAppShell(
     var selectedBook by remember { mutableStateOf<Book?>(null) }
     var selectedConversation by remember { mutableStateOf<Conversation?>(null) }
     var pendingNoteFormId by remember { mutableStateOf<String?>(null) }
+    var pendingQuizNoteId by remember { mutableStateOf<String?>(null) }
     var deepLinkQuizTriggerNonce by remember { mutableIntStateOf(0) }
     var selectedLiveRoomId by remember { mutableStateOf<String?>(null) }
     var selectedPyramidRoomId by remember { mutableStateOf<String?>(null) }
@@ -430,6 +431,7 @@ private fun AngelrynAppShell(
     val angelAiMeta by vm.angelAiMeta.collectAsStateWithLifecycle()
     val isAngelAiHiddenFromInbox by vm.isAngelAiHiddenFromInbox.collectAsStateWithLifecycle()
     val unreadMessagesCount = rawUnreadMessagesCount + (if (angelAiMeta?.hasUnread == true && !isAngelAiHiddenFromInbox) 1 else 0)
+    val friendships by vm.friendships.collectAsStateWithLifecycle()
     val friendIds by vm.friendIds.collectAsStateWithLifecycle()
     val followerIds by vm.followerIds.collectAsStateWithLifecycle()
     val incomingFriendRequests by vm.incomingFriendRequests.collectAsStateWithLifecycle()
@@ -500,15 +502,73 @@ private fun AngelrynAppShell(
     val pendingOutgoingIds = remember(sentFriendRequests) { sentFriendRequests.map { it.toUserId }.toSet() }
     val incomingRequestIds = remember(incomingFriendRequests) { incomingFriendRequests.map { it.fromUserId }.toSet() }
     val onlineWriterIds = remember(onlineWriters) { onlineWriters.map { it.userId }.toSet() }
-    val writersById = remember(writers, currentUser) {
+    val writersById = remember(writers, currentUser, friendships, incomingFriendRequests, sentFriendRequests) {
         buildMap {
+            friendships.forEach { fs ->
+                val otherId = fs.userIds.firstOrNull { it.isNotBlank() && it != vm.currentUserId }
+                if (!otherId.isNullOrBlank()) {
+                    val fName = fs.userNames[otherId]?.ifBlank { null } ?: "ANGELRYN Friend"
+                    put(
+                        otherId,
+                        UserProfile(
+                            id = otherId,
+                            userId = otherId,
+                            username = fName.lowercase().replace(Regex("[^a-z0-9]"), "").ifBlank { "friend" },
+                            displayName = fName,
+                            avatarKey = "quill_navy",
+                            publicAccount = false
+                        )
+                    )
+                }
+            }
+            incomingFriendRequests.forEach { req ->
+                if (req.fromUserId.isNotBlank() && !containsKey(req.fromUserId)) {
+                    put(
+                        req.fromUserId,
+                        UserProfile(
+                            id = req.fromUserId,
+                            userId = req.fromUserId,
+                            username = req.fromUsername.ifBlank { "friend" },
+                            displayName = req.fromName.ifBlank { "ANGELRYN Writer" },
+                            avatarKey = req.fromAvatarKey.ifBlank { "quill_navy" },
+                            publicAccount = false
+                        )
+                    )
+                }
+            }
+            sentFriendRequests.forEach { req ->
+                if (req.toUserId.isNotBlank() && !containsKey(req.toUserId)) {
+                    put(
+                        req.toUserId,
+                        UserProfile(
+                            id = req.toUserId,
+                            userId = req.toUserId,
+                            username = req.toUsername.ifBlank { "friend" },
+                            displayName = req.toName.ifBlank { "ANGELRYN Writer" },
+                            avatarKey = req.toAvatarKey.ifBlank { "quill_navy" },
+                            publicAccount = false
+                        )
+                    )
+                }
+            }
             writers.forEach { put(it.userId, it) }
             currentUser?.let { put(it.userId, it) }
         }
     }
-    val inviteCandidateProfiles = remember(writers, friendIds, vm.currentUserId) {
-        val myFriends = writers.filter { it.userId in friendIds && it.userId != vm.currentUserId }
+    val inviteCandidateProfiles = remember(writers, writersById, friendIds, vm.currentUserId) {
+        val myFriends = friendIds
+            .asSequence()
+            .filter { it.isNotBlank() && it != vm.currentUserId }
+            .mapNotNull { writersById[it] }
+            .toList()
         if (myFriends.isNotEmpty()) myFriends else writers.filter { it.userId != vm.currentUserId }
+    }
+    val openQuizRoomFromLink: (String) -> Unit = { roomId ->
+        vm.openDeepLinkedQuizRoom(roomId)
+        deepLinkQuizTriggerNonce++
+        inspectWriterId = null
+        vm.selectWriter(null)
+        currentRoute = ROUTE_PROFILE
     }
     val livePyramidRooms = remember(pyramidRoomsState) {
         (pyramidRoomsState as? UiState.Success)?.data.orEmpty()
@@ -1070,7 +1130,8 @@ private fun AngelrynAppShell(
                                     vm.selectPyramidRoom(roomId)
                                     vm.submitPyramidJoinRequest(roomId, 0L)
                                     currentRoute = ROUTE_LIVE
-                                }
+                                },
+                                onOpenQuizRoom = openQuizRoomFromLink
                             )
 
                             ROUTE_DISCOVER -> {
@@ -1405,7 +1466,8 @@ private fun AngelrynAppShell(
                                 },
                                 onAuthorClick = openWriterProfile,
                                 unseenIncomingCount = pendingFriendRequestCount,
-                                onMarkRequestsSeen = vm::markIncomingRequestsSeen
+                                onMarkRequestsSeen = vm::markIncomingRequestsSeen,
+                                writersByIdOverride = writersById
                             )
 
                             ROUTE_NOTIFICATIONS -> NotificationsScreen(
@@ -1787,7 +1849,20 @@ private fun AngelrynAppShell(
                                     onDeleteQuizRoom = vm::deleteQuizRoom,
                                     onQuizCopyFeedback = { msg -> vm.showBanner(msg) },
                                     onClearQuizError = vm::clearQuizError,
-                                    deepLinkQuizTriggerNonce = deepLinkQuizTriggerNonce
+                                    deepLinkQuizTriggerNonce = deepLinkQuizTriggerNonce,
+                                    onOpenFriends = { currentRoute = ROUTE_FRIENDS },
+                                    onOpenQuizRoom = openQuizRoomFromLink,
+                                    onStartQuestionRanking = vm::startQuestionRankingPhase,
+                                    onShareQuizInviteToFeed = vm::shareQuizInviteToPublicFeed,
+                                    onShareQuizScoresToGroupChat = vm::shareQuizScoresToGroupChat,
+                                    onAutoSaveQuizResultToPrivateNote = { room, ranked ->
+                                        notesVm.saveQuizResultNote(room, ranked, showBannerOnSaved = false)
+                                    },
+                                    onOpenQuizResultInPrivateNotes = { room, ranked ->
+                                        notesVm.saveQuizResultNote(room, ranked, showBannerOnSaved = true)
+                                        pendingQuizNoteId = "note_quiz_${room.id}"
+                                        currentRoute = ROUTE_PRIVATE_NOTES
+                                    }
                                 )
                             }
 
@@ -1882,8 +1957,12 @@ private fun AngelrynAppShell(
 
                             ROUTE_PRIVATE_NOTES -> {
                                 val activeUser = currentUser ?: UserProfile(userId = vm.currentUserId, displayName = "ANGELRYN User")
-                                val friendProfiles = remember(writers, friendIds, vm.currentUserId) {
-                                    writers.filter { it.userId in friendIds && it.userId != vm.currentUserId }
+                                val friendProfiles = remember(writersById, friendIds, vm.currentUserId) {
+                                    friendIds
+                                        .asSequence()
+                                        .filter { it.isNotBlank() && it != vm.currentUserId }
+                                        .mapNotNull { writersById[it] }
+                                        .toList()
                                 }
                                 val groupConversations = remember(conversationsState) {
                                     (conversationsState as? UiState.Success)?.data.orEmpty().filter { it.conversationType == "GROUP" }
@@ -1895,6 +1974,8 @@ private fun AngelrynAppShell(
                                     groupConversations = groupConversations,
                                     initialFormId = pendingNoteFormId,
                                     onConsumeInitialFormId = { pendingNoteFormId = null },
+                                    initialNoteId = pendingQuizNoteId,
+                                    onConsumeInitialNoteId = { pendingQuizNoteId = null },
                                     onSendFormToGroup = { convo, form ->
                                         vm.sendMessage(
                                             conversation = convo,
@@ -2379,6 +2460,20 @@ private fun AngelrynAppShell(
             onQuizCopyFeedback = { msg -> vm.showBanner(msg) },
             onClearQuizError = vm::clearQuizError,
             deepLinkQuizTriggerNonce = deepLinkQuizTriggerNonce,
+            onOpenQuizRoom = openQuizRoomFromLink,
+            onStartQuestionRanking = vm::startQuestionRankingPhase,
+            onShareQuizInviteToFeed = vm::shareQuizInviteToPublicFeed,
+            onShareQuizScoresToGroupChat = vm::shareQuizScoresToGroupChat,
+            onAutoSaveQuizResultToPrivateNote = { room, ranked ->
+                notesVm.saveQuizResultNote(room, ranked, showBannerOnSaved = false)
+            },
+            onOpenQuizResultInPrivateNotes = { room, ranked ->
+                notesVm.saveQuizResultNote(room, ranked, showBannerOnSaved = true)
+                pendingQuizNoteId = "note_quiz_${room.id}"
+                inspectWriterId = null
+                vm.selectWriter(null)
+                currentRoute = ROUTE_PRIVATE_NOTES
+            },
             onBookmarkClick = vm::toggleBookmark,
             onSharePost = { post -> vm.sharePost(post.id) },
             onRepostPost = { post -> repostTarget = post },

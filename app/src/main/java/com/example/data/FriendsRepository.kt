@@ -137,13 +137,13 @@ class FriendsRepository(
             db.collection("friend_requests").document(reqId).set(
                 mapOf(
                     "fromUserId" to uid,
-                    "fromName" to currentUser.displayName.ifBlank { "Poet" }.take(80),
-                    "fromUsername" to currentUser.username.ifBlank { "poet" }.take(40),
-                    "fromAvatarKey" to currentUser.avatarKey.ifBlank { "quill_navy" }.take(60),
+                    "fromName" to currentUser.displayName.trim().ifBlank { "Poet" }.take(80),
+                    "fromUsername" to currentUser.username.trim().ifBlank { "poet" }.take(40),
+                    "fromAvatarKey" to currentUser.avatarKey.trim().ifBlank { "quill_navy" }.take(60),
                     "toUserId" to targetUser.userId,
-                    "toName" to targetUser.displayName.ifBlank { "Writer" }.take(80),
-                    "toUsername" to targetUser.username.ifBlank { "writer" }.take(40),
-                    "toAvatarKey" to targetUser.avatarKey.ifBlank { "quill_navy" }.take(60),
+                    "toName" to targetUser.displayName.trim().ifBlank { "Writer" }.take(80),
+                    "toUsername" to targetUser.username.trim().ifBlank { "writer" }.take(40),
+                    "toAvatarKey" to targetUser.avatarKey.trim().ifBlank { "quill_navy" }.take(60),
                     "status" to "PENDING",
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -153,12 +153,12 @@ class FriendsRepository(
             sendFriendNotification(
                 recipientId = targetUser.userId,
                 actorId = uid,
-                actorName = currentUser.displayName.ifBlank { "A writer" },
-                actorUsername = currentUser.username,
+                actorName = currentUser.displayName.trim().ifBlank { "A writer" },
+                actorUsername = currentUser.username.trim(),
                 actorAvatarKey = currentUser.avatarKey,
                 actorAvatarData = currentUser.avatarData,
                 type = NotificationType.FRIEND_REQUEST,
-                message = "${currentUser.displayName.ifBlank { "A writer" }} sent you a friend request.",
+                message = "${currentUser.displayName.trim().ifBlank { "A writer" }} sent you a friend request.",
                 targetId = uid
             )
             Result.success(Unit)
@@ -193,8 +193,8 @@ class FriendsRepository(
                     mapOf(
                         "userIds" to sortedIds,
                         "userNames" to mapOf(
-                            request.fromUserId to request.fromName.ifBlank { "Writer" }.take(80),
-                            uid to currentUser.displayName.ifBlank { "Poet" }.take(80)
+                            request.fromUserId to request.fromName.trim().ifBlank { "Writer" }.take(80),
+                            uid to currentUser.displayName.trim().ifBlank { "Poet" }.take(80)
                         ),
                         "createdAt" to FieldValue.serverTimestamp()
                     )
@@ -204,12 +204,12 @@ class FriendsRepository(
             sendFriendNotification(
                 recipientId = request.fromUserId,
                 actorId = uid,
-                actorName = currentUser.displayName.ifBlank { "A writer" },
-                actorUsername = currentUser.username,
+                actorName = currentUser.displayName.trim().ifBlank { "A writer" },
+                actorUsername = currentUser.username.trim(),
                 actorAvatarKey = currentUser.avatarKey,
                 actorAvatarData = currentUser.avatarData,
                 type = NotificationType.FRIEND_ACCEPT,
-                message = "${currentUser.displayName.ifBlank { "A writer" }} accepted your friend request!",
+                message = "${currentUser.displayName.trim().ifBlank { "A writer" }} accepted your friend request!",
                 targetId = uid
             )
             Result.success(Unit)

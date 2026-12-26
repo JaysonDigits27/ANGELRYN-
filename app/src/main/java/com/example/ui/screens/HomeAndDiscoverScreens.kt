@@ -252,7 +252,8 @@ fun HomeFeedScreen(
     livePyramidRooms: List<PyramidRoom> = emptyList(),
     onEnterPyramidRoom: (String) -> Unit = {},
     onRequestJoinPyramid: (String) -> Unit = {},
-    onPlayBrickGame: (com.example.games.BrickGameType) -> Unit = {}
+    onPlayBrickGame: (com.example.games.BrickGameType) -> Unit = {},
+    onOpenQuizRoom: (String) -> Unit = {}
 ) {
     val refreshScope = rememberCoroutineScope()
     var selectedTab by remember { mutableStateOf(FeedDiscoveryTab.FOR_YOU) }
@@ -793,7 +794,8 @@ fun HomeFeedScreen(
                                 onDeleteClick = if (post.authorId == currentUid) ({ onDeletePost(post) }) else null,
                                 onReadFullClick = { readingPost = post },
                                 onWatchReelClick = if (post.postType == PostType.VIDEO.name || post.mediaType == "VIDEO") ({ onOpenVideos() }) else null,
-                                onPlayBrickGame = onPlayBrickGame
+                                onPlayBrickGame = onPlayBrickGame,
+                                onOpenQuizRoom = onOpenQuizRoom
                             )
                             if (activePyramidInFeed != null && index == insertPyramidAfterIdx) {
                                 Spacer(modifier = Modifier.height(12.dp))
@@ -1574,7 +1576,7 @@ fun DiscoverScreen(
                                                 .fillMaxWidth()
                                                 .minimumInteractiveComponentSize()
                                                 .clickable {
-                                                    if (hasIncoming) onOpenFriends()
+                                                    if (hasIncoming) onAddFriend(writer)
                                                     else if (!isFriend && !isPending) onAddFriend(writer)
                                                     else onOpenFriends()
                                                 }

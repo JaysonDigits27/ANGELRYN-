@@ -83,7 +83,8 @@ fun FriendsScreen(
     onMessageWriter: (UserProfile) -> Unit,
     onAuthorClick: (String) -> Unit,
     unseenIncomingCount: Int = incomingRequests.size,
-    onMarkRequestsSeen: () -> Unit = {}
+    onMarkRequestsSeen: () -> Unit = {},
+    writersByIdOverride: Map<String, UserProfile> = emptyMap()
 ) {
     val context = LocalContext.current
     var search by remember { mutableStateOf("") }
@@ -107,12 +108,33 @@ fun FriendsScreen(
             .filter { it.userId != currentUserId && it.userId !in blockedUserIds }
             .distinctBy { it.userId }
     }
-    val writersById = remember(writers) { writers.associateBy { it.userId } }
+    val writersById = remember(writers, writersByIdOverride) {
+        buildMap {
+            writersByIdOverride.forEach { (id, profile) -> put(id, profile) }
+            writers.forEach { put(it.userId, it) }
+        }
+    }
+
+    val connectedFriends = remember(friendIds, writersById, blockedUserIds, currentUserId) {
+        friendIds
+            .asSequence()
+            .filter { it.isNotBlank() && it != currentUserId && it !in blockedUserIds }
+            .map { uid ->
+                writersById[uid] ?: UserProfile(
+                    id = uid,
+                    userId = uid,
+                    username = "friend",
+                    displayName = "ANGELRYN Friend",
+                    avatarKey = "quill_navy",
+                    publicAccount = false
+                )
+            }
+            .toList()
+    }
 
     val q = search.trim().lowercase()
-    val filteredFriends = remember(writers, friendIds, onlineWriterIds, q, onlineOnly) {
-        writers
-            .filter { it.userId in friendIds }
+    val filteredFriends = remember(connectedFriends, onlineWriterIds, q, onlineOnly) {
+        connectedFriends
             .filter { !onlineOnly || (it.userId in onlineWriterIds || it.isCurrentlyOnline()) }
             .filter {
                 q.isEmpty() || it.displayName.lowercase().contains(q) ||
@@ -122,10 +144,11 @@ fun FriendsScreen(
             .sortedWith(
                 compareByDescending<UserProfile> { it.userId in onlineWriterIds || it.isCurrentlyOnline() }
                     .thenByDescending { it.points }
+                    .thenBy { it.displayName.lowercase() }
             )
     }
-    val onlineFriends = remember(writers, friendIds, onlineWriterIds) {
-        writers.filter { it.userId in friendIds && (it.userId in onlineWriterIds || it.isCurrentlyOnline()) }
+    val onlineFriends = remember(connectedFriends, onlineWriterIds) {
+        connectedFriends.filter { it.userId in onlineWriterIds || it.isCurrentlyOnline() }
     }
 
     val discoverCandidates = remember(writers, onlineWriterIds, q) {

@@ -8,12 +8,15 @@ import com.example.data.NoteAiAction
 import com.example.data.NoteAiSuggestion
 import com.example.data.NoteChecklistItem
 import com.example.data.NoteCollection
+import com.example.data.NoteColorPreset
 import com.example.data.NoteForm
 import com.example.data.NoteFormQuestion
 import com.example.data.NoteFormQuestionType
 import com.example.data.NoteFormResponse
 import com.example.data.NoteLockMode
 import com.example.data.NoteMood
+import com.example.data.NotePrivacy
+import com.example.data.NoteTemplateType
 import com.example.data.isAgePrompt
 import com.example.data.isBirthdayPrompt
 import com.example.data.NoteNotificationPrefs
@@ -589,6 +592,54 @@ class PrivateNotesViewModel(
                     }
             }
             onResult(mapped)
+        }
+    }
+
+    fun saveQuizResultNote(
+        room: com.example.data.PyramidQuizRoom,
+        rankedPlayers: List<com.example.data.PyramidQuizPlayer>,
+        showBannerOnSaved: Boolean = false
+    ) {
+        if (room.id.isBlank()) return
+        val noteId = "note_quiz_${room.id}"
+        val existing = (myNotesState.value as? UiState.Success)?.data.orEmpty().firstOrNull { it.id == noteId }
+        val (noteTitle, noteBody) = com.example.data.buildQuizPrivateNoteTitleAndBody(room, rankedPlayers)
+        if (existing != null && existing.title == noteTitle && existing.body == noteBody && !existing.isDeleted) {
+            if (showBannerOnSaved) {
+                _bannerMessage.value = "Quiz results already saved in your Private Notes!"
+            }
+            return
+        }
+        val note = (existing ?: PrivateNote(
+            id = noteId,
+            ownerId = currentUserId,
+            templateType = NoteTemplateType.LINED_PAPER.name,
+            colorKey = NoteColorPreset.LAVENDER.name,
+            emoji = "🏆",
+            collectionId = "my_thoughts",
+            collectionName = "Quiz Results",
+            privacy = NotePrivacy.SELECTED_FRIENDS.name,
+            isPinned = true
+        )).copy(
+            id = noteId,
+            ownerId = currentUserId,
+            title = noteTitle,
+            body = noteBody,
+            isDeleted = false,
+            isDraft = false
+        )
+        viewModelScope.launch {
+            repo.saveNote(note, isNew = existing == null)
+                .onSuccess {
+                    if (showBannerOnSaved) {
+                        _bannerMessage.value = "Quiz results saved to Private Notes!"
+                    }
+                }
+                .onFailure {
+                    if (showBannerOnSaved) {
+                        _bannerMessage.value = it.localizedMessage ?: "Could not save quiz results to Private Notes."
+                    }
+                }
         }
     }
 }

@@ -226,6 +226,11 @@ fun ProfilePyramidConnectionCard(
     onDeleteQuizRoom: (PyramidQuizRoom) -> Unit = {},
     onQuizCopyFeedback: (String) -> Unit = {},
     onClearQuizError: () -> Unit = {},
+    onStartQuestionRanking: (PyramidQuizRoom) -> Unit = {},
+    onShareQuizInviteToFeed: (PyramidQuizRoom) -> Unit = {},
+    onShareQuizScoresToGroupChat: (Conversation, PyramidQuizRoom, List<PyramidQuizPlayer>) -> Unit = { _, _, _ -> },
+    onAutoSaveQuizResultToPrivateNote: (PyramidQuizRoom, List<PyramidQuizPlayer>) -> Unit = { _, _ -> },
+    onOpenQuizResultInPrivateNotes: (PyramidQuizRoom, List<PyramidQuizPlayer>) -> Unit = { _, _ -> },
     deepLinkQuizTriggerNonce: Int = 0
 ) {
     val palette = pyramidPalette(config.themeEnum())
@@ -907,7 +912,12 @@ fun ProfilePyramidConnectionCard(
                         onShareResultToPublicFeed = onShareQuizResultToFeed,
                         onDeleteQuizRoom = onDeleteQuizRoom,
                         onCopyFeedback = onQuizCopyFeedback,
-                        onClearError = onClearQuizError
+                        onClearError = onClearQuizError,
+                        onStartQuestionRanking = onStartQuestionRanking,
+                        onShareInviteToPublicFeed = onShareQuizInviteToFeed,
+                        onShareScoresToGroupChat = onShareQuizScoresToGroupChat,
+                        onAutoSaveResultToPrivateNote = onAutoSaveQuizResultToPrivateNote,
+                        onOpenQuizResultInPrivateNotes = onOpenQuizResultInPrivateNotes
                     )
                 }
 

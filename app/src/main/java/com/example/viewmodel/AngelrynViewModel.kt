@@ -30,6 +30,9 @@ import com.example.data.QuizGenerationFormat
 import com.example.data.QuizSourceType
 import com.example.data.buildConnectedPyramidOwnerIds
 import com.example.data.buildQuizFeedSummaryPost
+import com.example.data.buildQuizGroupScoreShareMessage
+import com.example.data.buildQuizInviteFeedPost
+import com.example.data.extractQuizRoomIdFromInput
 import com.example.data.formatQuizShareMessage
 import com.example.data.ShadowCyberRepository
 import com.example.data.StaffAndRecoveryRepository
@@ -1375,6 +1378,8 @@ class AngelrynViewModel(
         viewModelScope.launch {
             friendsRepo.declineFriendRequest(request).onSuccess {
                 _actionBanner.value = "Friend request declined."
+            }.onFailure {
+                _actionBanner.value = it.localizedMessage ?: "Could not decline friend request."
             }
         }
     }
@@ -1383,6 +1388,8 @@ class AngelrynViewModel(
         viewModelScope.launch {
             friendsRepo.cancelFriendRequest(requestId).onSuccess {
                 _actionBanner.value = "Friend request canceled."
+            }.onFailure {
+                _actionBanner.value = it.localizedMessage ?: "Could not cancel friend request."
             }
         }
     }
@@ -1391,6 +1398,8 @@ class AngelrynViewModel(
         viewModelScope.launch {
             friendsRepo.unfriend(targetUser.userId).onSuccess {
                 _actionBanner.value = "Removed ${targetUser.displayName} from friends."
+            }.onFailure {
+                _actionBanner.value = it.localizedMessage ?: "Could not remove friend."
             }
         }
     }
@@ -4239,11 +4248,29 @@ class AngelrynViewModel(
     }
 
     fun openDeepLinkedQuizRoom(roomId: String) {
-        val clean = roomId.trim()
-        if (clean.isBlank()) return
+        val clean = extractQuizRoomIdFromInput(roomId) ?: roomId.trim()
+        if (clean.isBlank()) {
+            _quizError.value = "Enter a valid Quiz Room ID or invite link."
+            _actionBanner.value = "Enter a valid Quiz Room ID or invite link."
+            return
+        }
         _deepLinkedQuizRoomId.value = clean
         _selectedQuizRoomId.value = clean
         _quizError.value = null
+        val repo = pyramidQuizRepo ?: return
+        viewModelScope.launch {
+            repo.fetchRoomById(clean).onSuccess { room ->
+                if (room == null) {
+                    val msg = "Quiz Room \"$clean\" was not found or has ended."
+                    _quizError.value = msg
+                    _actionBanner.value = msg
+                }
+            }.onFailure {
+                val msg = it.localizedMessage ?: "Could not open Quiz Room \"$clean\"."
+                _quizError.value = msg
+                _actionBanner.value = msg
+            }
+        }
     }
 
     fun generateAiQuizQuestions(
@@ -4367,6 +4394,18 @@ class AngelrynViewModel(
         }
     }
 
+    fun startQuestionRankingPhase(room: PyramidQuizRoom) {
+        val repo = pyramidQuizRepo ?: return
+        viewModelScope.launch {
+            repo.startQuestionRankingPhase(room)
+                .onFailure {
+                    val msg = it.localizedMessage ?: "Could not open round ranking."
+                    _quizError.value = msg
+                    _actionBanner.value = msg
+                }
+        }
+    }
+
     fun advanceOrFinishQuiz(
         room: PyramidQuizRoom,
         rankedPlayers: List<PyramidQuizPlayer>,
@@ -4391,7 +4430,30 @@ class AngelrynViewModel(
             questionCount = room.questionCount.toInt()
         )
         sendMessage(conversation = conversation, text = msgText)
-        _actionBanner.value = "Quiz link shared to \"${conversation.groupName.ifBlank { "Chat" }}\"!"
+        _actionBanner.value = "Quiz Room ID & invite link shared to \"${conversation.groupName.ifBlank { "Chat" }}\"!"
+    }
+
+    fun shareQuizInviteToPublicFeed(room: PyramidQuizRoom) {
+        val (postTitle, postBody, tags) = buildQuizInviteFeedPost(room)
+        createPost(
+            postType = PostType.THOUGHT,
+            category = "General Knowledge",
+            title = postTitle,
+            body = postBody,
+            hashtags = tags,
+            visibility = "PUBLIC"
+        )
+        _actionBanner.value = "Quiz Room ID & invite posted to News Feed!"
+    }
+
+    fun shareQuizScoresToGroupChat(
+        conversation: Conversation,
+        room: PyramidQuizRoom,
+        rankedPlayers: List<PyramidQuizPlayer>
+    ) {
+        val msgText = buildQuizGroupScoreShareMessage(room, rankedPlayers)
+        sendMessage(conversation = conversation, text = msgText)
+        _actionBanner.value = "Quiz scores shared to \"${conversation.groupName.ifBlank { "Group Chat" }}\"!"
     }
 
     fun shareQuizResultToPublicFeed(room: PyramidQuizRoom, rankedPlayers: List<PyramidQuizPlayer>) {

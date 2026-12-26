@@ -152,6 +152,8 @@ fun PrivateNotesDashboardScreen(
     groupConversations: List<Conversation> = emptyList(),
     initialFormId: String? = null,
     onConsumeInitialFormId: () -> Unit = {},
+    initialNoteId: String? = null,
+    onConsumeInitialNoteId: () -> Unit = {},
     onSendFormToGroup: (Conversation, NoteForm) -> Unit = { _, _ -> },
     onPublishNoteToFeed: (
         note: PrivateNote,
@@ -250,6 +252,19 @@ fun PrivateNotesDashboardScreen(
                 res.onSuccess { answeringForm = it }
                     .onFailure { notesVm.showBanner(it.localizedMessage ?: "Form not found.") }
                 onConsumeInitialFormId()
+            }
+        }
+    }
+
+    // Jump straight into a specific Private Note (e.g., saved 2D Quiz Results)
+    LaunchedEffect(initialNoteId, isUnlocked, allNotes) {
+        if (!initialNoteId.isNullOrBlank() && isUnlocked) {
+            val found = allNotes.firstOrNull { it.id == initialNoteId }
+            if (found != null) {
+                selectedTab = 0
+                openedFolderId = null
+                detailNote = found
+                onConsumeInitialNoteId()
             }
         }
     }

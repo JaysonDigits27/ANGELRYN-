@@ -692,7 +692,14 @@ fun ProfileScreen(
     onDeleteQuizRoom: (com.example.data.PyramidQuizRoom) -> Unit = {},
     onQuizCopyFeedback: (String) -> Unit = {},
     onClearQuizError: () -> Unit = {},
-    deepLinkQuizTriggerNonce: Int = 0
+    deepLinkQuizTriggerNonce: Int = 0,
+    onOpenFriends: () -> Unit = {},
+    onOpenQuizRoom: (String) -> Unit = {},
+    onStartQuestionRanking: (com.example.data.PyramidQuizRoom) -> Unit = {},
+    onShareQuizInviteToFeed: (com.example.data.PyramidQuizRoom) -> Unit = {},
+    onShareQuizScoresToGroupChat: (Conversation, com.example.data.PyramidQuizRoom, List<com.example.data.PyramidQuizPlayer>) -> Unit = { _, _, _ -> },
+    onAutoSaveQuizResultToPrivateNote: (com.example.data.PyramidQuizRoom, List<com.example.data.PyramidQuizPlayer>) -> Unit = { _, _ -> },
+    onOpenQuizResultInPrivateNotes: (com.example.data.PyramidQuizRoom, List<com.example.data.PyramidQuizPlayer>) -> Unit = { _, _ -> }
 ) {
     var showAvatarDialog by remember { mutableStateOf(false) }
     var showCoverDialog by remember { mutableStateOf(false) }
@@ -1017,6 +1024,7 @@ fun ProfileScreen(
                         ) {
                             StatPill("Poems", "${maxOf(profile.poemsCount, userPosts.size.toLong())}")
                             StatPill("Books", "${maxOf(profile.booksCount, userBooks.size.toLong())}")
+                            StatPill("Friends", "${friendIds.size}", onClick = onOpenFriends)
                             StatPill("Followers", "${maxOf(profile.followersCount, liveFollowersCount)}")
                             StatPill("Following", "${maxOf(profile.followingCount, liveFollowingCount)}")
                             StatPill("Likes", "${profile.likesReceivedCount}")
@@ -1142,6 +1150,11 @@ fun ProfileScreen(
                 onDeleteQuizRoom = onDeleteQuizRoom,
                 onQuizCopyFeedback = onQuizCopyFeedback,
                 onClearQuizError = onClearQuizError,
+                onStartQuestionRanking = onStartQuestionRanking,
+                onShareQuizInviteToFeed = onShareQuizInviteToFeed,
+                onShareQuizScoresToGroupChat = onShareQuizScoresToGroupChat,
+                onAutoSaveQuizResultToPrivateNote = onAutoSaveQuizResultToPrivateNote,
+                onOpenQuizResultInPrivateNotes = onOpenQuizResultInPrivateNotes,
                 deepLinkQuizTriggerNonce = deepLinkQuizTriggerNonce
             )
         }
@@ -1346,7 +1359,8 @@ fun ProfileScreen(
                                 onDeleteClick = { onDeletePost(p) },
                                 onChangeVisibility = { vis -> onChangeVisibility(p, vis) },
                                 onReadFullClick = { readingPost = p },
-                                onWatchReelClick = if (p.postType == PostType.VIDEO.name || p.mediaType == "VIDEO") ({ onWatchReelClick() }) else null
+                                onWatchReelClick = if (p.postType == PostType.VIDEO.name || p.mediaType == "VIDEO") ({ onWatchReelClick() }) else null,
+                                onOpenQuizRoom = onOpenQuizRoom
                             )
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
@@ -1689,8 +1703,20 @@ private fun ProfileIntroRow(
 }
 
 @Composable
-private fun StatPill(label: String, value: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+private fun StatPill(label: String, value: String, onClick: (() -> Unit)? = null) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = if (onClick != null) {
+            Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .minimumInteractiveComponentSize()
+                .clickable(onClick = onClick)
+                .padding(horizontal = 6.dp, vertical = 4.dp)
+                .testTag("profile_stat_${label.lowercase()}")
+        } else {
+            Modifier
+        }
+    ) {
         Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -2310,7 +2336,13 @@ fun WriterPortfolioDialog(
     onDeleteQuizRoom: (com.example.data.PyramidQuizRoom) -> Unit = {},
     onQuizCopyFeedback: (String) -> Unit = {},
     onClearQuizError: () -> Unit = {},
-    deepLinkQuizTriggerNonce: Int = 0
+    deepLinkQuizTriggerNonce: Int = 0,
+    onOpenQuizRoom: (String) -> Unit = {},
+    onStartQuestionRanking: (com.example.data.PyramidQuizRoom) -> Unit = {},
+    onShareQuizInviteToFeed: (com.example.data.PyramidQuizRoom) -> Unit = {},
+    onShareQuizScoresToGroupChat: (Conversation, com.example.data.PyramidQuizRoom, List<com.example.data.PyramidQuizPlayer>) -> Unit = { _, _, _ -> },
+    onAutoSaveQuizResultToPrivateNote: (com.example.data.PyramidQuizRoom, List<com.example.data.PyramidQuizPlayer>) -> Unit = { _, _ -> },
+    onOpenQuizResultInPrivateNotes: (com.example.data.PyramidQuizRoom, List<com.example.data.PyramidQuizPlayer>) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val writerIsOnline = isOnline || writer.isCurrentlyOnline()
@@ -2691,6 +2723,11 @@ fun WriterPortfolioDialog(
                             onDeleteQuizRoom = onDeleteQuizRoom,
                             onQuizCopyFeedback = onQuizCopyFeedback,
                             onClearQuizError = onClearQuizError,
+                            onStartQuestionRanking = onStartQuestionRanking,
+                            onShareQuizInviteToFeed = onShareQuizInviteToFeed,
+                            onShareQuizScoresToGroupChat = onShareQuizScoresToGroupChat,
+                            onAutoSaveQuizResultToPrivateNote = onAutoSaveQuizResultToPrivateNote,
+                            onOpenQuizResultInPrivateNotes = onOpenQuizResultInPrivateNotes,
                             deepLinkQuizTriggerNonce = deepLinkQuizTriggerNonce
                         )
                     }
@@ -2761,7 +2798,8 @@ fun WriterPortfolioDialog(
                                         onRepostClick = { onRepostPost(p) },
                                         onReportClick = { onReportPost(p) },
                                         onReadFullClick = { expandedPost = p },
-                                        onWatchReelClick = if (p.postType == PostType.VIDEO.name || p.mediaType == "VIDEO") ({ onWatchReel() }) else null
+                                        onWatchReelClick = if (p.postType == PostType.VIDEO.name || p.mediaType == "VIDEO") ({ onWatchReel() }) else null,
+                                        onOpenQuizRoom = onOpenQuizRoom
                                     )
                                 }
                             }

@@ -604,6 +604,7 @@ fun PostCard(
     onTranslateClick: (() -> Unit)? = null,
     onSaveToCollectionClick: (() -> Unit)? = null,
     onPlayBrickGame: ((com.example.games.BrickGameType) -> Unit)? = null,
+    onOpenQuizRoom: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -1104,6 +1105,58 @@ fun PostCard(
                     gameType = brickGame,
                     onPlayGame = onPlayBrickGame
                 )
+            }
+
+            val parsedQuizLink = remember(post.id, post.title, post.body) {
+                com.example.data.parseQuizShareMessage("${post.title}\n${post.body}")
+            }
+            if (parsedQuizLink != null && onOpenQuizRoom != null) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                    border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .clickable { onOpenQuizRoom(parsedQuizLink.roomId) }
+                        .testTag("post_quiz_invite_card_${parsedQuizLink.roomId}")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "🏆 Join 2D Quiz Race",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                            Text(
+                                text = "Room ID: ${parsedQuizLink.roomId} • Tap to enter Lobby",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.primary
+                        ) {
+                            Text(
+                                text = "Join",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
             }
 
             if (decodedImage != null) {

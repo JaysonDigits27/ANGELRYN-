@@ -30,9 +30,11 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SportsScore
+import androidx.compose.material.icons.filled.StickyNote2
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -67,6 +69,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.Conversation
+import com.example.data.PYRAMID_QUIZ_RANK_SECONDS
 import com.example.data.PyramidQuizPlayer
 import com.example.data.PyramidQuizQuestion
 import com.example.data.PyramidQuizRoom
@@ -76,8 +79,9 @@ import com.example.data.QuizQuestionType
 import com.example.data.QuizSourceType
 import com.example.data.UserProfile
 import com.example.data.buildPyramidQuizInviteLink
+import com.example.data.computeQuizCountdownSeconds
 import com.example.data.displayTitle
-import com.example.data.parseQuizShareMessage
+import com.example.data.extractQuizRoomIdFromInput
 import com.example.ui.theme.DeepNavy
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.LiteraryGold
@@ -124,12 +128,18 @@ fun PyramidQuizSection(
     onShareResultToPublicFeed: (PyramidQuizRoom, List<PyramidQuizPlayer>) -> Unit,
     onDeleteQuizRoom: (PyramidQuizRoom) -> Unit,
     onCopyFeedback: (String) -> Unit,
-    onClearError: () -> Unit
+    onClearError: () -> Unit,
+    onStartQuestionRanking: (PyramidQuizRoom) -> Unit = {},
+    onShareInviteToPublicFeed: (PyramidQuizRoom) -> Unit = {},
+    onShareScoresToGroupChat: (Conversation, PyramidQuizRoom, List<PyramidQuizPlayer>) -> Unit = { _, _, _ -> },
+    onAutoSaveResultToPrivateNote: (PyramidQuizRoom, List<PyramidQuizPlayer>) -> Unit = { _, _ -> },
+    onOpenQuizResultInPrivateNotes: (PyramidQuizRoom, List<PyramidQuizPlayer>) -> Unit = { _, _ -> }
 ) {
     val clipboard = LocalClipboardManager.current
     var showCreateStudio by remember { mutableStateOf(false) }
     var joinLinkInput by remember { mutableStateOf("") }
     var showGroupShareDialogFor by remember { mutableStateOf<PyramidQuizRoom?>(null) }
+    var showGroupScoresDialogFor by remember { mutableStateOf<Pair<PyramidQuizRoom, List<PyramidQuizPlayer>>?>(null) }
     var confirmDeleteRoom by remember { mutableStateOf<PyramidQuizRoom?>(null) }
 
     val selectedRoom = remember(quizRooms, selectedRoomId) {
@@ -220,18 +230,37 @@ fun PyramidQuizSection(
                 )
                 OutlinedButton(
                     onClick = {
-                        val trimmed = joinLinkInput.trim()
-                        val parsed = parseQuizShareMessage(trimmed)?.roomId ?: trimmed.takeIf { it.startsWith("pquiz_") }
+                        val parsed = extractQuizRoomIdFromInput(joinLinkInput)
                         if (!parsed.isNullOrBlank()) {
+                            onClearError()
                             onOpenDeepLinkedRoom(parsed)
                             joinLinkInput = ""
+                        } else {
+                            onCopyFeedback("Paste a valid Quiz link or Room ID (e.g., pquiz_...).")
                         }
                     },
                     enabled = joinLinkInput.isNotBlank(),
                     border = BorderStroke(1.dp, accentColor),
-                    modifier = Modifier.heightIn(min = 48.dp)
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("quiz_join_by_id_button")
                 ) {
                     Text("Join", color = accentColor)
+                }
+            }
+
+            if (!errorMessage.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = RosePoetry.copy(alpha = 0.18f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = errorMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = PureWhite,
+                        modifier = Modifier.padding(10.dp)
+                    )
                 }
             }
 
@@ -312,9 +341,11 @@ fun PyramidQuizSection(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "Admin: ${room.hostName} • ${if (room.eliminateOnWrong) "Elimination ON" else "Points Mode"}",
+                                    text = "Admin: ${room.hostName} • ID: ${room.id} • ${if (room.eliminateOnWrong) "Elimination ON" else "Points Mode"}",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = subTextColor
+                                    color = subTextColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                             Button(
@@ -345,16 +376,68 @@ fun PyramidQuizSection(
                 mutableStateOf("")
             }
 
-            // Live Question Countdown Clock
+            // Live Question & 10-Second Ranking Clock + Host Auto-Transition
             var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-            LaunchedEffect(selectedRoom.status, selectedRoom.currentQuestionIndex, selectedRoom.questionEndsAtMs) {
+            LaunchedEffect(
+                selectedRoom.id,
+                selectedRoom.status,
+                selectedRoom.phase,
+                selectedRoom.currentQuestionIndex,
+                selectedRoom.questionEndsAtMs,
+                selectedRoom.rankingEndsAtMs
+            ) {
                 while (selectedRoom.status == "PLAYING") {
                     nowMs = System.currentTimeMillis()
-                    delay(250L)
+                    delay(200L)
                 }
             }
 
-            // Top Navigation & Invite Controls
+            var lastTriggeredRankKey by remember(selectedRoom.id) { mutableStateOf<String?>(null) }
+            var lastTriggeredAdvanceKey by remember(selectedRoom.id) { mutableStateOf<String?>(null) }
+            val allActiveAnswered = remember(
+                selectedPlayers,
+                selectedRoom.currentQuestionIndex,
+                selectedRoom.phase,
+                selectedRoom.status
+            ) {
+                val qIdxLong = selectedRoom.currentQuestionIndex
+                val active = selectedPlayers.filter { !it.eliminated }
+                selectedRoom.status == "PLAYING" &&
+                    !selectedRoom.isRankingPhase() &&
+                    active.isNotEmpty() &&
+                    active.all { qIdxLong in it.answeredQuestionIndices }
+            }
+            LaunchedEffect(
+                isHost,
+                selectedRoom.id,
+                selectedRoom.status,
+                selectedRoom.phase,
+                selectedRoom.currentQuestionIndex,
+                selectedRoom.questionEndsAtMs,
+                selectedRoom.rankingEndsAtMs,
+                allActiveAnswered,
+                nowMs
+            ) {
+                if (!isHost || selectedRoom.status != "PLAYING") return@LaunchedEffect
+                val qIdx = selectedRoom.activeQuestionIdx()
+                if (!selectedRoom.isRankingPhase()) {
+                    val key = "${selectedRoom.id}:$qIdx:RANK"
+                    val expired = selectedRoom.questionEndsAtMs > 0L && nowMs >= selectedRoom.questionEndsAtMs
+                    if ((expired || allActiveAnswered) && lastTriggeredRankKey != key) {
+                        lastTriggeredRankKey = key
+                        onStartQuestionRanking(selectedRoom)
+                    }
+                } else {
+                    val key = "${selectedRoom.id}:$qIdx:NEXT"
+                    val rankExpired = selectedRoom.rankingEndsAtMs > 0L && nowMs >= selectedRoom.rankingEndsAtMs
+                    if (rankExpired && lastTriggeredAdvanceKey != key) {
+                        lastTriggeredAdvanceKey = key
+                        onAdvanceOrFinishQuiz(selectedRoom, selectedPlayers, false)
+                    }
+                }
+            }
+
+            // Top Navigation
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -368,33 +451,21 @@ fun PyramidQuizSection(
                     Spacer(Modifier.width(4.dp))
                     Text("All Quizzes", color = accentColor, fontWeight = FontWeight.Bold)
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedButton(
-                        onClick = {
-                            val link = buildPyramidQuizInviteLink(selectedRoom.id)
-                            clipboard.setText(AnnotatedString(link))
-                            onCopyFeedback("Quiz link copied! Share it in any chat.")
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = accentColor.copy(alpha = 0.16f)
+                ) {
+                    Text(
+                        text = when (selectedRoom.status) {
+                            "LOBBY" -> "Waiting (${selectedPlayers.size} Joined)"
+                            "PLAYING" -> if (selectedRoom.isRankingPhase()) "10s Rank" else "Live Race"
+                            else -> "Finished"
                         },
-                        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.7f)),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    ) {
-                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy quiz link", tint = accentColor, modifier = Modifier.size(15.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Copy Link", color = accentColor, style = MaterialTheme.typography.labelSmall)
-                    }
-                    OutlinedButton(
-                        onClick = { showGroupShareDialogFor = selectedRoom },
-                        border = BorderStroke(1.dp, EmeraldSuccess.copy(alpha = 0.8f)),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("quiz_share_group_button")
-                    ) {
-                        Icon(Icons.Default.Group, contentDescription = "Share to group chat", tint = EmeraldSuccess, modifier = Modifier.size(15.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Group", color = EmeraldSuccess, style = MaterialTheme.typography.labelSmall)
-                    }
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = accentColor,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
                 }
             }
 
@@ -407,10 +478,125 @@ fun PyramidQuizSection(
                     color = textColor
                 )
                 Text(
-                    text = "${selectedRoom.topic} • ${selectedRoom.questionCount}Q • ${if (selectedRoom.eliminateOnWrong) "Elimination Mode" else "Points Mode"}",
+                    text = "Admin: ${selectedRoom.hostName} • ${selectedRoom.topic} • ${selectedRoom.questionCount}Q • ${if (selectedRoom.eliminateOnWrong) "Elimination Mode" else "Points Mode"}",
                     style = MaterialTheme.typography.labelSmall,
                     color = subTextColor
                 )
+            }
+
+            // Prominent Room ID & Invite Link Card (shown clearly BEFORE players join & always accessible)
+            val inviteLink = remember(selectedRoom.id) { buildPyramidQuizInviteLink(selectedRoom.id) }
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = accentColor.copy(alpha = 0.11f),
+                border = BorderStroke(1.dp, accentColor.copy(alpha = 0.55f)),
+                modifier = Modifier.fillMaxWidth().testTag("quiz_room_invite_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "ROOM ID (Share to Join)",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                fontWeight = FontWeight.ExtraBold,
+                                color = accentColor
+                            )
+                            Text(
+                                text = selectedRoom.id,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = textColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("quiz_room_id_text")
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                clipboard.setText(AnnotatedString(selectedRoom.id))
+                                onCopyFeedback("Room ID copied: ${selectedRoom.id}")
+                            },
+                            border = BorderStroke(1.dp, accentColor),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("quiz_copy_room_id_button")
+                        ) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = "Copy Room ID", tint = accentColor, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Copy ID", color = accentColor, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = inviteLink,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = subTextColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp)
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                clipboard.setText(AnnotatedString(inviteLink))
+                                onCopyFeedback("Invite link copied! Share it anywhere.")
+                            },
+                            border = BorderStroke(1.dp, borderColor),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("quiz_copy_link_button")
+                        ) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = "Copy invite link", tint = textColor, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Copy Link", color = textColor, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = { showGroupShareDialogFor = selectedRoom },
+                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldSuccess, contentColor = DeepNavy),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("quiz_share_group_button")
+                        ) {
+                            Icon(Icons.Default.Group, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Group Chat", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = { onShareInviteToPublicFeed(selectedRoom) },
+                            border = BorderStroke(1.dp, accentColor),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("quiz_share_invite_feed_button")
+                        ) {
+                            Icon(Icons.Default.Public, contentDescription = null, tint = accentColor, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Post to Feed", color = accentColor, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                    }
+                }
             }
 
             if (!errorMessage.isNullOrBlank()) {
@@ -489,107 +675,83 @@ fun PyramidQuizSection(
                 }
             }
 
-            // PLAYING STATE: Active Question + Kahoot A/B/C/D OR Identification + Elimination Spectator View
+            // PLAYING STATE: 10-Second Ranking Intermission OR Active Question
             if (selectedRoom.status == "PLAYING") {
                 val qIdx = selectedRoom.activeQuestionIdx()
                 val activeQuestion = selectedQuestions.getOrNull(qIdx)
-                val totalMs = (selectedRoom.clampedSeconds() * 1000L).coerceAtLeast(1000L)
-                val remainingMs = (selectedRoom.questionEndsAtMs - nowMs).coerceIn(0L, totalMs)
-                val remainingSec = ((remainingMs + 999L) / 1000L).toInt()
-                val timeProgress = (remainingMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
+                val totalQuestionCount = maxOf(selectedQuestions.size, selectedRoom.questionCount.toInt())
 
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = PureWhite.copy(alpha = 0.09f),
-                    border = BorderStroke(1.2.dp, accentColor.copy(alpha = 0.65f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                if (selectedRoom.isRankingPhase()) {
+                    val rankTotalMs = (PYRAMID_QUIZ_RANK_SECONDS * 1000L).coerceAtLeast(1000L)
+                    val rankRemainingMs = (selectedRoom.rankingEndsAtMs - nowMs).coerceIn(0L, rankTotalMs)
+                    val rankRemainingSec = computeQuizCountdownSeconds(
+                        endsAtMs = selectedRoom.rankingEndsAtMs,
+                        nowMs = nowMs,
+                        maxSeconds = PYRAMID_QUIZ_RANK_SECONDS
+                    )
+                    val rankProgress = (rankRemainingMs.toFloat() / rankTotalMs.toFloat()).coerceIn(0f, 1f)
+
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = LiteraryGold.copy(alpha = 0.13f),
+                        border = BorderStroke(1.4.dp, LiteraryGold),
+                        modifier = Modifier.fillMaxWidth().testTag("quiz_round_ranking_card")
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text(
-                                text = "Question ${qIdx + 1} / ${maxOf(selectedQuestions.size, selectedRoom.questionCount.toInt())}",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = accentColor
-                            )
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (remainingSec <= 5) RosePoetry.copy(alpha = 0.25f) else accentColor.copy(alpha = 0.2f)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "${remainingSec}s left",
-                                    style = MaterialTheme.typography.labelSmall,
+                                    text = "Round ${qIdx + 1}/$totalQuestionCount Rankings",
+                                    style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = if (remainingSec <= 5) RosePoetry else accentColor,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    color = LiteraryGold
                                 )
-                            }
-                        }
-
-                        LinearProgressIndicator(
-                            progress = { timeProgress },
-                            color = if (remainingSec <= 5) RosePoetry else accentColor,
-                            trackColor = PureWhite.copy(alpha = 0.14f),
-                            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(4.dp))
-                        )
-
-                        if (activeQuestion != null) {
-                            Text(
-                                text = activeQuestion.prompt,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = textColor
-                            )
-                        }
-
-                        // Eliminated player ("mawawala nasya sa laro pero makikita nya yung score")
-                        if (myPlayer?.eliminated == true) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = RosePoetry.copy(alpha = 0.18f),
-                                border = BorderStroke(1.dp, RosePoetry),
-                                modifier = Modifier.fillMaxWidth().testTag("quiz_eliminated_banner")
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = LiteraryGold.copy(alpha = 0.24f)
                                 ) {
                                     Text(
-                                        text = "Eliminated — Out of the Race!",
-                                        style = MaterialTheme.typography.titleSmall,
+                                        text = if (qIdx + 1 >= totalQuestionCount) "Final in ${rankRemainingSec}s" else "Next in ${rankRemainingSec}s",
+                                        style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.ExtraBold,
-                                        color = RosePoetry
-                                    )
-                                    Text(
-                                        text = "Your earned score: ${myPlayer.score} pts (${myPlayer.correctCount} right). You can keep watching the live ranking dashboard below!",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = textColor
+                                        color = LiteraryGold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                     )
                                 }
                             }
-                        } else if (myPlayer != null && activeQuestion != null) {
-                            val alreadyAnsweredThis = qIdx.toLong() in myPlayer.answeredQuestionIndices
-                            if (alreadyAnsweredThis) {
-                                val right = myPlayer.lastAnswerCorrect == true
+
+                            LinearProgressIndicator(
+                                progress = { rankProgress },
+                                color = LiteraryGold,
+                                trackColor = PureWhite.copy(alpha = 0.14f),
+                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(4.dp))
+                            )
+
+                            if (activeQuestion != null) {
+                                val answerText = if (activeQuestion.typeEnum() == QuizQuestionType.MULTIPLE_CHOICE) {
+                                    val opt = activeQuestion.options.getOrNull(activeQuestion.correctIndex).orEmpty()
+                                    "${'A' + activeQuestion.correctIndex}. $opt"
+                                } else {
+                                    activeQuestion.acceptedAnswer
+                                }
                                 Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = if (right) EmeraldSuccess.copy(alpha = 0.2f) else RosePoetry.copy(alpha = 0.2f),
-                                    border = BorderStroke(1.dp, if (right) EmeraldSuccess else RosePoetry),
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = EmeraldSuccess.copy(alpha = 0.16f),
+                                    border = BorderStroke(1.dp, EmeraldSuccess.copy(alpha = 0.55f)),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                         Text(
-                                            text = if (right) "Correct! +${myPlayer.lastPointsEarned} pts" else "Wrong Answer!",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = if (right) EmeraldSuccess else RosePoetry
+                                            text = "Correct Answer: $answerText",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = EmeraldSuccess
                                         )
                                         if (activeQuestion.explanation.isNotBlank()) {
                                             Text(
@@ -598,82 +760,236 @@ fun PyramidQuizSection(
                                                 color = textColor
                                             )
                                         }
+                                    }
+                                }
+                            }
+
+                            if (selectedPlayers.isNotEmpty()) {
+                                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    selectedPlayers.take(8).forEachIndexed { idx, p ->
+                                        val isMe = p.userId == currentUserId
+                                        val answeredThis = qIdx.toLong() in p.answeredQuestionIndices
+                                        val roundTag = when {
+                                            p.eliminated -> "OUT"
+                                            answeredThis && p.lastAnswerCorrect == true -> "+${p.lastPointsEarned}✓"
+                                            answeredThis -> "0✗"
+                                            else -> "No ans"
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (isMe) accentColor.copy(alpha = 0.18f) else PureWhite.copy(alpha = 0.06f),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text(
+                                                    text = "#${idx + 1} ${p.animalEnum().badgeEmoji} ${p.effectiveNickname()}${if (isMe) " (You)" else ""}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (p.eliminated) RosePoetry else textColor,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                Text(
+                                                    text = "$roundTag • ${p.score} pts",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = if (p.lastAnswerCorrect == true && answeredThis) EmeraldSuccess else accentColor
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    val totalMs = (selectedRoom.clampedSeconds() * 1000L).coerceAtLeast(1000L)
+                    val remainingMs = (selectedRoom.questionEndsAtMs - nowMs).coerceIn(0L, totalMs)
+                    val remainingSec = ((remainingMs + 999L) / 1000L).toInt()
+                    val timeProgress = (remainingMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
+
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = PureWhite.copy(alpha = 0.09f),
+                        border = BorderStroke(1.2.dp, accentColor.copy(alpha = 0.65f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Question ${qIdx + 1} / $totalQuestionCount",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = accentColor
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (remainingSec <= 5) RosePoetry.copy(alpha = 0.25f) else accentColor.copy(alpha = 0.2f)
+                                ) {
+                                    Text(
+                                        text = "${remainingSec}s left",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (remainingSec <= 5) RosePoetry else accentColor,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+
+                            LinearProgressIndicator(
+                                progress = { timeProgress },
+                                color = if (remainingSec <= 5) RosePoetry else accentColor,
+                                trackColor = PureWhite.copy(alpha = 0.14f),
+                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(4.dp))
+                            )
+
+                            if (activeQuestion != null) {
+                                Text(
+                                    text = activeQuestion.prompt,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = textColor
+                                )
+                            }
+
+                            // Eliminated player ("mawawala nasya sa laro pero makikita nya yung score")
+                            if (myPlayer?.eliminated == true) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = RosePoetry.copy(alpha = 0.18f),
+                                    border = BorderStroke(1.dp, RosePoetry),
+                                    modifier = Modifier.fillMaxWidth().testTag("quiz_eliminated_banner")
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
                                         Text(
-                                            text = "Total Score: ${myPlayer.score} pts • Waiting for next question...",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = subTextColor
+                                            text = "Eliminated — Out of the Race!",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = RosePoetry
+                                        )
+                                        Text(
+                                            text = "Your earned score: ${myPlayer.score} pts (${myPlayer.correctCount} right). You can keep watching the live ranking dashboard below!",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = textColor
                                         )
                                     }
                                 }
-                            } else if (activeQuestion.typeEnum() == QuizQuestionType.MULTIPLE_CHOICE) {
-                                val opts = activeQuestion.options
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    for (row in 0..1) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            for (col in 0..1) {
-                                                val idx = row * 2 + col
-                                                val optText = opts.getOrNull(idx)
-                                                if (optText != null) {
-                                                    Button(
-                                                        onClick = {
-                                                            onSubmitAnswer(selectedRoom, myPlayer, activeQuestion, idx, null)
-                                                        },
-                                                        colors = ButtonDefaults.buttonColors(
-                                                            containerColor = KAHOOT_TILE_COLORS[idx % 4],
-                                                            contentColor = PureWhite
-                                                        ),
-                                                        shape = RoundedCornerShape(12.dp),
-                                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                                                        modifier = Modifier
-                                                            .weight(1f)
-                                                            .heightIn(min = 54.dp)
-                                                            .testTag("quiz_option_${'A' + idx}")
-                                                    ) {
-                                                        Text(
-                                                            text = "${'A' + idx}. $optText",
-                                                            style = MaterialTheme.typography.labelMedium,
-                                                            fontWeight = FontWeight.Bold,
-                                                            maxLines = 2,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
+                            } else if (myPlayer != null && activeQuestion != null) {
+                                val alreadyAnsweredThis = qIdx.toLong() in myPlayer.answeredQuestionIndices
+                                if (alreadyAnsweredThis) {
+                                    val right = myPlayer.lastAnswerCorrect == true
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (right) EmeraldSuccess.copy(alpha = 0.2f) else RosePoetry.copy(alpha = 0.2f),
+                                        border = BorderStroke(1.dp, if (right) EmeraldSuccess else RosePoetry),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(
+                                                text = if (right) "Correct! +${myPlayer.lastPointsEarned} pts" else "Wrong Answer!",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = if (right) EmeraldSuccess else RosePoetry
+                                            )
+                                            if (activeQuestion.explanation.isNotBlank()) {
+                                                Text(
+                                                    text = activeQuestion.explanation,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = textColor
+                                                )
+                                            }
+                                            Text(
+                                                text = "Total Score: ${myPlayer.score} pts • Waiting for 10s rank...",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = subTextColor
+                                            )
+                                        }
+                                    }
+                                } else if (activeQuestion.typeEnum() == QuizQuestionType.MULTIPLE_CHOICE) {
+                                    val opts = activeQuestion.options
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        for (row in 0..1) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                for (col in 0..1) {
+                                                    val idx = row * 2 + col
+                                                    val optText = opts.getOrNull(idx)
+                                                    if (optText != null) {
+                                                        Button(
+                                                            onClick = {
+                                                                onSubmitAnswer(selectedRoom, myPlayer, activeQuestion, idx, null)
+                                                            },
+                                                            colors = ButtonDefaults.buttonColors(
+                                                                containerColor = KAHOOT_TILE_COLORS[idx % 4],
+                                                                contentColor = PureWhite
+                                                            ),
+                                                            shape = RoundedCornerShape(12.dp),
+                                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                                                            modifier = Modifier
+                                                                .weight(1f)
+                                                                .heightIn(min = 54.dp)
+                                                                .testTag("quiz_option_${'A' + idx}")
+                                                        ) {
+                                                            Text(
+                                                                text = "${'A' + idx}. $optText",
+                                                                style = MaterialTheme.typography.labelMedium,
+                                                                fontWeight = FontWeight.Bold,
+                                                                maxLines = 2,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
                                                     }
                                                 }
                                             }
                                         }
                                     }
-                                }
-                            } else {
-                                // IDENTIFICATION — player types answer directly!
-                                OutlinedTextField(
-                                    value = typedIdentificationAnswer,
-                                    onValueChange = { if (it.length <= 120) typedIdentificationAnswer = it },
-                                    label = { Text("Type your Identification answer...") },
-                                    singleLine = true,
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedTextColor = textColor,
-                                        unfocusedTextColor = textColor,
-                                        focusedBorderColor = accentColor,
-                                        unfocusedBorderColor = borderColor
-                                    ),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("quiz_identification_input")
-                                )
-                                Button(
-                                    onClick = {
-                                        onSubmitAnswer(selectedRoom, myPlayer, activeQuestion, null, typedIdentificationAnswer)
-                                    },
-                                    enabled = typedIdentificationAnswer.isNotBlank(),
-                                    colors = ButtonDefaults.buttonColors(containerColor = accentColor, contentColor = DeepNavy),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .testTag("quiz_identification_submit")
-                                ) {
-                                    Text("Submit Answer", fontWeight = FontWeight.Bold)
+                                } else {
+                                    // IDENTIFICATION — player types answer directly!
+                                    OutlinedTextField(
+                                        value = typedIdentificationAnswer,
+                                        onValueChange = { if (it.length <= 120) typedIdentificationAnswer = it },
+                                        label = { Text("Type your Identification answer...") },
+                                        singleLine = true,
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedTextColor = textColor,
+                                            unfocusedTextColor = textColor,
+                                            focusedBorderColor = accentColor,
+                                            unfocusedBorderColor = borderColor
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("quiz_identification_input")
+                                    )
+                                    Button(
+                                        onClick = {
+                                            onSubmitAnswer(selectedRoom, myPlayer, activeQuestion, null, typedIdentificationAnswer)
+                                        },
+                                        enabled = typedIdentificationAnswer.isNotBlank(),
+                                        colors = ButtonDefaults.buttonColors(containerColor = accentColor, contentColor = DeepNavy),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("quiz_identification_submit")
+                                    ) {
+                                        Text("Submit Answer", fontWeight = FontWeight.Bold)
+                                    }
                                 }
                             }
                         }
@@ -681,8 +997,11 @@ fun PyramidQuizSection(
                 }
             }
 
-            // FINISHED STATE: Winner Crown & Share to Public Feed
+            // FINISHED STATE: Auto-save to Private Notes, Group Scoreboard Share, & Public Feed Share
             if (selectedRoom.status == "FINISHED") {
+                LaunchedEffect(selectedRoom.id, selectedRoom.status, selectedPlayers) {
+                    onAutoSaveResultToPrivateNote(selectedRoom, selectedPlayers)
+                }
                 val topWinner = selectedPlayers.firstOrNull()
                 Surface(
                     shape = RoundedCornerShape(16.dp),
@@ -707,6 +1026,45 @@ fun PyramidQuizSection(
                             color = LiteraryGold,
                             textAlign = TextAlign.Center
                         )
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = EmeraldSuccess.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, EmeraldSuccess.copy(alpha = 0.55f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Results automatically saved to Private Notes ✓",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = EmeraldSuccess,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                        Button(
+                            onClick = { onOpenQuizResultInPrivateNotes(selectedRoom, selectedPlayers) },
+                            colors = ButtonDefaults.buttonColors(containerColor = accentColor, contentColor = DeepNavy),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("quiz_open_private_notes_button")
+                        ) {
+                            Icon(Icons.Default.StickyNote2, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Open Results in Private Notes", fontWeight = FontWeight.ExtraBold)
+                        }
+                        OutlinedButton(
+                            onClick = { showGroupScoresDialogFor = selectedRoom to selectedPlayers },
+                            border = BorderStroke(1.dp, EmeraldSuccess),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("quiz_share_scores_group_button")
+                        ) {
+                            Icon(Icons.Default.Group, contentDescription = null, tint = EmeraldSuccess, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Share Scores to Group Messenger", color = EmeraldSuccess, fontWeight = FontWeight.Bold)
+                        }
                         Button(
                             onClick = { onShareResultToPublicFeed(selectedRoom, selectedPlayers) },
                             colors = ButtonDefaults.buttonColors(containerColor = EmeraldSuccess, contentColor = DeepNavy),
@@ -750,17 +1108,32 @@ fun PyramidQuizSection(
                         }
                         "PLAYING" -> {
                             val isLast = selectedRoom.activeQuestionIdx() + 1 >= selectedRoom.questionCount.toInt()
-                            Button(
-                                onClick = { onAdvanceOrFinishQuiz(selectedRoom, selectedPlayers, false) },
-                                colors = ButtonDefaults.buttonColors(containerColor = accentColor, contentColor = DeepNavy),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("quiz_admin_next_button")
-                            ) {
-                                Icon(Icons.Default.SkipNext, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(if (isLast) "Finish & Crown" else "Next Question", fontWeight = FontWeight.Bold)
+                            if (selectedRoom.isRankingPhase()) {
+                                Button(
+                                    onClick = { onAdvanceOrFinishQuiz(selectedRoom, selectedPlayers, false) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = accentColor, contentColor = DeepNavy),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("quiz_admin_next_button")
+                                ) {
+                                    Icon(Icons.Default.SkipNext, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(if (isLast) "Finish & Crown Now" else "Next Question Now", fontWeight = FontWeight.Bold)
+                                }
+                            } else {
+                                Button(
+                                    onClick = { onStartQuestionRanking(selectedRoom) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = LiteraryGold, contentColor = DeepNavy),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("quiz_admin_show_rank_button")
+                                ) {
+                                    Icon(Icons.Default.SkipNext, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Show 10s Rank", fontWeight = FontWeight.Bold)
+                                }
                             }
                             OutlinedButton(
                                 onClick = { onAdvanceOrFinishQuiz(selectedRoom, selectedPlayers, true) },
@@ -789,7 +1162,7 @@ fun PyramidQuizSection(
             ) {
                 Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "Live Ranking Dashboard (${selectedPlayers.size})",
+                        text = if (isHost) "Admin Live Scoreboard (${selectedPlayers.size})" else "Live Ranking Dashboard (${selectedPlayers.size})",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         color = accentColor
@@ -914,6 +1287,65 @@ fun PyramidQuizSection(
             },
             confirmButton = {
                 TextButton(onClick = { showGroupShareDialogFor = null }) { Text("Close") }
+            }
+        )
+    }
+
+    // Group Chat Scoreboard Share Dialog
+    showGroupScoresDialogFor?.let { (targetRoom, rankedPlayers) ->
+        AlertDialog(
+            onDismissRequest = { showGroupScoresDialogFor = null },
+            title = { Text("Share Quiz Scores to Group Chat") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (groupConversations.isEmpty()) {
+                        Text(
+                            text = "No Group Chats found yet. You can view and share from Private Notes anytime!",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    } else {
+                        Text(
+                            text = "Send the full player scoreboard to your groupmates:",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        groupConversations.forEach { conv ->
+                            val title = conv.displayTitle(currentUserId, writersById)
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        onShareScoresToGroupChat(conv, targetRoom, rankedPlayers)
+                                        showGroupScoresDialogFor = null
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                        Text("${conv.participantIds.size} members", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send scoreboard")
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showGroupScoresDialogFor = null }) { Text("Close") }
             }
         )
     }

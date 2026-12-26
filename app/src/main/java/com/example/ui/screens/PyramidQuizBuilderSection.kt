@@ -733,6 +733,20 @@ fun PyramidQuizBuilderCard(
                 else candidateFriends.filter { it.userId in selectedFriendIds }
             }
 
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = accentColor.copy(alpha = 0.12f),
+                border = BorderStroke(1.dp, accentColor.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "Launching creates a unique Room ID & Invite Link right inside your Lobby so you can copy or share to Group Messenger & News Feed before friends join. All scores auto-save to Private Notes!",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = textColor,
+                    modifier = Modifier.padding(10.dp)
+                )
+            }
+
             Button(
                 onClick = {
                     onLaunchQuizRoom(
