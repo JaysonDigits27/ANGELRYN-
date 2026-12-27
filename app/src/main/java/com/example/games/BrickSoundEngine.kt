@@ -36,7 +36,7 @@ object BrickSoundEngine {
     private const val SAMPLE_RATE = 22050
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val queue = Channel<BrickSoundEffect>(
-        capacity = 2,
+        capacity = 6,
         onBufferOverflow = BufferOverflow.DROP_OLDEST
     )
 
@@ -97,8 +97,10 @@ object BrickSoundEngine {
                 val s = sin(2.0 * PI * freqHz * t)
                 val sq = if (s >= 0.0) 1.0 else -1.0
                 val wave = sq * 0.65 + s * 0.35
-                val env = if (i > count - 36) ((count - i).toDouble() / 36.0).coerceIn(0.0, 1.0) else 1.0
-                buffer[offset + i] = (wave * env * 10500.0).toInt().coerceIn(-32767, 32767).toShort()
+                val fadeIn = if (i < 24) (i.toDouble() / 24.0).coerceIn(0.0, 1.0) else 1.0
+                val fadeOut = if (i > count - 36) ((count - i).toDouble() / 36.0).coerceIn(0.0, 1.0) else 1.0
+                val env = minOf(fadeIn, fadeOut)
+                buffer[offset + i] = (wave * env * 17500.0).toInt().coerceIn(-32767, 32767).toShort()
             }
             offset += count
         }
@@ -106,7 +108,14 @@ object BrickSoundEngine {
     }
 
     private fun ensureTrack(): AudioTrack? {
-        workerTrack?.let { if (it.state == AudioTrack.STATE_INITIALIZED) return it }
+        workerTrack?.let {
+            if (it.state == AudioTrack.STATE_INITIALIZED) {
+                if (it.playState != AudioTrack.PLAYSTATE_PLAYING) {
+                    runCatching { it.play() }
+                }
+                if (it.playState == AudioTrack.PLAYSTATE_PLAYING) return it
+            }
+        }
         runCatching { workerTrack?.release() }
         workerTrack = null
         return runCatching {
@@ -114,7 +123,7 @@ object BrickSoundEngine {
                 SAMPLE_RATE,
                 AudioFormat.CHANNEL_OUT_MONO,
                 AudioFormat.ENCODING_PCM_16BIT
-            )
+            ).coerceAtLeast(2048)
             AudioTrack.Builder()
                 .setAudioAttributes(
                     AudioAttributes.Builder()
@@ -147,7 +156,15 @@ object BrickSoundEngine {
             val vol = if (reducedVolumeForVoice) 0.25f else 1.0f
             track.setVolume(vol)
             if (track.playState != AudioTrack.PLAYSTATE_PLAYING) track.play()
-            track.write(pcm, 0, pcm.size, AudioTrack.WRITE_BLOCKING)
+            val written = track.write(pcm, 0, pcm.size, AudioTrack.WRITE_BLOCKING)
+            if (written < 0) {
+                runCatching { workerTrack?.release() }
+                workerTrack = null
+                ensureTrack()?.let { fresh ->
+                    fresh.setVolume(vol)
+                    fresh.write(pcm, 0, pcm.size, AudioTrack.WRITE_BLOCKING)
+                }
+            }
         }.onFailure {
             runCatching { workerTrack?.release() }
             workerTrack = null

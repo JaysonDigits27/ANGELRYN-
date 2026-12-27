@@ -2297,7 +2297,10 @@ fun MessagesScreen(
                             if (canPlayLocalVideo && !videoPlaybackFailed && !videoMsg.mediaUri.isNullOrBlank()) {
                                 var videoRef by remember(videoMsg.id) { mutableStateOf<VideoView?>(null) }
                                 DisposableEffect(videoMsg.id) {
-                                    onDispose { runCatching { videoRef?.stopPlayback() } }
+                                    onDispose {
+                                        runCatching { videoRef?.stopPlayback() }
+                                        com.example.util.AngelrynAudioCoordinator.releaseMediaFocus(context, "msg_video_${videoMsg.id}")
+                                    }
                                 }
                                 AndroidView(
                                     factory = { ctx ->
@@ -2309,6 +2312,10 @@ fun MessagesScreen(
                                             }
                                             setOnPreparedListener { mp ->
                                                 mp.isLooping = true
+                                                mp.setVolume(1.0f, 1.0f)
+                                                com.example.util.AngelrynAudioCoordinator.requestMediaFocus(ctx, "msg_video_${videoMsg.id}") {
+                                                    runCatching { mp.pause() }
+                                                }
                                                 start()
                                             }
                                             videoRef = this

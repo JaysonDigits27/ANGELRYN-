@@ -1752,4 +1752,58 @@ class ExampleUnitTest {
     assertTrue(groupScoreMsg.contains("FoxRacer"))
     assertTrue(groupScoreMsg.contains("2500 pts"))
   }
+
+  @Test
+  fun youtubeMusicShareGoogleAndUrlParsing_workCleanly() {
+    val svc = com.example.ui.components.YouTubeMusicService
+
+    // 1. Extract URL even from copied share text like "Source: YouTube Music https://share.google/..."
+    assertEquals(
+      "https://share.google/X4xYAbippaGzxnKV2",
+      svc.extractUrlCandidate("Source: YouTube Music https://share.google/X4xYAbippaGzxnKV2")
+    )
+    assertEquals(
+      "https://music.youtube.com/watch?v=dQw4w9WgXcQ&si=abc123",
+      svc.extractUrlCandidate("Listen here (https://music.youtube.com/watch?v=dQw4w9WgXcQ&si=abc123).")
+    )
+
+    // 2. Direct & nested YouTube ID extraction across music.youtube.com, shorts, embed, and google.com/url?q=
+    assertEquals("dQw4w9WgXcQ", svc.extractVideoIdFromUrl("https://music.youtube.com/watch?v=dQw4w9WgXcQ&si=xyz"))
+    assertEquals("dQw4w9WgXcQ", svc.extractVideoIdFromUrl("https://youtube.com/shorts/dQw4w9WgXcQ?feature=share"))
+    assertEquals("dQw4w9WgXcQ", svc.extractVideoIdFromUrl("https://youtu.be/dQw4w9WgXcQ?t=42"))
+    assertEquals(
+      "dQw4w9WgXcQ",
+      svc.extractVideoIdFromUrl("https://www.google.com/url?q=https%3A%2F%2Fmusic.youtube.com%2Fwatch%3Fv%3DdQw4w9WgXcQ")
+    )
+
+    // 3. Parse share.google / redirect HTML pages via og:url, canonical, refresh, or clean og:title fallback
+    val ogUrlHtml = """
+      <html><head>
+        <meta property="og:url" content="https://music.youtube.com/watch?v=kJQP7kiw5Fk&feature=share">
+        <title>Despacito - YouTube Music</title>
+      </head></html>
+    """.trimIndent()
+    val parsedOg = svc.parseShareHtmlForYouTubeOrTitle(ogUrlHtml)
+    assertEquals("kJQP7kiw5Fk", parsedOg.videoId)
+
+    val titleOnlyHtml = """
+      <html><head>
+        <meta property="og:title" content="Ikaw Lamang - Silent Sanctuary - YouTube Music">
+      </head><body></body></html>
+    """.trimIndent()
+    val parsedTitle = svc.parseShareHtmlForYouTubeOrTitle(titleOnlyHtml)
+    assertNull(parsedTitle.videoId)
+    assertEquals("Ikaw Lamang - Silent Sanctuary", parsedTitle.extractedQuery)
+
+    // Generic boilerplate titles must be ignored so we don't search "Google" or "Share"
+    val genericHtml = "<html><head><title>Google</title></head></html>"
+    val parsedGeneric = svc.parseShareHtmlForYouTubeOrTitle(genericHtml)
+    assertNull(parsedGeneric.videoId)
+    assertNull(parsedGeneric.extractedQuery)
+
+    // Playable music ID validation accepts both 11-char YT IDs and fallback preview IDs
+    assertTrue(svc.isPlayableMusicId("dQw4w9WgXcQ"))
+    assertTrue(svc.isPlayableMusicId("it_1440857781"))
+    assertFalse(svc.isPlayableMusicId("bad"))
+  }
 }

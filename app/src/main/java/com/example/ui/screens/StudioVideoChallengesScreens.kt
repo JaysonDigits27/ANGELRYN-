@@ -504,9 +504,15 @@ fun VideoHubScreen(
                         runCatching { mp.setVolume(vol, vol) }
                         runCatching {
                             if (isActivePage && !isPaused) {
+                                if (!isMuted) {
+                                    com.example.util.AngelrynAudioCoordinator.requestMediaFocus(context, "reel_${post.id}") {
+                                        runCatching { if (mp.isPlaying) mp.pause() }
+                                    }
+                                }
                                 if (!mp.isPlaying) mp.start()
                             } else {
                                 if (mp.isPlaying) mp.pause()
+                                com.example.util.AngelrynAudioCoordinator.releaseMediaFocus(context, "reel_${post.id}")
                             }
                         }
                     }
@@ -564,6 +570,7 @@ fun VideoHubScreen(
                     if (canPlayVideoFile && !videoLoadFailed && isActivePage) {
                         DisposableEffect(post.id, post.mediaUri) {
                             onDispose {
+                                com.example.util.AngelrynAudioCoordinator.releaseMediaFocus(context, "reel_${post.id}")
                                 if (playerReleased.compareAndSet(false, true)) {
                                     runCatching { mediaPlayerRef?.stop() }
                                     runCatching { mediaPlayerRef?.release() }
@@ -589,6 +596,12 @@ fun VideoHubScreen(
                                             runCatching {
                                                 val surface = Surface(surfaceTexture).also { activeSurface = it }
                                                 val player = MediaPlayer().apply {
+                                                    setAudioAttributes(
+                                                        android.media.AudioAttributes.Builder()
+                                                            .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                                                            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MOVIE)
+                                                            .build()
+                                                    )
                                                     setSurface(surface)
                                                     setDataSource(ctx, Uri.parse(post.mediaUri))
                                                     isLooping = true
@@ -610,6 +623,11 @@ fun VideoHubScreen(
                                                             totalDurationSec = (mp.duration / 1000L).coerceAtLeast(1L)
                                                         }
                                                         if (isActivePage && !isPaused) {
+                                                            if (!isMuted) {
+                                                                com.example.util.AngelrynAudioCoordinator.requestMediaFocus(ctx, "reel_${post.id}") {
+                                                                    runCatching { if (mp.isPlaying) mp.pause() }
+                                                                }
+                                                            }
                                                             mp.start()
                                                         }
                                                     }

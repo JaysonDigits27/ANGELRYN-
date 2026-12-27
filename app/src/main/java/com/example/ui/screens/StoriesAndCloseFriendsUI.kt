@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
@@ -588,6 +589,8 @@ fun CreateStoryDialog(
     var selectedMusic by remember { mutableStateOf<YouTubeMusicTrack?>(null) }
     var musicStartSec by remember { mutableLongStateOf(0L) }
     var showMusicPicker by remember { mutableStateOf(false) }
+    var isPreviewingSelectedMusic by remember { mutableStateOf(false) }
+    var selectedMusicStatus by remember { mutableStateOf<String?>(null) }
 
     // Stickers (available on Picture & Text modes)
     val selectedStickers = remember { mutableStateListOf<String>() }
@@ -1199,24 +1202,67 @@ fun CreateStoryDialog(
                     }
                 }
 
-                // Selected YouTube Music banner
+                // Selected YouTube Music banner with live play/pause preview
                 selectedMusic?.let { track ->
+                    if (isPreviewingSelectedMusic) {
+                        key(track.videoId, musicStartSec) {
+                            YouTubeAudioWebView(
+                                videoId = track.videoId,
+                                startSec = musicStartSec,
+                                isPlaying = true,
+                                maxDurationSec = 50L,
+                                title = track.title,
+                                artist = track.artist,
+                                previewAudioUrl = track.previewAudioUrl,
+                                onEnded = {
+                                    isPreviewingSelectedMusic = false
+                                    selectedMusicStatus = null
+                                },
+                                onStatusChanged = { selectedMusicStatus = it },
+                                onError = { err ->
+                                    if (err != null) {
+                                        isPreviewingSelectedMusic = false
+                                        selectedMusicStatus = err
+                                    }
+                                }
+                            )
+                        }
+                    }
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = LavenderAccent.copy(alpha = 0.12f),
-                        modifier = Modifier.fillMaxWidth()
+                        color = LavenderAccent.copy(alpha = 0.14f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { isPreviewingSelectedMusic = !isPreviewingSelectedMusic }
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Default.MusicNote, null, tint = LavenderAccent, modifier = Modifier.size(18.dp))
+                            IconButton(onClick = { isPreviewingSelectedMusic = !isPreviewingSelectedMusic }) {
+                                Icon(
+                                    imageVector = if (isPreviewingSelectedMusic) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                    contentDescription = if (isPreviewingSelectedMusic) "Pause added music" else "Play added music",
+                                    tint = LavenderAccent
+                                )
+                            }
                             Column(Modifier.weight(1f)) {
                                 Text(track.title, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("${track.artist} • YouTube Music (starts ${musicStartSec}s)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    text = selectedMusicStatus?.takeIf { isPreviewingSelectedMusic }
+                                        ?: "${track.artist} • Starts ${musicStartSec}s • ${if (isPreviewingSelectedMusic) "Playing" else "Tap to play"}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
-                            IconButton(onClick = { selectedMusic = null }) {
+                            IconButton(onClick = {
+                                isPreviewingSelectedMusic = false
+                                selectedMusicStatus = null
+                                selectedMusic = null
+                            }) {
                                 Icon(Icons.Default.Close, contentDescription = "Remove music", modifier = Modifier.size(18.dp))
                             }
                         }
@@ -1541,6 +1587,8 @@ fun CreateStoryDialog(
             onSelectTrack = { track, start ->
                 selectedMusic = track
                 musicStartSec = start
+                isPreviewingSelectedMusic = true
+                selectedMusicStatus = "Connecting audio..."
                 showMusicPicker = false
             }
         )
@@ -1711,7 +1759,7 @@ fun StoryViewerDialog(
                     }
                 }
         ) {
-            // Hidden YouTube Music Player per slide (keyed by story.id so switching slides switches song cleanly!)
+            // Multi-tier YouTube & Stream Music Player per slide
             if (story.musicVideoId.isNotBlank() && !isMusicMuted) {
                 key(story.id, story.musicVideoId) {
                     YouTubeAudioWebView(
@@ -1719,8 +1767,9 @@ fun StoryViewerDialog(
                         startSec = story.musicStartSec,
                         isPlaying = elapsedSec < durationSec.toFloat(),
                         maxDurationSec = durationSec.coerceAtMost(STORY_MAX_DURATION_SEC),
-                        onEnded = { isMusicMuted = true },
-                        modifier = Modifier.size(1.dp)
+                        title = story.musicTitle,
+                        artist = story.musicArtist,
+                        onEnded = { isMusicMuted = true }
                     )
                 }
             }
@@ -1773,7 +1822,14 @@ fun StoryViewerDialog(
                                 }
                                 setOnPreparedListener { mp ->
                                     mp.isLooping = true
-                                    if (story.musicVideoId.isNotBlank()) mp.setVolume(0.25f, 0.25f)
+                                    if (story.musicVideoId.isNotBlank()) {
+                                        mp.setVolume(0.25f, 0.25f)
+                                    } else {
+                                        com.example.util.AngelrynAudioCoordinator.requestMediaFocus(ctx, "story_video_${story.id}") {
+                                            runCatching { mp.pause() }
+                                        }
+                                        mp.setVolume(1.0f, 1.0f)
+                                    }
                                     seekTo(startMs)
                                     start()
                                 }

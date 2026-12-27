@@ -82,6 +82,8 @@ import com.example.data.buildPyramidQuizInviteLink
 import com.example.data.computeQuizCountdownSeconds
 import com.example.data.displayTitle
 import com.example.data.extractQuizRoomIdFromInput
+import com.example.games.BrickSoundEffect
+import com.example.games.BrickSoundEngine
 import com.example.ui.theme.DeepNavy
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.LiteraryGold
@@ -680,8 +682,13 @@ fun PyramidQuizSection(
                 val qIdx = selectedRoom.activeQuestionIdx()
                 val activeQuestion = selectedQuestions.getOrNull(qIdx)
                 val totalQuestionCount = maxOf(selectedQuestions.size, selectedRoom.questionCount.toInt())
+                val isRankingNow = selectedRoom.isRankingPhase()
 
-                if (selectedRoom.isRankingPhase()) {
+                LaunchedEffect(selectedRoom.id, qIdx, isRankingNow) {
+                    BrickSoundEngine.play(if (isRankingNow) BrickSoundEffect.UI_CHIME else BrickSoundEffect.START)
+                }
+
+                if (isRankingNow) {
                     val rankTotalMs = (PYRAMID_QUIZ_RANK_SECONDS * 1000L).coerceAtLeast(1000L)
                     val rankRemainingMs = (selectedRoom.rankingEndsAtMs - nowMs).coerceIn(0L, rankTotalMs)
                     val rankRemainingSec = computeQuizCountdownSeconds(
@@ -893,6 +900,9 @@ fun PyramidQuizSection(
                                 val alreadyAnsweredThis = qIdx.toLong() in myPlayer.answeredQuestionIndices
                                 if (alreadyAnsweredThis) {
                                     val right = myPlayer.lastAnswerCorrect == true
+                                    LaunchedEffect(selectedRoom.id, qIdx, right) {
+                                        BrickSoundEngine.play(if (right) BrickSoundEffect.SCORE else BrickSoundEffect.HIT)
+                                    }
                                     Surface(
                                         shape = RoundedCornerShape(12.dp),
                                         color = if (right) EmeraldSuccess.copy(alpha = 0.2f) else RosePoetry.copy(alpha = 0.2f),
@@ -1000,6 +1010,7 @@ fun PyramidQuizSection(
             // FINISHED STATE: Auto-save to Private Notes, Group Scoreboard Share, & Public Feed Share
             if (selectedRoom.status == "FINISHED") {
                 LaunchedEffect(selectedRoom.id, selectedRoom.status, selectedPlayers) {
+                    BrickSoundEngine.play(BrickSoundEffect.WIN)
                     onAutoSaveResultToPrivateNote(selectedRoom, selectedPlayers)
                 }
                 val topWinner = selectedPlayers.firstOrNull()

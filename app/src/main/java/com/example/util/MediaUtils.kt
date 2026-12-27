@@ -603,8 +603,103 @@ class VoiceNoteRecorder(private val context: Context) {
     }
 }
 
+object AngelrynAudioCoordinator {
+    private val audioManagerLock = Any()
+    private var activeOwnerToken: String? = null
+    private var activeStopCallback: (() -> Unit)? = null
+    private var focusRequest: Any? = null
+    private var legacyFocusListener: android.media.AudioManager.OnAudioFocusChangeListener? = null
+
+    fun isMediaStreamMuted(context: Context): Boolean = runCatching {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager ?: return false
+        val vol = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
+        val muted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            am.isStreamMute(android.media.AudioManager.STREAM_MUSIC)
+        } else {
+            false
+        }
+        vol <= 0 || muted
+    }.getOrDefault(false)
+
+    fun requestMediaFocus(
+        context: Context,
+        ownerToken: String,
+        onStopRequested: (() -> Unit)? = null
+    ) {
+        synchronized(audioManagerLock) {
+            if (activeOwnerToken != null && activeOwnerToken != ownerToken) {
+                val prevStop = activeStopCallback
+                activeStopCallback = null
+                runCatching { prevStop?.invoke() }
+            }
+            activeOwnerToken = ownerToken
+            activeStopCallback = onStopRequested
+        }
+        runCatching {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager ?: return
+            val listener = android.media.AudioManager.OnAudioFocusChangeListener { change ->
+                if (change == android.media.AudioManager.AUDIOFOCUS_LOSS) {
+                    val stop = synchronized(audioManagerLock) {
+                        if (activeOwnerToken == ownerToken) {
+                            activeOwnerToken = null
+                            val cb = activeStopCallback
+                            activeStopCallback = null
+                            cb
+                        } else null
+                    }
+                    runCatching { stop?.invoke() }
+                }
+            }
+            legacyFocusListener = listener
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val req = android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    .setAudioAttributes(
+                        android.media.AudioAttributes.Builder()
+                            .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build()
+                    )
+                    .setOnAudioFocusChangeListener(listener)
+                    .build()
+                focusRequest = req
+                am.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(
+                    listener,
+                    android.media.AudioManager.STREAM_MUSIC,
+                    android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+                )
+            }
+        }
+    }
+
+    fun releaseMediaFocus(context: Context?, ownerToken: String) {
+        synchronized(audioManagerLock) {
+            if (activeOwnerToken == ownerToken) {
+                activeOwnerToken = null
+                activeStopCallback = null
+            }
+        }
+        if (context == null) return
+        runCatching {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                (focusRequest as? android.media.AudioFocusRequest)?.let { am.abandonAudioFocusRequest(it) }
+                focusRequest = null
+            } else {
+                @Suppress("DEPRECATION")
+                legacyFocusListener?.let { am.abandonAudioFocus(it) }
+                legacyFocusListener = null
+            }
+        }
+    }
+}
+
 class VoiceNotePlayer {
     private var player: MediaPlayer? = null
+    private var appContext: Context? = null
+    private val focusToken = "voice_${System.identityHashCode(this)}"
     var currentPlayingId: String? = null
         private set
 
@@ -615,12 +710,15 @@ class VoiceNotePlayer {
         onCompletion: () -> Unit,
         onError: (String) -> Unit
     ): Boolean {
+        appContext = context.applicationContext
         if (currentPlayingId == id && player != null) {
             val active = player
             return if (active?.isPlaying == true) {
                 active.pause()
+                AngelrynAudioCoordinator.releaseMediaFocus(appContext, focusToken)
                 false
             } else {
+                AngelrynAudioCoordinator.requestMediaFocus(context, focusToken) { stop() }
                 active?.start()
                 true
             }
@@ -634,6 +732,7 @@ class VoiceNotePlayer {
             return false
         }
         return runCatching {
+            AngelrynAudioCoordinator.requestMediaFocus(context, focusToken) { stop() }
             val mp = withContext(Dispatchers.IO) {
                 MediaPlayer().apply {
                     setAudioAttributes(
@@ -646,10 +745,12 @@ class VoiceNotePlayer {
                     setDataSource(file.absolutePath)
                     setOnCompletionListener {
                         currentPlayingId = null
+                        AngelrynAudioCoordinator.releaseMediaFocus(appContext, focusToken)
                         onCompletion()
                     }
                     setOnErrorListener { _, what, extra ->
                         currentPlayingId = null
+                        AngelrynAudioCoordinator.releaseMediaFocus(appContext, focusToken)
                         onError("Audio playback error ($what/$extra).")
                         true
                     }
@@ -661,6 +762,7 @@ class VoiceNotePlayer {
             currentPlayingId = id
             true
         }.getOrElse { err ->
+            AngelrynAudioCoordinator.releaseMediaFocus(appContext, focusToken)
             onError(err.localizedMessage ?: "Audio playback failed.")
             false
         }
@@ -673,12 +775,15 @@ class VoiceNotePlayer {
         onCompletion: () -> Unit,
         onError: (String) -> Unit
     ): Boolean {
+        appContext = context.applicationContext
         if (currentPlayingId == id && player != null) {
             val active = player
             if (active?.isPlaying == true) {
                 active.pause()
+                AngelrynAudioCoordinator.releaseMediaFocus(appContext, focusToken)
                 return false
             } else {
+                AngelrynAudioCoordinator.requestMediaFocus(context, focusToken) { stop() }
                 active?.start()
                 return true
             }
@@ -690,6 +795,7 @@ class VoiceNotePlayer {
             return false
         }
         return runCatching {
+            AngelrynAudioCoordinator.requestMediaFocus(context, focusToken) { stop() }
             val mp = MediaPlayer().apply {
                 setAudioAttributes(
                     android.media.AudioAttributes.Builder()
@@ -701,10 +807,12 @@ class VoiceNotePlayer {
                 setDataSource(file.absolutePath)
                 setOnCompletionListener {
                     currentPlayingId = null
+                    AngelrynAudioCoordinator.releaseMediaFocus(appContext, focusToken)
                     onCompletion()
                 }
                 setOnErrorListener { _, what, extra ->
                     currentPlayingId = null
+                    AngelrynAudioCoordinator.releaseMediaFocus(appContext, focusToken)
                     onError("Audio playback error ($what/$extra).")
                     true
                 }
@@ -715,6 +823,7 @@ class VoiceNotePlayer {
             currentPlayingId = id
             true
         }.getOrElse { err ->
+            AngelrynAudioCoordinator.releaseMediaFocus(appContext, focusToken)
             onError(err.localizedMessage ?: "Audio playback failed.")
             false
         }
@@ -733,6 +842,7 @@ class VoiceNotePlayer {
         runCatching { player?.release() }
         player = null
         currentPlayingId = null
+        AngelrynAudioCoordinator.releaseMediaFocus(appContext, focusToken)
     }
 }
 

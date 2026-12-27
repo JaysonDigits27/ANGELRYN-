@@ -34,9 +34,13 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PersonRemove
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.runtime.key
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -381,9 +385,14 @@ fun AddStickyNoteToStoryDialog(
     var musicTitle by remember { mutableStateOf("") }
     var musicArtist by remember { mutableStateOf("") }
     var musicVideoId by remember { mutableStateOf("") }
+    var showMusicPicker by remember { mutableStateOf(false) }
+    var isPreviewPlaying by remember { mutableStateOf(false) }
 
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            isPreviewPlaying = false
+            onDismiss()
+        },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
@@ -403,7 +412,10 @@ fun AddStickyNoteToStoryDialog(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text("Add Sticky Note to Story", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    IconButton(onClick = onDismiss) {
+                    IconButton(onClick = {
+                        isPreviewPlaying = false
+                        onDismiss()
+                    }) {
                         Icon(Icons.Default.Close, contentDescription = "Close")
                     }
                 }
@@ -467,9 +479,72 @@ fun AddStickyNoteToStoryDialog(
                         )
                     }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(Icons.Default.MusicNote, contentDescription = null, tint = LavenderAccent, modifier = Modifier.size(18.dp))
-                    Text("Optional Story Music", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Default.MusicNote, contentDescription = null, tint = LavenderAccent, modifier = Modifier.size(18.dp))
+                        Text("Optional Story Music", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(onClick = { showMusicPicker = true }) {
+                        Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Browse YouTube Music")
+                    }
+                }
+                if (musicVideoId.isNotBlank() && isPreviewPlaying) {
+                    key(musicVideoId) {
+                        com.example.ui.components.YouTubeAudioWebView(
+                            videoId = musicVideoId,
+                            startSec = 0L,
+                            isPlaying = true,
+                            maxDurationSec = 50L,
+                            title = musicTitle,
+                            artist = musicArtist,
+                            onEnded = { isPreviewPlaying = false }
+                        )
+                    }
+                }
+                if (musicVideoId.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = LavenderAccent.copy(alpha = 0.12f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { isPreviewPlaying = !isPreviewPlaying }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            IconButton(onClick = { isPreviewPlaying = !isPreviewPlaying }) {
+                                Icon(
+                                    imageVector = if (isPreviewPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                    contentDescription = if (isPreviewPlaying) "Pause preview" else "Play preview",
+                                    tint = LavenderAccent
+                                )
+                            }
+                            Column(Modifier.weight(1f)) {
+                                Text(musicTitle.ifBlank { "YouTube Track" }, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1)
+                                Text(
+                                    text = "${musicArtist.ifBlank { "YouTube Music" }} • ${if (isPreviewPlaying) "Playing sound" else "Tap to play"}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            IconButton(onClick = {
+                                isPreviewPlaying = false
+                                musicVideoId = ""
+                                musicTitle = ""
+                                musicArtist = ""
+                            }) {
+                                Icon(Icons.Default.Close, contentDescription = "Clear music", modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
                 }
                 OutlinedTextField(
                     value = musicTitle,
@@ -487,14 +562,20 @@ fun AddStickyNoteToStoryDialog(
                 )
                 OutlinedTextField(
                     value = musicVideoId,
-                    onValueChange = { musicVideoId = it.take(20) },
-                    label = { Text("YouTube Video ID (optional)") },
+                    onValueChange = { raw ->
+                        val extracted = com.example.ui.components.YouTubeMusicService.extractVideoIdFromUrl(raw)
+                        musicVideoId = (extracted ?: raw).trim().take(20)
+                    },
+                    label = { Text("YouTube Video ID or URL (optional)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(4.dp))
                 Button(
-                    onClick = { onPublishToStory(colorKey, audience, musicTitle.trim(), musicArtist.trim(), musicVideoId.trim()) },
+                    onClick = {
+                        isPreviewPlaying = false
+                        onPublishToStory(colorKey, audience, musicTitle.trim(), musicArtist.trim(), musicVideoId.trim())
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
@@ -504,6 +585,22 @@ fun AddStickyNoteToStoryDialog(
                 }
             }
         }
+    }
+
+    if (showMusicPicker) {
+        com.example.ui.components.YouTubeMusicPickerDialog(
+            title = "Pick Story Music",
+            showStartTimeTrim = false,
+            initialSelectedVideoId = musicVideoId,
+            onDismiss = { showMusicPicker = false },
+            onSelectTrack = { track, _ ->
+                musicVideoId = track.videoId
+                musicTitle = track.title
+                musicArtist = track.artist
+                isPreviewPlaying = true
+                showMusicPicker = false
+            }
+        )
     }
 }
 

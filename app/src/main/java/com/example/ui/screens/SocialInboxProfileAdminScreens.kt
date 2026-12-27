@@ -704,6 +704,7 @@ fun ProfileScreen(
     var showAvatarDialog by remember { mutableStateOf(false) }
     var showCoverDialog by remember { mutableStateOf(false) }
     var showProfileMusicPicker by remember { mutableStateOf(false) }
+    var autoPlayAddedProfileMusic by remember { mutableStateOf(false) }
     var activeTab by remember { mutableStateOf("Works") }
     var managePostFilter by remember { mutableStateOf("All") }
     var manageBookFilter by remember { mutableStateOf("All") }
@@ -978,8 +979,12 @@ fun ProfileScreen(
                             artist = profile.profileMusicArtist,
                             startSec = profile.profileMusicStartSec,
                             isOwner = true,
+                            autoPlayOnSelect = autoPlayAddedProfileMusic,
                             onEditClick = { showProfileMusicPicker = true },
-                            onRemoveClick = { onUpdateProfileMusic("", "", "", 0L) }
+                            onRemoveClick = {
+                                autoPlayAddedProfileMusic = false
+                                onUpdateProfileMusic("", "", "", 0L)
+                            }
                         )
 
                         Spacer(Modifier.height(10.dp))
@@ -1678,6 +1683,7 @@ fun ProfileScreen(
             initialSelectedVideoId = profile.profileMusicVideoId,
             onDismiss = { showProfileMusicPicker = false },
             onSelectTrack = { track, startSec ->
+                autoPlayAddedProfileMusic = true
                 onUpdateProfileMusic(track.videoId, track.title, track.artist, startSec)
                 showProfileMusicPicker = false
             }
