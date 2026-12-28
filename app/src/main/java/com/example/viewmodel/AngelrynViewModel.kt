@@ -148,6 +148,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -160,6 +162,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -264,6 +267,14 @@ class AngelrynViewModel(
     private val _isRefreshingFeed = MutableStateFlow(false)
     val isRefreshingFeed: StateFlow<Boolean> = _isRefreshingFeed.asStateFlow()
 
+    private val _isRefreshingFriends = MutableStateFlow(false)
+    val isRefreshingFriends: StateFlow<Boolean> = _isRefreshingFriends.asStateFlow()
+
+    private val _friendsSyncError = MutableStateFlow<String?>(null)
+    val friendsSyncError: StateFlow<String?> = _friendsSyncError.asStateFlow()
+
+    private val _serverPostsOverlay = MutableStateFlow<List<Post>?>(null)
+    private val _serverWritersOverlay = MutableStateFlow<List<UserProfile>?>(null)
     private val _streamRetryTrigger = MutableStateFlow(0)
 
     private val _selectedStoryId = MutableStateFlow<String?>(null)
@@ -377,16 +388,18 @@ class AngelrynViewModel(
     val postsState: StateFlow<UiState<List<Post>>> =
         retryableUiState("feed") {
             combine(
-                socialRepo.observePublicPosts(),
+                socialRepo.observePublicPosts().onEach { _serverPostsOverlay.value = null },
                 socialRepo.observeFriendsOnlyPosts().catch { e ->
                     if (e is CancellationException) throw e
                     Log.w(TAG, "Non-fatal error observing friends-only posts", e)
                     emit(emptyList())
-                }
-            ) { publicPosts, friendsPosts ->
-                (publicPosts + friendsPosts)
+                },
+                _serverPostsOverlay
+            ) { publicPosts, friendsPosts, serverOverlay ->
+                val base = serverOverlay ?: publicPosts
+                (base + friendsPosts)
                     .distinctBy { it.id }
-                    .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                    .sortedByDescending { it.createdAt?.seconds ?: Long.MAX_VALUE }
             }
         }
 
@@ -394,7 +407,14 @@ class AngelrynViewModel(
         socialRepo.observeUserPosts(currentUserId).toSafeState(emptyList(), "myPosts")
 
     val writersState: StateFlow<UiState<List<UserProfile>>> =
-        retryableUiState("writers") { socialRepo.observePublicWriters() }
+        retryableUiState("writers") {
+            combine(
+                socialRepo.observePublicWriters().onEach { _serverWritersOverlay.value = null },
+                _serverWritersOverlay
+            ) { liveWriters, serverOverlay ->
+                serverOverlay ?: liveWriters
+            }
+        }
 
     val booksState: StateFlow<UiState<List<Book>>> =
         retryableUiState("books") { litRepo.observePublicBooks() }
@@ -668,13 +688,34 @@ class AngelrynViewModel(
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), 0)
 
     val friendships: StateFlow<List<Friendship>> =
-        friendsRepo.observeFriendships().toSafeState(emptyList(), "friendships")
+        _streamRetryTrigger.flatMapLatest {
+            friendsRepo.observeFriendships()
+                .onEach { _friendsSyncError.value = null }
+                .catch { e ->
+                    if (e is CancellationException) throw e
+                    _friendsSyncError.value = e.localizedMessage ?: "Could not sync friends list."
+                    emit(emptyList())
+                }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     val incomingFriendRequests: StateFlow<List<FriendRequest>> =
-        friendsRepo.observeIncomingFriendRequests().toSafeState(emptyList(), "incomingFriendRequests")
+        _streamRetryTrigger.flatMapLatest {
+            friendsRepo.observeIncomingFriendRequests()
+                .catch { e ->
+                    if (e is CancellationException) throw e
+                    _friendsSyncError.value = e.localizedMessage ?: "Could not sync friend requests."
+                    emit(emptyList())
+                }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     val sentFriendRequests: StateFlow<List<FriendRequest>> =
-        friendsRepo.observeSentFriendRequests().toSafeState(emptyList(), "sentFriendRequests")
+        _streamRetryTrigger.flatMapLatest {
+            friendsRepo.observeSentFriendRequests()
+                .catch { e ->
+                    if (e is CancellationException) throw e
+                    emit(emptyList())
+                }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     val friendIds: StateFlow<Set<String>> =
         friendships.map { list ->
@@ -983,6 +1024,7 @@ class AngelrynViewModel(
     }
 
     fun retryAllStreams() {
+        _friendsSyncError.value = null
         _streamRetryTrigger.value = _streamRetryTrigger.value + 1
     }
 
@@ -990,15 +1032,58 @@ class AngelrynViewModel(
         if (_isRefreshingFeed.value) return
         viewModelScope.launch {
             _isRefreshingFeed.value = true
-            if (postsState.value is UiState.Error) {
+            try {
+                if (postsState.value is UiState.Error || writersState.value is UiState.Error || _friendsSyncError.value != null) {
+                    retryAllStreams()
+                }
+                val (publicRes, friendsRes, writersRes) = coroutineScope {
+                    val pub = async { socialRepo.refreshPublicPosts() }
+                    val fr = async { socialRepo.refreshFriendsOnlyPosts() }
+                    val wr = async { socialRepo.refreshPublicWriters() }
+                    Triple(pub.await(), fr.await(), wr.await())
+                }
+                val freshPublic = publicRes.getOrNull()
+                val freshFriends = friendsRes.getOrNull()
+                if (freshPublic != null || freshFriends != null) {
+                    val combined = ((freshPublic ?: emptyList()) + (freshFriends ?: emptyList()))
+                        .distinctBy { it.id }
+                        .sortedByDescending { it.createdAt?.seconds ?: Long.MAX_VALUE }
+                    if (combined.isNotEmpty()) {
+                        _serverPostsOverlay.value = combined
+                    }
+                } else {
+                    publicRes.exceptionOrNull()?.let { err ->
+                        _actionBanner.value = err.localizedMessage ?: "Unable to refresh newsfeed. Check your connection."
+                    }
+                }
+                writersRes.getOrNull()?.takeIf { it.isNotEmpty() }?.let {
+                    _serverWritersOverlay.value = it
+                }
+                _feedRefreshSeed.value = _feedRefreshSeed.value + 1
+            } finally {
+                kotlinx.coroutines.delay(250L)
+                _isRefreshingFeed.value = false
+            }
+        }
+    }
+
+    fun refreshFriends() {
+        if (_isRefreshingFriends.value) return
+        viewModelScope.launch {
+            _isRefreshingFriends.value = true
+            try {
                 retryAllStreams()
+                socialRepo.refreshPublicWriters()
+                    .onSuccess { list ->
+                        if (list.isNotEmpty()) _serverWritersOverlay.value = list
+                    }
+                    .onFailure { err ->
+                        _friendsSyncError.value = err.localizedMessage ?: "Could not refresh writers."
+                    }
+            } finally {
+                kotlinx.coroutines.delay(250L)
+                _isRefreshingFriends.value = false
             }
-            runCatching {
-                socialRepo.refreshPublicPosts()
-            }
-            _feedRefreshSeed.value = _feedRefreshSeed.value + 1
-            kotlinx.coroutines.delay(350L)
-            _isRefreshingFeed.value = false
         }
     }
 
@@ -1218,6 +1303,9 @@ class AngelrynViewModel(
                     bookTitle = bookTitle,
                     aiAssisted = aiAssisted,
                     visibility = visibility,
+                    closeFriendAllowedIds = if (visibility.uppercase() == "FOLLOWERS") {
+                        friendIds.value.toList()
+                    } else emptyList(),
                     gameMeta = gameMeta
                 )
                 res.onSuccess {
@@ -1345,6 +1433,7 @@ class AngelrynViewModel(
     fun deletePost(postId: String) {
         viewModelScope.launch {
             socialRepo.deletePost(postId).onSuccess {
+                _serverPostsOverlay.value = _serverPostsOverlay.value?.filterNot { it.id == postId }
                 _actionBanner.value = "Post deleted."
             }.onFailure {
                 _actionBanner.value = it.localizedMessage ?: "Could not delete post."

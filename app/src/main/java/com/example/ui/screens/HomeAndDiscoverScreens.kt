@@ -138,7 +138,8 @@ fun rankFeedPosts(
     currentUserId: String,
     blockedUserIds: List<String>,
     contentFilter: String,
-    refreshSeed: Int
+    refreshSeed: Int,
+    friendIds: Set<String> = emptySet()
 ): List<Post> {
     val deduped = posts
         .distinctBy { it.id }
@@ -149,11 +150,16 @@ fun rankFeedPosts(
             if (vis == "FOLLOWERS" &&
                 post.authorId != currentUserId &&
                 currentUserId !in post.closeFriendAllowedIds &&
-                post.authorId !in followingIds
+                post.authorId !in followingIds &&
+                post.authorId !in friendIds
             ) {
                 return@filter false
             }
-            if (tab == FeedDiscoveryTab.FOLLOWING && post.authorId !in followingIds && post.authorId != currentUserId) {
+            if (tab == FeedDiscoveryTab.FOLLOWING &&
+                post.authorId !in followingIds &&
+                post.authorId !in friendIds &&
+                post.authorId != currentUserId
+            ) {
                 return@filter false
             }
             when (contentFilter) {
@@ -176,7 +182,7 @@ fun rankFeedPosts(
             }
         FeedDiscoveryTab.FOR_YOU -> {
             val ranked = deduped.sortedByDescending { post ->
-                val followBoost = if (post.authorId in followingIds) 20L else 0L
+                val followBoost = if (post.authorId in followingIds || post.authorId in friendIds) 20L else 0L
                 val featuredBoost = if (post.featured) 15L else 0L
                 val engagement = (post.likesCount * 2L) + (post.commentsCount * 3L) + (post.sharesCount * 2L)
                 val dayBucket = (post.createdAt?.seconds ?: (System.currentTimeMillis() / 1000L)) / 86_400L
@@ -200,6 +206,7 @@ fun HomeFeedScreen(
     likedPosts: Map<String, String>,
     bookmarks: List<Bookmark>,
     followingIds: Set<String>,
+    friendIds: Set<String> = emptySet(),
     blockedUserIds: List<String>,
     activeLiveCount: Int = 0,
     pendingFriendRequestCount: Int = 0,
@@ -268,7 +275,7 @@ fun HomeFeedScreen(
     val currentUid = currentUser?.userId.orEmpty()
     val rawSuccessPosts = (postsState as? UiState.Success)?.data
     val displayedPosts = remember(
-        rawSuccessPosts, blockedUserIds, selectedTab, selectedFilter, currentUid, followingIds, feedRefreshSeed
+        rawSuccessPosts, blockedUserIds, selectedTab, selectedFilter, currentUid, followingIds, friendIds, feedRefreshSeed
     ) {
         rankFeedPosts(
             posts = rawSuccessPosts.orEmpty(),
@@ -277,7 +284,8 @@ fun HomeFeedScreen(
             currentUserId = currentUid,
             blockedUserIds = blockedUserIds,
             contentFilter = selectedFilter,
-            refreshSeed = feedRefreshSeed
+            refreshSeed = feedRefreshSeed,
+            friendIds = friendIds
         )
     }
     val paginatedPosts = remember(displayedPosts, visibleCount) {
@@ -290,6 +298,7 @@ fun HomeFeedScreen(
     PullToRefreshBox(
         isRefreshing = isRefreshing,
         onRefresh = {
+            visibleCount = 12
             onRefreshFeed()
             refreshScope.launch { runCatching { listState.animateScrollToItem(0) } }
         },
@@ -380,7 +389,8 @@ fun HomeFeedScreen(
                         color = MaterialTheme.colorScheme.surfaceVariant,
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .clickable {
+                            .clickable(enabled = !isRefreshing) {
+                                visibleCount = 12
                                 onRefreshFeed()
                                 refreshScope.launch { runCatching { listState.animateScrollToItem(0) } }
                             }
@@ -390,12 +400,20 @@ fun HomeFeedScreen(
                             modifier = Modifier.padding(10.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Refresh,
-                                contentDescription = "Refresh and shuffle feed",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp)
-                            )
+                            if (isRefreshing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.Refresh,
+                                    contentDescription = "Refresh and shuffle feed",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -638,7 +656,11 @@ fun HomeFeedScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = if (feedRefreshSeed > 0) "Refreshed Feed" else "News Feed",
+                            text = when {
+                                isRefreshing -> "Refreshing Feed..."
+                                feedRefreshSeed > 0 -> "Refreshed Feed"
+                                else -> "News Feed"
+                            },
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary
@@ -1094,6 +1116,7 @@ fun DiscoverScreen(
     featuredGroups: List<com.example.data.Conversation> = emptyList(),
     onFollowClick: (UserProfile) -> Unit,
     onAddFriend: (UserProfile) -> Unit = {},
+    onAcceptFriend: ((UserProfile) -> Unit)? = null,
     onOpenFriends: () -> Unit = {},
     onMessageWriter: (UserProfile) -> Unit = {},
     onJoinGroup: (com.example.data.Conversation) -> Unit = {},
@@ -1576,7 +1599,7 @@ fun DiscoverScreen(
                                                 .fillMaxWidth()
                                                 .minimumInteractiveComponentSize()
                                                 .clickable {
-                                                    if (hasIncoming) onAddFriend(writer)
+                                                    if (hasIncoming) (onAcceptFriend ?: onAddFriend)(writer)
                                                     else if (!isFriend && !isPending) onAddFriend(writer)
                                                     else onOpenFriends()
                                                 }

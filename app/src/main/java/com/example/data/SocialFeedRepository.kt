@@ -215,6 +215,27 @@ class SocialFeedRepository(
         )
     }
 
+    suspend fun refreshPublicWriters(): Result<List<UserProfile>> {
+        auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        return try {
+            val query = db.collection("users").whereEqualTo("publicAccount", true)
+            val snap = try {
+                query.get(com.google.firebase.firestore.Source.SERVER).await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                query.get().await()
+            }
+            val list = snap.toObjects(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                .sortedByDescending { it.points }
+            Result.success(list)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     fun observeAllUsersForAdmin(): Flow<List<UserProfile>> = flow {
         val uid = requireUserId()
         emitAll(
@@ -434,7 +455,7 @@ class SocialFeedRepository(
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(Post::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                        .sortedByDescending { it.createdAt?.seconds ?: Long.MAX_VALUE }
                 }
                 .flowOn(Dispatchers.Default)
                 .logAndRethrow(OperationType.LIST, "posts", uid)
@@ -450,7 +471,7 @@ class SocialFeedRepository(
                 .map { snap ->
                     snap.toObjects(Post::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .filter { it.visibility == "FOLLOWERS" }
-                        .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                        .sortedByDescending { it.createdAt?.seconds ?: Long.MAX_VALUE }
                 }
                 .flowOn(Dispatchers.Default)
                 .logAndRethrow(OperationType.LIST, "posts_friends_only", uid)
@@ -458,19 +479,45 @@ class SocialFeedRepository(
     }
 
     suspend fun refreshPublicPosts(): Result<List<Post>> {
-        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         return try {
-            val snap = db.collection("posts")
-                .whereEqualTo("visibility", "PUBLIC")
-                .get()
-                .await()
+            val query = db.collection("posts").whereEqualTo("visibility", "PUBLIC")
+            val snap = try {
+                query.get(com.google.firebase.firestore.Source.SERVER).await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                query.get().await()
+            }
             val list = snap.toObjects(Post::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                .sortedByDescending { it.createdAt?.seconds ?: Long.MAX_VALUE }
             Result.success(list)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.LIST, "posts")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun refreshFriendsOnlyPosts(): Result<List<Post>> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        return try {
+            val query = db.collection("posts").whereArrayContains("closeFriendAllowedIds", uid)
+            val snap = try {
+                query.get(com.google.firebase.firestore.Source.SERVER).await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                query.get().await()
+            }
+            val list = snap.toObjects(Post::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                .filter { it.visibility == "FOLLOWERS" }
+                .sortedByDescending { it.createdAt?.seconds ?: Long.MAX_VALUE }
+            Result.success(list)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
             Result.failure(e)
         }
     }
@@ -500,7 +547,7 @@ class SocialFeedRepository(
                         .let { posts ->
                             if (isOwnProfile) posts else posts.filter { it.authorId == authorId }
                         }
-                        .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                        .sortedByDescending { it.createdAt?.seconds ?: Long.MAX_VALUE }
                 }
                 .flowOn(Dispatchers.Default)
                 .logAndRethrow(OperationType.LIST, "posts", uid)
@@ -514,7 +561,7 @@ class SocialFeedRepository(
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(Post::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                        .sortedByDescending { it.createdAt?.seconds ?: Long.MAX_VALUE }
                 }
                 .flowOn(Dispatchers.Default)
                 .logAndRethrow(OperationType.LIST, "posts", uid)

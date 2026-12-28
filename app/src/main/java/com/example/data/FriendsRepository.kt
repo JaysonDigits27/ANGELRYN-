@@ -97,24 +97,43 @@ class FriendsRepository(
 
     suspend fun sendFriendRequest(currentUser: UserProfile, targetUser: UserProfile): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
-        if (uid == targetUser.userId) return Result.failure(IllegalArgumentException("Cannot add yourself as a friend."))
-        val sortedIds = listOf(uid, targetUser.userId).sorted()
+        val targetId = targetUser.userId.trim()
+        if (targetId.isBlank()) return Result.failure(IllegalArgumentException("Invalid friend profile."))
+        if (uid == targetId) return Result.failure(IllegalArgumentException("Cannot add yourself as a friend."))
+        val sortedIds = listOf(uid, targetId).sorted()
         val friendshipId = "fr_${sortedIds[0].take(20)}_${sortedIds[1].take(20)}"
-        val reqId = "${uid.take(50)}_to_${targetUser.userId.take(50)}"
-        val inverseReqId = "${targetUser.userId.take(50)}_to_${uid.take(50)}"
+        val reqId = "${uid.take(50)}_to_${targetId.take(50)}"
+        val inverseReqId = "${targetId.take(50)}_to_${uid.take(50)}"
         val path = "friend_requests/$reqId"
         return try {
-            val friendshipSnap = db.collection("friendships").document(friendshipId).get().await()
-            if (friendshipSnap.exists()) {
+            val friendshipSnap = runCatching {
+                db.collection("friendships").document(friendshipId).get().await()
+            }.getOrNull()
+            if (friendshipSnap?.exists() == true) {
+                return Result.success(Unit)
+            }
+            val anyExistingFriendship = runCatching {
+                db.collection("friendships")
+                    .whereArrayContains("userIds", uid)
+                    .get().await()
+                    .documents
+                    .any { doc ->
+                        val users = (doc.get("userIds") as? List<*>)?.mapNotNull { it as? String }.orEmpty()
+                        targetId in users
+                    }
+            }.getOrDefault(false)
+            if (anyExistingFriendship) {
                 return Result.success(Unit)
             }
 
-            val inverseSnap = db.collection("friend_requests").document(inverseReqId).get().await()
-            if (inverseSnap.exists() && inverseSnap.getString("status") == "PENDING") {
+            val inverseSnap = runCatching {
+                db.collection("friend_requests").document(inverseReqId).get().await()
+            }.getOrNull()
+            if (inverseSnap != null && inverseSnap.exists() && inverseSnap.getString("status") == "PENDING") {
                 val incoming = inverseSnap.toObject(FriendRequest::class.java)
                     ?: FriendRequest(
                         id = inverseReqId,
-                        fromUserId = targetUser.userId,
+                        fromUserId = targetId,
                         fromName = targetUser.displayName.ifBlank { "Writer" },
                         fromUsername = targetUser.username.ifBlank { "writer" },
                         fromAvatarKey = targetUser.avatarKey.ifBlank { "quill_navy" },
@@ -127,12 +146,26 @@ class FriendsRepository(
                 return acceptFriendRequest(incoming.copy(id = inverseReqId), currentUser)
             }
 
-            val existing = db.collection("friend_requests").document(reqId).get().await()
-            if (existing.exists() && existing.getString("status") == "PENDING") {
+            // Also check any legacy non-deterministic pending incoming request from targetUser
+            val legacyIncoming = runCatching {
+                db.collection("friend_requests")
+                    .whereEqualTo("toUserId", uid)
+                    .get().await()
+                    .toObjects(FriendRequest::class.java)
+                    .firstOrNull { it.fromUserId == targetId && it.status == "PENDING" }
+            }.getOrNull()
+            if (legacyIncoming != null) {
+                return acceptFriendRequest(legacyIncoming, currentUser)
+            }
+
+            val existing = runCatching {
+                db.collection("friend_requests").document(reqId).get().await()
+            }.getOrNull()
+            if (existing != null && existing.exists() && existing.getString("status") == "PENDING") {
                 return Result.success(Unit)
             }
-            if (existing.exists()) {
-                db.collection("friend_requests").document(reqId).delete().await()
+            if (existing != null && existing.exists()) {
+                runCatching { db.collection("friend_requests").document(reqId).delete().await() }
             }
             db.collection("friend_requests").document(reqId).set(
                 mapOf(
@@ -140,7 +173,7 @@ class FriendsRepository(
                     "fromName" to currentUser.displayName.trim().ifBlank { "Poet" }.take(80),
                     "fromUsername" to currentUser.username.trim().ifBlank { "poet" }.take(40),
                     "fromAvatarKey" to currentUser.avatarKey.trim().ifBlank { "quill_navy" }.take(60),
-                    "toUserId" to targetUser.userId,
+                    "toUserId" to targetId,
                     "toName" to targetUser.displayName.trim().ifBlank { "Writer" }.take(80),
                     "toUsername" to targetUser.username.trim().ifBlank { "writer" }.take(40),
                     "toAvatarKey" to targetUser.avatarKey.trim().ifBlank { "quill_navy" }.take(60),
@@ -151,7 +184,7 @@ class FriendsRepository(
             ).await()
 
             sendFriendNotification(
-                recipientId = targetUser.userId,
+                recipientId = targetId,
                 actorId = uid,
                 actorName = currentUser.displayName.trim().ifBlank { "A writer" },
                 actorUsername = currentUser.username.trim(),
@@ -257,16 +290,32 @@ class FriendsRepository(
 
     suspend fun unfriend(targetUserId: String): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
-        val sortedIds = listOf(uid, targetUserId).sorted()
+        val cleanTarget = targetUserId.trim()
+        val sortedIds = listOf(uid, cleanTarget).sorted()
         val friendshipId = "fr_${sortedIds[0].take(20)}_${sortedIds[1].take(20)}"
         val path = "friendships/$friendshipId"
         return try {
-            db.collection("friendships").document(friendshipId).delete().await()
-            runCatching {
-                db.collection("friend_requests").document("${uid.take(50)}_to_${targetUserId.take(50)}").delete().await()
+            runCatching { db.collection("friendships").document(friendshipId).delete().await() }
+            // Delete any additional or legacy friendship docs containing both users
+            val matchingDocs = db.collection("friendships")
+                .whereArrayContains("userIds", uid)
+                .get()
+                .await()
+                .documents
+                .filter { doc ->
+                    val users = (doc.get("userIds") as? List<*>)?.mapNotNull { it as? String }.orEmpty()
+                    cleanTarget in users
+                }
+            for (doc in matchingDocs) {
+                if (doc.id != friendshipId) {
+                    doc.reference.delete().await()
+                }
             }
             runCatching {
-                db.collection("friend_requests").document("${targetUserId.take(50)}_to_${uid.take(50)}").delete().await()
+                db.collection("friend_requests").document("${uid.take(50)}_to_${cleanTarget.take(50)}").delete().await()
+            }
+            runCatching {
+                db.collection("friend_requests").document("${cleanTarget.take(50)}_to_${uid.take(50)}").delete().await()
             }
             Result.success(Unit)
         } catch (e: CancellationException) {

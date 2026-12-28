@@ -76,6 +76,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -1760,6 +1761,8 @@ fun StoryViewerDialog(
                 }
         ) {
             // Multi-tier YouTube & Stream Music Player per slide
+            var storyMusicStatus by remember(story.id) { mutableStateOf<String?>(null) }
+            var storyMusicError by remember(story.id) { mutableStateOf<String?>(null) }
             if (story.musicVideoId.isNotBlank() && !isMusicMuted) {
                 key(story.id, story.musicVideoId) {
                     YouTubeAudioWebView(
@@ -1769,7 +1772,9 @@ fun StoryViewerDialog(
                         maxDurationSec = durationSec.coerceAtMost(STORY_MAX_DURATION_SEC),
                         title = story.musicTitle,
                         artist = story.musicArtist,
-                        onEnded = { isMusicMuted = true }
+                        onEnded = { isMusicMuted = true },
+                        onStatusChanged = { storyMusicStatus = it },
+                        onError = { err -> storyMusicError = err }
                     )
                 }
             }
@@ -1798,6 +1803,7 @@ fun StoryViewerDialog(
                     DisposableEffect(story.id) {
                         onDispose {
                             runCatching { videoRef?.stopPlayback() }
+                            com.example.util.AngelrynAudioCoordinator.releaseMediaFocus(localContext, "story_video_${story.id}")
                         }
                     }
                     LaunchedEffect(story.id, startMs, endMs) {
@@ -1979,17 +1985,34 @@ fun StoryViewerDialog(
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = Color.Black.copy(alpha = 0.55f),
-                            border = BorderStroke(1.dp, LavenderAccent.copy(alpha = 0.65f)),
-                            onClick = { isMusicMuted = !isMusicMuted }
+                            border = BorderStroke(
+                                1.dp,
+                                if (storyMusicError != null) RosePoetry.copy(alpha = 0.8f) else LavenderAccent.copy(alpha = 0.65f)
+                            ),
+                            onClick = {
+                                storyMusicError = null
+                                isMusicMuted = !isMusicMuted
+                            },
+                            modifier = Modifier.minimumInteractiveComponentSize()
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                AnimatedMusicBars(isPlaying = !isMusicMuted, tint = LavenderSoft)
+                                AnimatedMusicBars(isPlaying = !isMusicMuted && storyMusicError == null, tint = LavenderSoft)
+                                val musicLabel = when {
+                                    isMusicMuted -> "Muted • Tap to play"
+                                    storyMusicError != null -> storyMusicError ?: "Tap to retry audio"
+                                    !storyMusicStatus.isNullOrBlank() &&
+                                        (storyMusicStatus!!.contains("muted", ignoreCase = true) ||
+                                            storyMusicStatus!!.contains("Loading", ignoreCase = true) ||
+                                            storyMusicStatus!!.contains("Retrying", ignoreCase = true)) ->
+                                        "${story.musicTitle.ifBlank { "YouTube Music" }} • ${storyMusicStatus}"
+                                    else -> "${story.musicTitle.ifBlank { "YouTube Music" }} — ${story.musicArtist}"
+                                }
                                 Text(
-                                    text = "${story.musicTitle.ifBlank { "YouTube Music" }} — ${story.musicArtist}",
+                                    text = musicLabel,
                                     color = PureWhite,
                                     style = MaterialTheme.typography.labelSmall,
                                     maxLines = 1,

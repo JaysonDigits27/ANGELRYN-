@@ -312,16 +312,61 @@ fun VideoHubScreen(
     var tts by remember { mutableStateOf<TextToSpeech?>(null) }
     var ttsInitialized by remember { mutableStateOf(false) }
     var pendingSpeakRequest by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val reelsTtsFocusToken = "reels_tts_player"
+
+    fun configureReelsTts(engine: TextToSpeech) {
+        val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+        engine.language = Locale.US
+        engine.setAudioAttributes(
+            android.media.AudioAttributes.Builder()
+                .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build()
+        )
+        engine.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) = Unit
+            override fun onDone(utteranceId: String?) {
+                mainHandler.post {
+                    com.example.util.AngelrynAudioCoordinator.releaseMediaFocus(context, reelsTtsFocusToken)
+                    speakingPostId = null
+                }
+            }
+            @Deprecated("Deprecated in Java")
+            override fun onError(utteranceId: String?) {
+                mainHandler.post {
+                    com.example.util.AngelrynAudioCoordinator.releaseMediaFocus(context, reelsTtsFocusToken)
+                    speakingPostId = null
+                }
+            }
+            override fun onError(utteranceId: String?, errorCode: Int) {
+                mainHandler.post {
+                    com.example.util.AngelrynAudioCoordinator.releaseMediaFocus(context, reelsTtsFocusToken)
+                    speakingPostId = null
+                }
+            }
+            override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                mainHandler.post {
+                    com.example.util.AngelrynAudioCoordinator.releaseMediaFocus(context, reelsTtsFocusToken)
+                    if (!interrupted) speakingPostId = null
+                }
+            }
+        })
+    }
+
     LaunchedEffect(Unit) {
         delay(150L)
         var engine: TextToSpeech? = null
         engine = TextToSpeech(context.applicationContext) { status ->
             if (status == TextToSpeech.SUCCESS) {
-                engine?.language = Locale.US
+                engine?.let { configureReelsTts(it) }
                 ttsInitialized = true
                 val pending = pendingSpeakRequest
                 if (pending != null) {
                     pendingSpeakRequest = null
+                    com.example.util.AngelrynAudioCoordinator.requestMediaFocus(context, reelsTtsFocusToken) {
+                        engine?.stop()
+                        speakingPostId = null
+                    }
                     speakingPostId = pending.first
                     engine?.speak(pending.second, TextToSpeech.QUEUE_FLUSH, null, pending.first)
                 }
@@ -333,6 +378,7 @@ fun VideoHubScreen(
         onDispose {
             pendingSpeakRequest = null
             ttsInitialized = false
+            com.example.util.AngelrynAudioCoordinator.releaseMediaFocus(context, reelsTtsFocusToken)
             tts?.stop()
             tts?.shutdown()
             tts = null
@@ -764,7 +810,6 @@ fun VideoHubScreen(
                                 IconButton(
                                     onClick = { isMuted = !isMuted },
                                     modifier = Modifier
-                                        .size(34.dp)
                                         .clip(CircleShape)
                                         .background(Color(0x55000000))
                                 ) {
@@ -830,12 +875,17 @@ fun VideoHubScreen(
                                     if (isSpeaking) {
                                         pendingSpeakRequest = null
                                         tts?.stop()
+                                        com.example.util.AngelrynAudioCoordinator.releaseMediaFocus(context, reelsTtsFocusToken)
                                         speakingPostId = null
                                     } else {
                                         val speakText = post.body.ifBlank {
                                             post.title.ifBlank { "Spoken poetry reel by ${post.authorName}" }
                                         }
                                         if (tts != null && ttsInitialized) {
+                                            com.example.util.AngelrynAudioCoordinator.requestMediaFocus(context, reelsTtsFocusToken) {
+                                                tts?.stop()
+                                                speakingPostId = null
+                                            }
                                             speakingPostId = post.id
                                             tts?.speak(speakText, TextToSpeech.QUEUE_FLUSH, null, post.id)
                                         } else {
@@ -845,11 +895,15 @@ fun VideoHubScreen(
                                                 var engine: TextToSpeech? = null
                                                 engine = TextToSpeech(context.applicationContext) { status ->
                                                     if (status == TextToSpeech.SUCCESS) {
-                                                        engine?.language = Locale.US
+                                                        engine?.let { configureReelsTts(it) }
                                                         ttsInitialized = true
                                                         val pending = pendingSpeakRequest
                                                         if (pending != null) {
                                                             pendingSpeakRequest = null
+                                                            com.example.util.AngelrynAudioCoordinator.requestMediaFocus(context, reelsTtsFocusToken) {
+                                                                engine?.stop()
+                                                                speakingPostId = null
+                                                            }
                                                             speakingPostId = pending.first
                                                             engine?.speak(pending.second, TextToSpeech.QUEUE_FLUSH, null, pending.first)
                                                         }

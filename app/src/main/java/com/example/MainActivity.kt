@@ -1027,99 +1027,49 @@ private fun AngelrynAppShell(
                             }
                         }
                         when (currentRoute) {
-                            ROUTE_HOME -> HomeFeedScreen(
+                            ROUTE_HOME -> HomeTabRoute(
+                                vm = vm,
                                 currentUser = currentUser,
-                                postsState = postsState,
-                                announcements = announcements,
-                                categories = categories,
-                                onlineWriters = onlineWriters,
-                                onlineWriterIds = onlineWriterIds,
+                                blockedIds = blockedIds,
                                 writersById = writersById,
-                                likedPosts = likedPosts,
-                                bookmarks = bookmarks,
-                                followingIds = followingIds,
-                                blockedUserIds = blockedIds,
+                                onlineWriterIds = onlineWriterIds,
                                 activeLiveCount = activeLiveCount,
-                                pendingFriendRequestCount = pendingFriendRequestCount,
-                                activeCelebration = activeCelebration,
-                                dismissedCelebrationKey = dismissedCelebrationKey,
-                                onDismissCelebrationBanner = vm::dismissCelebrationBanner,
-                                todayBirthdayWriters = todayBirthdayWriters,
-                                wishedBirthdayIds = wishedBirthdayIds,
-                                onSendBirthdayWish = { writer -> vm.sendBirthdayWish(writer) },
-                                feedRefreshSeed = feedRefreshSeed,
-                                isRefreshing = isRefreshingFeed,
-                                onRefreshFeed = vm::refreshFeed,
-                                onOpenSearch = { showGlobalSearch = true },
-                                onOpenHubMenu = { showHubSheet = true },
+                                openWriterProfile = openWriterProfile,
+                                handleBadgeClick = handleBadgeClick,
+                                onOpenHubSheet = { showHubSheet = true },
+                                onOpenGlobalSearch = { showGlobalSearch = true },
                                 onOpenComposer = { type ->
                                     composerChallenge = null
                                     composerPostType = type
                                     showComposer = true
                                 },
-                                onOpenQuoteStudio = { currentRoute = ROUTE_QUOTE_STUDIO },
-                                onOpenVideos = { currentRoute = ROUTE_VIDEOS },
-                                onOpenLiveBattle = { currentRoute = ROUTE_LIVE },
-                                onOpenChallenges = { currentRoute = ROUTE_CHALLENGES },
-                                onOpenAiStudio = { currentRoute = ROUTE_AI_STUDIO },
-                                onOpenQuizGame = { currentRoute = ROUTE_QUIZ },
+                                onNavigate = { currentRoute = it },
                                 onPlayBrickGame = { game ->
                                     pendingBrickGame = game
                                     currentRoute = ROUTE_GAMES
                                 },
-                                onOpenFriends = { currentRoute = ROUTE_FRIENDS },
-                                onOpenMessages = { currentRoute = ROUTE_MESSAGES },
-                                onOpenNglInbox = { currentRoute = ROUTE_NGL },
-                                onOpenVerificationCenter = { currentRoute = ROUTE_VERIFICATION },
-                                onBadgeClick = handleBadgeClick,
-                                onUpdateActivityMood = vm::updateActivityMood,
-                                onFollowWriter = vm::toggleFollow,
-                                onCopyFeedback = { vm.showBanner("Verse copied to clipboard.") },
-                                onAuthorClick = openWriterProfile,
-                                onReact = vm::toggleReaction,
-                                onReactionsClick = { post ->
+                                onOpenReactions = { post ->
                                     vm.selectPostForReactions(post.id)
                                     reactionsPost = post
                                 },
-                                onCommentClick = { post ->
+                                onOpenComments = { post ->
                                     highlightedCommentId = null
                                     vm.selectPostForComments(post.id)
                                     commentsPost = post
                                 },
-                                onBookmarkClick = vm::toggleBookmark,
-                                onShareClick = { post -> vm.sharePost(post.id) },
-                                onRepostClick = { post -> repostTarget = post },
-                                onReportClick = { post ->
-                                    reportTarget = ReportTarget(
-                                        targetType = "POST",
-                                        targetId = post.id,
-                                        targetOwnerId = post.authorId,
-                                        label = post.title.ifBlank { "this post" }
-                                    )
-                                },
-                                onEditPost = { post, title, body, category, tags ->
-                                    vm.updatePost(post.id, title, body, category, tags)
-                                },
-                                onChangeVisibility = { post, vis ->
-                                    vm.updatePostVisibility(post.id, vis)
-                                },
-                                onDeletePost = { post -> vm.deletePost(post.id) },
-                                stories = stories,
-                                memoriesCount = memoriesPosts.size,
-                                onAddStoryClick = { showCreateStory = true },
-                                onStoryClick = { s ->
+                                onOpenRepost = { repostTarget = it },
+                                onOpenReport = { reportTarget = it },
+                                onOpenCreateStory = { showCreateStory = true },
+                                onOpenStory = { s ->
                                     vm.selectStoryForReplies(s.id)
                                     activeStory = s
                                 },
                                 onOpenCloseFriends = { showCloseFriends = true },
-                                onOpenMemories = { currentRoute = ROUTE_MEMORIES },
-                                onTranslatePost = { post ->
+                                onOpenTranslate = { post ->
                                     vm.resetTranslationState()
                                     translateTargetPost = post
                                 },
-                                onSaveToCollection = { post -> saveCollectionTargetPost = post },
-                                seasonalAnimationsEnabled = seasonalAnimationsEnabled,
-                                livePyramidRooms = livePyramidRooms,
+                                onOpenSaveCollection = { saveCollectionTargetPost = it },
                                 onEnterPyramidRoom = { roomId ->
                                     selectedPyramidRoomId = roomId
                                     vm.selectPyramidRoom(roomId)
@@ -1134,73 +1084,17 @@ private fun AngelrynAppShell(
                                 onOpenQuizRoom = openQuizRoomFromLink
                             )
 
-                            ROUTE_DISCOVER -> {
-                                val discoverWeeklyAwards by vm.weeklyAwards.collectAsStateWithLifecycle()
-                                val discoverEvents by vm.literaryEvents.collectAsStateWithLifecycle()
-                                val discoverVoicePosts by vm.voicePosts.collectAsStateWithLifecycle()
-                                val wilmaState by vm.wilmaUiState.collectAsStateWithLifecycle()
-                                DiscoverScreen(
-                                    currentUser = currentUser,
-                                    postsState = postsState,
-                                    writersState = writersState,
-                                    booksState = booksState,
-                                    challengesState = challengesState,
-                                    trendingHashtags = trendingHashtags,
-                                    followingIds = followingIds,
-                                    blockedUserIds = blockedIds,
-                                    friendIds = friendIds,
-                                    pendingOutgoingIds = pendingOutgoingIds,
-                                    incomingRequestIds = incomingRequestIds,
-                                    onlineWriters = onlineWriters,
-                                    onlineWriterIds = onlineWriterIds,
-                                    featuredGroups = featuredGroups,
-                                    onFollowClick = vm::toggleFollow,
-                                    onAddFriend = vm::sendFriendRequest,
-                                    onOpenFriends = { currentRoute = ROUTE_FRIENDS },
-                                    onMessageWriter = { targetWriter ->
-                                        vm.startConversationWith(targetWriter) { convId ->
-                                            val existing = (conversationsState as? UiState.Success)?.data?.firstOrNull { it.id == convId }
-                                            selectedConversation = existing ?: Conversation(
-                                                id = convId,
-                                                participantIds = listOf(vm.currentUserId, targetWriter.userId).sorted(),
-                                                participantNames = mapOf(
-                                                    vm.currentUserId to (currentUser?.displayName ?: "Me"),
-                                                    targetWriter.userId to targetWriter.displayName
-                                                )
-                                            )
-                                            currentRoute = ROUTE_MESSAGES
-                                        }
-                                    },
-                                    onJoinGroup = { fg ->
-                                        if (vm.currentUserId in fg.participantIds) {
-                                            selectedConversation = fg
-                                            vm.selectConversation(fg.id)
-                                            currentRoute = ROUTE_MESSAGES
-                                        } else {
-                                            vm.joinFeaturedGroup(fg) { joined ->
-                                                selectedConversation = joined
-                                                currentRoute = ROUTE_MESSAGES
-                                            }
-                                        }
-                                    },
-                                    onAuthorClick = openWriterProfile,
-                                    onBookClick = openBookReader,
-                                    onOpenChallenges = { currentRoute = ROUTE_CHALLENGES },
-                                    onOpenQuoteStudio = { currentRoute = ROUTE_QUOTE_STUDIO },
-                                    onBadgeClick = { tier, owner -> handleBadgeClick(tier, owner) },
-                                    weeklyAwards = discoverWeeklyAwards,
-                                    upcomingEventsCount = discoverEvents.size,
-                                    voicePostsCount = discoverVoicePosts.size,
-                                    onOpenEvents = { currentRoute = ROUTE_EVENTS },
-                                    onOpenVoice = { currentRoute = ROUTE_VOICE },
-                                    onOpenCollab = { currentRoute = ROUTE_COLLAB },
-                                    wilmaUiState = wilmaState,
-                                    onAskWilma = vm::askWilmaSearch,
-                                    onDismissWilma = vm::dismissWilma,
-                                    onOpenAngelAi = { currentRoute = ROUTE_AI_STUDIO },
-                                    onOpenMerlitaPyramid = { currentRoute = ROUTE_PROFILE }
-                                )
-                            }
+                            ROUTE_DISCOVER -> DiscoverTabRoute(
+                                vm = vm,
+                                currentUser = currentUser,
+                                blockedIds = blockedIds,
+                                onlineWriterIds = onlineWriterIds,
+                                onNavigate = { currentRoute = it },
+                                onSelectConversation = { selectedConversation = it },
+                                onAuthorClick = openWriterProfile,
+                                onBookClick = openBookReader,
+                                onBadgeClick = handleBadgeClick
+                            )
 
                             ROUTE_POETRY -> PoetryLibraryScreen(
                                 currentUserId = vm.currentUserId,
@@ -1437,206 +1331,39 @@ private fun AngelrynAppShell(
                                 }
                             )
 
-                            ROUTE_FRIENDS -> FriendsScreen(
-                                currentUserId = vm.currentUserId,
-                                writersState = writersState,
-                                friendIds = friendIds,
-                                incomingRequests = incomingFriendRequests,
-                                sentRequests = sentFriendRequests,
+                            ROUTE_FRIENDS -> FriendsTabRoute(
+                                vm = vm,
+                                currentUser = currentUser,
+                                blockedIds = blockedIds,
+                                writersById = writersById,
                                 onlineWriterIds = onlineWriterIds,
-                                blockedUserIds = blockedIds,
-                                onSendFriendRequest = vm::sendFriendRequest,
-                                onAcceptFriendRequest = vm::acceptFriendRequest,
-                                onDeclineFriendRequest = vm::declineFriendRequest,
-                                onCancelFriendRequest = vm::cancelFriendRequest,
-                                onUnfriend = vm::unfriend,
-                                onMessageWriter = { targetWriter ->
-                                    vm.startConversationWith(targetWriter) { convId ->
-                                        val existing = (conversationsState as? UiState.Success)?.data?.firstOrNull { it.id == convId }
-                                        selectedConversation = existing ?: Conversation(
-                                            id = convId,
-                                            participantIds = listOf(vm.currentUserId, targetWriter.userId).sorted(),
-                                            participantNames = mapOf(
-                                                vm.currentUserId to (currentUser?.displayName ?: "Me"),
-                                                targetWriter.userId to targetWriter.displayName
-                                            )
-                                        )
-                                        currentRoute = ROUTE_MESSAGES
-                                    }
-                                },
-                                onAuthorClick = openWriterProfile,
-                                unseenIncomingCount = pendingFriendRequestCount,
-                                onMarkRequestsSeen = vm::markIncomingRequestsSeen,
-                                writersByIdOverride = writersById
+                                onSelectConversation = { selectedConversation = it },
+                                onNavigate = { currentRoute = it },
+                                onAuthorClick = openWriterProfile
                             )
 
-                            ROUTE_NOTIFICATIONS -> NotificationsScreen(
-                                notificationsState = notificationsState,
+                            ROUTE_NOTIFICATIONS -> NotificationsTabRoute(
+                                vm = vm,
                                 writersById = writersById,
-                                isAdmin = vm.isAdmin,
-                                onMarkRead = vm::markNotificationRead,
-                                onMarkAllRead = vm::markAllNotificationsRead,
-                                onDeleteNotification = vm::deleteNotification,
-                                onClearAllNotifications = vm::clearAllNotifications,
                                 onBadgeClick = handleBadgeClick,
-                                onRetry = vm::retryAllStreams,
-                                disabledCategories = disabledNotifCategories,
-                                onToggleCategoryPref = vm::toggleNotifCategoryPref,
-                                onNotificationClick = { notif ->
-                                    val type = NotificationType.fromRaw(notif.type)
-                                    when (type) {
-                                        NotificationType.LIKE, NotificationType.REPOST -> {
-                                            if (notif.targetId.isNotBlank()) {
-                                                vm.fetchPostForNotification(notif.targetId) { post ->
-                                                    if (post != null) {
-                                                        notificationPostOverlay = post
-                                                    } else {
-                                                        vm.showBanner("This post is no longer available.")
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        NotificationType.COMMENT, NotificationType.REPLY, NotificationType.MENTION -> {
-                                            if (notif.targetId.isNotBlank()) {
-                                                vm.fetchPostForNotification(notif.targetId) { post ->
-                                                    if (post != null) {
-                                                        highlightedCommentId = notif.secondaryTargetId.takeIf { it.isNotBlank() }
-                                                        vm.selectPostForComments(post.id)
-                                                        commentsPost = post
-                                                    } else {
-                                                        vm.showBanner("This post is no longer available.")
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        NotificationType.FOLLOW, NotificationType.FRIEND_REQUEST, NotificationType.FRIEND_ACCEPT -> {
-                                            val targetUid = notif.targetId.ifBlank { notif.actorId }
-                                            if (targetUid.isNotBlank() && targetUid != "anonymous") {
-                                                openWriterProfile(targetUid)
-                                            } else if (type == NotificationType.FRIEND_REQUEST) {
-                                                currentRoute = ROUTE_FRIENDS
-                                            }
-                                        }
-                                        NotificationType.MESSAGE -> {
-                                            val convId = notif.targetId
-                                            if (convId.startsWith("sn_")) {
-                                                currentRoute = ROUTE_PRIVATE_NOTES
-                                            } else if (convId.startsWith("nf_")) {
-                                                pendingNoteFormId = convId
-                                                currentRoute = ROUTE_PRIVATE_NOTES
-                                            } else {
-                                                val existing = (conversationsState as? UiState.Success)?.data?.firstOrNull { it.id == convId }
-                                                if (existing != null) {
-                                                    selectedConversation = existing
-                                                    vm.selectConversation(convId)
-                                                } else {
-                                                    selectedConversation = null
-                                                    vm.selectConversation(null)
-                                                }
-                                                currentRoute = ROUTE_MESSAGES
-                                            }
-                                        }
-                                        NotificationType.NOTE_SHARE -> {
-                                            currentRoute = ROUTE_PRIVATE_NOTES
-                                        }
-                                        NotificationType.NOTE_FORM -> {
-                                            pendingNoteFormId = notif.targetId.takeIf { it.isNotBlank() }
-                                            currentRoute = ROUTE_PRIVATE_NOTES
-                                        }
-                                        NotificationType.ANONYMOUS_MESSAGE -> {
-                                            highlightedNglMessageId = notif.targetId.takeIf { it.isNotBlank() }
-                                            currentRoute = ROUTE_NGL
-                                        }
-                                        NotificationType.HELP_SUPPORT -> {
-                                            val ticketId = notif.targetId
-                                            val isFounderAlert = vm.isAdmin && (
-                                                notif.actorId == "angel_assistant" ||
-                                                    adminHelpTickets.any { it.id == ticketId && it.requesterId != vm.currentUserId }
-                                                )
-                                            if (isFounderAlert) {
-                                                vm.selectHelpTicket(ticketId.takeIf { it.isNotBlank() }, isAdminViewer = true)
-                                                adminInitialTab = "HelpInbox"
-                                                currentRoute = ROUTE_ADMIN
-                                            } else {
-                                                vm.selectHelpTicket(ticketId.takeIf { it.isNotBlank() }, isAdminViewer = false)
-                                                currentRoute = ROUTE_NEED_HELP
-                                            }
-                                        }
-                                        NotificationType.BOOK_REVIEW -> {
-                                            val book = allBooks.firstOrNull { it.id == notif.targetId }
-                                            if (book != null) {
-                                                openBookReader(book)
-                                            } else {
-                                                currentRoute = ROUTE_BOOKS
-                                            }
-                                        }
-                                        NotificationType.VERIFICATION -> {
-                                            currentRoute = ROUTE_VERIFICATION
-                                        }
-                                        NotificationType.CHALLENGE -> {
-                                            currentRoute = ROUTE_CHALLENGES
-                                        }
-                                        NotificationType.GROUP_INVITE,
-                                        NotificationType.GROUP_EVENT,
-                                        NotificationType.POEM_PERMISSION -> {
-                                            val convId = notif.targetId
-                                            val existing = if (convId.isNotBlank()) {
-                                                (conversationsState as? UiState.Success)?.data?.firstOrNull { it.id == convId }
-                                            } else null
-                                            if (existing != null) {
-                                                selectedConversation = existing
-                                                vm.selectConversation(convId)
-                                            } else {
-                                                selectedConversation = null
-                                                vm.selectConversation(null)
-                                            }
-                                            currentRoute = ROUTE_MESSAGES
-                                        }
-                                        NotificationType.ADMIN_NOTICE -> {
-                                            currentRoute = ROUTE_PROFILE
-                                        }
-                                        NotificationType.BIRTHDAY -> {
-                                            val targetUid = notif.targetId.ifBlank { notif.actorId }
-                                            if (targetUid == vm.currentUserId || targetUid.isBlank()) {
-                                                currentRoute = ROUTE_PROFILE
-                                            } else {
-                                                openWriterProfile(targetUid)
-                                            }
-                                        }
-                                        NotificationType.STORY -> {
-                                            val found = stories.firstOrNull { it.id == notif.targetId }
-                                            if (found != null) {
-                                                vm.selectStoryForReplies(found.id)
-                                                activeStory = found
-                                            } else {
-                                                currentRoute = ROUTE_HOME
-                                            }
-                                        }
-                                        NotificationType.COMMUNITY -> {
-                                            currentRoute = ROUTE_MESSAGES
-                                        }
-                                        NotificationType.EVENT -> {
-                                            currentRoute = ROUTE_EVENTS
-                                        }
-                                        NotificationType.COLLAB -> {
-                                            currentRoute = ROUTE_COLLAB
-                                        }
-                                        NotificationType.VOICE -> {
-                                            currentRoute = ROUTE_VOICE
-                                        }
-                                        NotificationType.WEEKLY_AWARD -> {
-                                            currentRoute = ROUTE_DISCOVER
-                                        }
-                                        NotificationType.QUIZ_INVITE -> {
-                                            val rid = notif.targetId
-                                            if (rid.isNotBlank()) {
-                                                vm.openDeepLinkedQuizRoom(rid)
-                                                deepLinkQuizTriggerNonce++
-                                            }
-                                            currentRoute = ROUTE_PROFILE
-                                        }
-                                    }
-                                }
+                                openWriterProfile = openWriterProfile,
+                                openBookReader = openBookReader,
+                                onNavigate = { currentRoute = it },
+                                onSelectConversation = { selectedConversation = it },
+                                onOpenPostOverlay = { notificationPostOverlay = it },
+                                onOpenComments = { post, commentId ->
+                                    highlightedCommentId = commentId
+                                    vm.selectPostForComments(post.id)
+                                    commentsPost = post
+                                },
+                                onPendingNoteFormIdChange = { pendingNoteFormId = it },
+                                onHighlightedNglIdChange = { highlightedNglMessageId = it },
+                                onAdminInitialTabChange = { adminInitialTab = it },
+                                onOpenStory = { s ->
+                                    vm.selectStoryForReplies(s.id)
+                                    activeStory = s
+                                },
+                                onOpenQuizRoom = openQuizRoomFromLink
                             )
 
                             ROUTE_MESSAGES -> MessagesTabRoute(
@@ -3182,4 +2909,472 @@ private fun FounderPanelRoute(
         onBack = onBack
     )
 }
+
+@Composable
+private fun HomeTabRoute(
+    vm: AngelrynViewModel,
+    currentUser: UserProfile?,
+    blockedIds: List<String>,
+    writersById: Map<String, UserProfile>,
+    onlineWriterIds: Set<String>,
+    activeLiveCount: Int,
+    openWriterProfile: (String) -> Unit,
+    handleBadgeClick: (VerifiedBadgeTier, UserProfile?) -> Unit,
+    onOpenHubSheet: () -> Unit,
+    onOpenGlobalSearch: () -> Unit,
+    onOpenComposer: (PostType) -> Unit,
+    onNavigate: (String) -> Unit,
+    onPlayBrickGame: (com.example.games.BrickGameType) -> Unit,
+    onOpenReactions: (Post) -> Unit,
+    onOpenComments: (Post) -> Unit,
+    onOpenRepost: (Post) -> Unit,
+    onOpenReport: (ReportTarget) -> Unit,
+    onOpenCreateStory: () -> Unit,
+    onOpenStory: (com.example.data.StoryItem) -> Unit,
+    onOpenCloseFriends: () -> Unit,
+    onOpenTranslate: (Post) -> Unit,
+    onOpenSaveCollection: (Post) -> Unit,
+    onEnterPyramidRoom: (String) -> Unit,
+    onRequestJoinPyramid: (String) -> Unit,
+    onOpenQuizRoom: (String) -> Unit
+) {
+    val postsState by vm.postsState.collectAsStateWithLifecycle()
+    val announcements by vm.announcements.collectAsStateWithLifecycle()
+    val categories by vm.dynamicCategories.collectAsStateWithLifecycle()
+    val onlineWriters by vm.onlineWriters.collectAsStateWithLifecycle()
+    val likedPosts by vm.likedPostsMap.collectAsStateWithLifecycle()
+    val bookmarks by vm.bookmarksList.collectAsStateWithLifecycle()
+    val followingIds by vm.followingIds.collectAsStateWithLifecycle()
+    val friendIds by vm.friendIds.collectAsStateWithLifecycle()
+    val pendingFriendRequestCount by vm.pendingFriendRequestCount.collectAsStateWithLifecycle()
+    val activeCelebration by vm.activeCelebration.collectAsStateWithLifecycle()
+    val dismissedCelebrationKey by vm.dismissedCelebrationKey.collectAsStateWithLifecycle()
+    val todayBirthdayWriters by vm.todayBirthdayWriters.collectAsStateWithLifecycle()
+    val wishedBirthdayIds by vm.wishedBirthdayIds.collectAsStateWithLifecycle()
+    val feedRefreshSeed by vm.feedRefreshSeed.collectAsStateWithLifecycle()
+    val isRefreshingFeed by vm.isRefreshingFeed.collectAsStateWithLifecycle()
+    val stories by vm.stories.collectAsStateWithLifecycle()
+    val memoriesPosts by vm.memoriesPosts.collectAsStateWithLifecycle()
+    val seasonalAnimationsEnabled by vm.seasonalAnimationsEnabled.collectAsStateWithLifecycle()
+    val pyramidRoomsState by vm.pyramidRoomsState.collectAsStateWithLifecycle()
+    val livePyramidRooms = remember(pyramidRoomsState) {
+        (pyramidRoomsState as? UiState.Success)?.data.orEmpty()
+    }
+
+    HomeFeedScreen(
+        currentUser = currentUser,
+        postsState = postsState,
+        announcements = announcements,
+        categories = categories,
+        onlineWriters = onlineWriters,
+        onlineWriterIds = onlineWriterIds,
+        writersById = writersById,
+        likedPosts = likedPosts,
+        bookmarks = bookmarks,
+        followingIds = followingIds,
+        friendIds = friendIds,
+        blockedUserIds = blockedIds,
+        activeLiveCount = activeLiveCount,
+        pendingFriendRequestCount = pendingFriendRequestCount,
+        activeCelebration = activeCelebration,
+        dismissedCelebrationKey = dismissedCelebrationKey,
+        onDismissCelebrationBanner = vm::dismissCelebrationBanner,
+        todayBirthdayWriters = todayBirthdayWriters,
+        wishedBirthdayIds = wishedBirthdayIds,
+        onSendBirthdayWish = { writer -> vm.sendBirthdayWish(writer) },
+        feedRefreshSeed = feedRefreshSeed,
+        isRefreshing = isRefreshingFeed,
+        onRefreshFeed = vm::refreshFeed,
+        onOpenSearch = onOpenGlobalSearch,
+        onOpenHubMenu = onOpenHubSheet,
+        onOpenComposer = onOpenComposer,
+        onOpenQuoteStudio = { onNavigate(ROUTE_QUOTE_STUDIO) },
+        onOpenVideos = { onNavigate(ROUTE_VIDEOS) },
+        onOpenLiveBattle = { onNavigate(ROUTE_LIVE) },
+        onOpenChallenges = { onNavigate(ROUTE_CHALLENGES) },
+        onOpenAiStudio = { onNavigate(ROUTE_AI_STUDIO) },
+        onOpenQuizGame = { onNavigate(ROUTE_QUIZ) },
+        onPlayBrickGame = onPlayBrickGame,
+        onOpenFriends = { onNavigate(ROUTE_FRIENDS) },
+        onOpenMessages = { onNavigate(ROUTE_MESSAGES) },
+        onOpenNglInbox = { onNavigate(ROUTE_NGL) },
+        onOpenVerificationCenter = { onNavigate(ROUTE_VERIFICATION) },
+        onBadgeClick = handleBadgeClick,
+        onUpdateActivityMood = vm::updateActivityMood,
+        onFollowWriter = vm::toggleFollow,
+        onCopyFeedback = { vm.showBanner("Verse copied to clipboard.") },
+        onAuthorClick = openWriterProfile,
+        onReact = vm::toggleReaction,
+        onReactionsClick = onOpenReactions,
+        onCommentClick = onOpenComments,
+        onBookmarkClick = vm::toggleBookmark,
+        onShareClick = { post -> vm.sharePost(post.id) },
+        onRepostClick = onOpenRepost,
+        onReportClick = { post ->
+            onOpenReport(
+                ReportTarget(
+                    targetType = "POST",
+                    targetId = post.id,
+                    targetOwnerId = post.authorId,
+                    label = post.title.ifBlank { "this post" }
+                )
+            )
+        },
+        onEditPost = { post, title, body, category, tags ->
+            vm.updatePost(post.id, title, body, category, tags)
+        },
+        onChangeVisibility = { post, vis ->
+            vm.updatePostVisibility(post.id, vis)
+        },
+        onDeletePost = { post -> vm.deletePost(post.id) },
+        stories = stories,
+        memoriesCount = memoriesPosts.size,
+        onAddStoryClick = onOpenCreateStory,
+        onStoryClick = onOpenStory,
+        onOpenCloseFriends = onOpenCloseFriends,
+        onOpenMemories = { onNavigate(ROUTE_MEMORIES) },
+        onTranslatePost = onOpenTranslate,
+        onSaveToCollection = onOpenSaveCollection,
+        seasonalAnimationsEnabled = seasonalAnimationsEnabled,
+        livePyramidRooms = livePyramidRooms,
+        onEnterPyramidRoom = onEnterPyramidRoom,
+        onRequestJoinPyramid = onRequestJoinPyramid,
+        onOpenQuizRoom = onOpenQuizRoom
+    )
+}
+
+@Composable
+private fun DiscoverTabRoute(
+    vm: AngelrynViewModel,
+    currentUser: UserProfile?,
+    blockedIds: List<String>,
+    onlineWriterIds: Set<String>,
+    onNavigate: (String) -> Unit,
+    onSelectConversation: (Conversation?) -> Unit,
+    onAuthorClick: (String) -> Unit,
+    onBookClick: (Book) -> Unit,
+    onBadgeClick: (VerifiedBadgeTier, UserProfile?) -> Unit
+) {
+    val postsState by vm.postsState.collectAsStateWithLifecycle()
+    val writersState by vm.writersState.collectAsStateWithLifecycle()
+    val booksState by vm.booksState.collectAsStateWithLifecycle()
+    val challengesState by vm.challengesState.collectAsStateWithLifecycle()
+    val conversationsState by vm.conversationsState.collectAsStateWithLifecycle()
+    val trendingHashtags by vm.trendingHashtags.collectAsStateWithLifecycle()
+    val followingIds by vm.followingIds.collectAsStateWithLifecycle()
+    val friendIds by vm.friendIds.collectAsStateWithLifecycle()
+    val sentFriendRequests by vm.sentFriendRequests.collectAsStateWithLifecycle()
+    val incomingFriendRequests by vm.incomingFriendRequests.collectAsStateWithLifecycle()
+    val onlineWriters by vm.onlineWriters.collectAsStateWithLifecycle()
+    val featuredGroups by vm.featuredGroups.collectAsStateWithLifecycle()
+    val discoverWeeklyAwards by vm.weeklyAwards.collectAsStateWithLifecycle()
+    val discoverEvents by vm.literaryEvents.collectAsStateWithLifecycle()
+    val discoverVoicePosts by vm.voicePosts.collectAsStateWithLifecycle()
+    val wilmaState by vm.wilmaUiState.collectAsStateWithLifecycle()
+
+    val pendingOutgoingIds = remember(sentFriendRequests) { sentFriendRequests.map { it.toUserId }.toSet() }
+    val incomingRequestIds = remember(incomingFriendRequests) { incomingFriendRequests.map { it.fromUserId }.toSet() }
+
+    DiscoverScreen(
+        currentUser = currentUser,
+        postsState = postsState,
+        writersState = writersState,
+        booksState = booksState,
+        challengesState = challengesState,
+        trendingHashtags = trendingHashtags,
+        followingIds = followingIds,
+        blockedUserIds = blockedIds,
+        friendIds = friendIds,
+        pendingOutgoingIds = pendingOutgoingIds,
+        incomingRequestIds = incomingRequestIds,
+        onlineWriters = onlineWriters,
+        onlineWriterIds = onlineWriterIds,
+        featuredGroups = featuredGroups,
+        onFollowClick = vm::toggleFollow,
+        onAddFriend = vm::sendFriendRequest,
+        onAcceptFriend = { writer ->
+            val req = incomingFriendRequests.firstOrNull { it.fromUserId == writer.userId }
+            if (req != null) vm.acceptFriendRequest(req) else vm.sendFriendRequest(writer)
+        },
+        onOpenFriends = { onNavigate(ROUTE_FRIENDS) },
+        onMessageWriter = { targetWriter ->
+            vm.startConversationWith(targetWriter) { convId ->
+                val existing = (conversationsState as? UiState.Success)?.data?.firstOrNull { it.id == convId }
+                onSelectConversation(
+                    existing ?: Conversation(
+                        id = convId,
+                        participantIds = listOf(vm.currentUserId, targetWriter.userId).sorted(),
+                        participantNames = mapOf(
+                            vm.currentUserId to (currentUser?.displayName ?: "Me"),
+                            targetWriter.userId to targetWriter.displayName
+                        )
+                    )
+                )
+                onNavigate(ROUTE_MESSAGES)
+            }
+        },
+        onJoinGroup = { fg ->
+            if (vm.currentUserId in fg.participantIds) {
+                onSelectConversation(fg)
+                vm.selectConversation(fg.id)
+                onNavigate(ROUTE_MESSAGES)
+            } else {
+                vm.joinFeaturedGroup(fg) { joined ->
+                    onSelectConversation(joined)
+                    onNavigate(ROUTE_MESSAGES)
+                }
+            }
+        },
+        onAuthorClick = onAuthorClick,
+        onBookClick = onBookClick,
+        onOpenChallenges = { onNavigate(ROUTE_CHALLENGES) },
+        onOpenQuoteStudio = { onNavigate(ROUTE_QUOTE_STUDIO) },
+        onBadgeClick = onBadgeClick,
+        weeklyAwards = discoverWeeklyAwards,
+        upcomingEventsCount = discoverEvents.size,
+        voicePostsCount = discoverVoicePosts.size,
+        onOpenEvents = { onNavigate(ROUTE_EVENTS) },
+        onOpenVoice = { onNavigate(ROUTE_VOICE) },
+        onOpenCollab = { onNavigate(ROUTE_COLLAB) },
+        wilmaUiState = wilmaState,
+        onAskWilma = vm::askWilmaSearch,
+        onDismissWilma = vm::dismissWilma,
+        onOpenAngelAi = { onNavigate(ROUTE_AI_STUDIO) },
+        onOpenMerlitaPyramid = { onNavigate(ROUTE_PROFILE) }
+    )
+}
+
+@Composable
+private fun FriendsTabRoute(
+    vm: AngelrynViewModel,
+    currentUser: UserProfile?,
+    blockedIds: List<String>,
+    writersById: Map<String, UserProfile>,
+    onlineWriterIds: Set<String>,
+    onSelectConversation: (Conversation?) -> Unit,
+    onNavigate: (String) -> Unit,
+    onAuthorClick: (String) -> Unit
+) {
+    val writersState by vm.writersState.collectAsStateWithLifecycle()
+    val friendIds by vm.friendIds.collectAsStateWithLifecycle()
+    val incomingFriendRequests by vm.incomingFriendRequests.collectAsStateWithLifecycle()
+    val sentFriendRequests by vm.sentFriendRequests.collectAsStateWithLifecycle()
+    val pendingFriendRequestCount by vm.pendingFriendRequestCount.collectAsStateWithLifecycle()
+    val conversationsState by vm.conversationsState.collectAsStateWithLifecycle()
+    val isRefreshingFriends by vm.isRefreshingFriends.collectAsStateWithLifecycle()
+    val friendsSyncError by vm.friendsSyncError.collectAsStateWithLifecycle()
+
+    FriendsScreen(
+        currentUserId = vm.currentUserId,
+        writersState = writersState,
+        friendIds = friendIds,
+        incomingRequests = incomingFriendRequests,
+        sentRequests = sentFriendRequests,
+        onlineWriterIds = onlineWriterIds,
+        blockedUserIds = blockedIds,
+        onSendFriendRequest = vm::sendFriendRequest,
+        onAcceptFriendRequest = vm::acceptFriendRequest,
+        onDeclineFriendRequest = vm::declineFriendRequest,
+        onCancelFriendRequest = vm::cancelFriendRequest,
+        onUnfriend = vm::unfriend,
+        onMessageWriter = { targetWriter ->
+            vm.startConversationWith(targetWriter) { convId ->
+                val existing = (conversationsState as? UiState.Success)?.data?.firstOrNull { it.id == convId }
+                onSelectConversation(
+                    existing ?: Conversation(
+                        id = convId,
+                        participantIds = listOf(vm.currentUserId, targetWriter.userId).sorted(),
+                        participantNames = mapOf(
+                            vm.currentUserId to (currentUser?.displayName ?: "Me"),
+                            targetWriter.userId to targetWriter.displayName
+                        )
+                    )
+                )
+                onNavigate(ROUTE_MESSAGES)
+            }
+        },
+        onAuthorClick = onAuthorClick,
+        unseenIncomingCount = pendingFriendRequestCount,
+        onMarkRequestsSeen = vm::markIncomingRequestsSeen,
+        writersByIdOverride = writersById,
+        isRefreshing = isRefreshingFriends,
+        syncError = friendsSyncError,
+        onRefresh = vm::refreshFriends
+    )
+}
+
+@Composable
+private fun NotificationsTabRoute(
+    vm: AngelrynViewModel,
+    writersById: Map<String, UserProfile>,
+    onBadgeClick: (VerifiedBadgeTier, UserProfile?) -> Unit,
+    openWriterProfile: (String) -> Unit,
+    openBookReader: (Book) -> Unit,
+    onNavigate: (String) -> Unit,
+    onSelectConversation: (Conversation?) -> Unit,
+    onOpenPostOverlay: (Post) -> Unit,
+    onOpenComments: (Post, String?) -> Unit,
+    onPendingNoteFormIdChange: (String?) -> Unit,
+    onHighlightedNglIdChange: (String?) -> Unit,
+    onAdminInitialTabChange: (String) -> Unit,
+    onOpenStory: (com.example.data.StoryItem) -> Unit,
+    onOpenQuizRoom: (String) -> Unit
+) {
+    val notificationsState by vm.notificationsState.collectAsStateWithLifecycle()
+    val disabledNotifCategories by vm.disabledNotifCategories.collectAsStateWithLifecycle()
+    val conversationsState by vm.conversationsState.collectAsStateWithLifecycle()
+    val adminHelpTickets by vm.adminHelpTickets.collectAsStateWithLifecycle()
+    val booksState by vm.booksState.collectAsStateWithLifecycle()
+    val stories by vm.stories.collectAsStateWithLifecycle()
+    val allBooks = (booksState as? UiState.Success)?.data.orEmpty()
+
+    NotificationsScreen(
+        notificationsState = notificationsState,
+        writersById = writersById,
+        isAdmin = vm.isAdmin,
+        onMarkRead = vm::markNotificationRead,
+        onMarkAllRead = vm::markAllNotificationsRead,
+        onDeleteNotification = vm::deleteNotification,
+        onClearAllNotifications = vm::clearAllNotifications,
+        onBadgeClick = onBadgeClick,
+        onRetry = vm::retryAllStreams,
+        disabledCategories = disabledNotifCategories,
+        onToggleCategoryPref = vm::toggleNotifCategoryPref,
+        onNotificationClick = { notif ->
+            val type = NotificationType.fromRaw(notif.type)
+            when (type) {
+                NotificationType.LIKE, NotificationType.REPOST -> {
+                    if (notif.targetId.isNotBlank()) {
+                        vm.fetchPostForNotification(notif.targetId) { post ->
+                            if (post != null) {
+                                onOpenPostOverlay(post)
+                            } else {
+                                vm.showBanner("This post is no longer available.")
+                            }
+                        }
+                    }
+                }
+                NotificationType.COMMENT, NotificationType.REPLY, NotificationType.MENTION -> {
+                    if (notif.targetId.isNotBlank()) {
+                        vm.fetchPostForNotification(notif.targetId) { post ->
+                            if (post != null) {
+                                onOpenComments(post, notif.secondaryTargetId.takeIf { it.isNotBlank() })
+                            } else {
+                                vm.showBanner("This post is no longer available.")
+                            }
+                        }
+                    }
+                }
+                NotificationType.FOLLOW, NotificationType.FRIEND_REQUEST, NotificationType.FRIEND_ACCEPT -> {
+                    val targetUid = notif.targetId.ifBlank { notif.actorId }
+                    if (targetUid.isNotBlank() && targetUid != "anonymous") {
+                        openWriterProfile(targetUid)
+                    } else if (type == NotificationType.FRIEND_REQUEST) {
+                        onNavigate(ROUTE_FRIENDS)
+                    }
+                }
+                NotificationType.MESSAGE -> {
+                    val convId = notif.targetId
+                    if (convId.startsWith("sn_")) {
+                        onNavigate(ROUTE_PRIVATE_NOTES)
+                    } else if (convId.startsWith("nf_")) {
+                        onPendingNoteFormIdChange(convId)
+                        onNavigate(ROUTE_PRIVATE_NOTES)
+                    } else {
+                        val existing = (conversationsState as? UiState.Success)?.data?.firstOrNull { it.id == convId }
+                        if (existing != null) {
+                            onSelectConversation(existing)
+                            vm.selectConversation(convId)
+                        } else {
+                            onSelectConversation(null)
+                            vm.selectConversation(null)
+                        }
+                        onNavigate(ROUTE_MESSAGES)
+                    }
+                }
+                NotificationType.NOTE_SHARE -> onNavigate(ROUTE_PRIVATE_NOTES)
+                NotificationType.NOTE_FORM -> {
+                    onPendingNoteFormIdChange(notif.targetId.takeIf { it.isNotBlank() })
+                    onNavigate(ROUTE_PRIVATE_NOTES)
+                }
+                NotificationType.ANONYMOUS_MESSAGE -> {
+                    onHighlightedNglIdChange(notif.targetId.takeIf { it.isNotBlank() })
+                    onNavigate(ROUTE_NGL)
+                }
+                NotificationType.HELP_SUPPORT -> {
+                    val ticketId = notif.targetId
+                    val isFounderAlert = vm.isAdmin && (
+                        notif.actorId == "angel_assistant" ||
+                            adminHelpTickets.any { it.id == ticketId && it.requesterId != vm.currentUserId }
+                        )
+                    if (isFounderAlert) {
+                        vm.selectHelpTicket(ticketId.takeIf { it.isNotBlank() }, isAdminViewer = true)
+                        onAdminInitialTabChange("HelpInbox")
+                        onNavigate(ROUTE_ADMIN)
+                    } else {
+                        vm.selectHelpTicket(ticketId.takeIf { it.isNotBlank() }, isAdminViewer = false)
+                        onNavigate(ROUTE_NEED_HELP)
+                    }
+                }
+                NotificationType.BOOK_REVIEW -> {
+                    val book = allBooks.firstOrNull { it.id == notif.targetId }
+                    if (book != null) {
+                        openBookReader(book)
+                    } else {
+                        onNavigate(ROUTE_BOOKS)
+                    }
+                }
+                NotificationType.VERIFICATION -> onNavigate(ROUTE_VERIFICATION)
+                NotificationType.CHALLENGE -> onNavigate(ROUTE_CHALLENGES)
+                NotificationType.GROUP_INVITE,
+                NotificationType.GROUP_EVENT,
+                NotificationType.POEM_PERMISSION -> {
+                    val convId = notif.targetId
+                    val existing = if (convId.isNotBlank()) {
+                        (conversationsState as? UiState.Success)?.data?.firstOrNull { it.id == convId }
+                    } else null
+                    if (existing != null) {
+                        onSelectConversation(existing)
+                        vm.selectConversation(convId)
+                    } else {
+                        onSelectConversation(null)
+                        vm.selectConversation(null)
+                    }
+                    onNavigate(ROUTE_MESSAGES)
+                }
+                NotificationType.ADMIN_NOTICE -> onNavigate(ROUTE_PROFILE)
+                NotificationType.BIRTHDAY -> {
+                    val targetUid = notif.targetId.ifBlank { notif.actorId }
+                    if (targetUid == vm.currentUserId || targetUid.isBlank()) {
+                        onNavigate(ROUTE_PROFILE)
+                    } else {
+                        openWriterProfile(targetUid)
+                    }
+                }
+                NotificationType.STORY -> {
+                    val found = stories.firstOrNull { it.id == notif.targetId }
+                    if (found != null) {
+                        onOpenStory(found)
+                    } else {
+                        onNavigate(ROUTE_HOME)
+                    }
+                }
+                NotificationType.COMMUNITY -> onNavigate(ROUTE_MESSAGES)
+                NotificationType.EVENT -> onNavigate(ROUTE_EVENTS)
+                NotificationType.COLLAB -> onNavigate(ROUTE_COLLAB)
+                NotificationType.VOICE -> onNavigate(ROUTE_VOICE)
+                NotificationType.WEEKLY_AWARD -> onNavigate(ROUTE_DISCOVER)
+                NotificationType.QUIZ_INVITE -> {
+                    val rid = notif.targetId
+                    if (rid.isNotBlank()) {
+                        onOpenQuizRoom(rid)
+                    } else {
+                        onNavigate(ROUTE_PROFILE)
+                    }
+                }
+            }
+        }
+    )
+}
+
 

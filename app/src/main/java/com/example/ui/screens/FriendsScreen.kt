@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PersonRemove
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
@@ -34,6 +35,8 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -43,6 +46,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -66,6 +71,7 @@ import com.example.ui.components.WriterAvatar
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.LavenderAccent
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FriendsScreen(
     currentUserId: String,
@@ -84,7 +90,10 @@ fun FriendsScreen(
     onAuthorClick: (String) -> Unit,
     unseenIncomingCount: Int = incomingRequests.size,
     onMarkRequestsSeen: () -> Unit = {},
-    writersByIdOverride: Map<String, UserProfile> = emptyMap()
+    writersByIdOverride: Map<String, UserProfile> = emptyMap(),
+    isRefreshing: Boolean = false,
+    syncError: String? = null,
+    onRefresh: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var search by remember { mutableStateOf("") }
@@ -164,117 +173,168 @@ fun FriendsScreen(
             )
     }
 
+    val filteredIncoming = remember(uniqueIncoming, q) {
+        if (q.isEmpty()) uniqueIncoming
+        else uniqueIncoming.filter {
+            it.fromName.lowercase().contains(q) || it.fromUsername.lowercase().contains(q)
+        }
+    }
+    val filteredSent = remember(uniqueSent, q) {
+        if (q.isEmpty()) uniqueSent
+        else uniqueSent.filter {
+            it.toName.lowercase().contains(q) || it.toUsername.lowercase().contains(q)
+        }
+    }
+
     val outgoingMap = remember(uniqueSent) { uniqueSent.associateBy { it.toUserId } }
     val incomingMap = remember(uniqueIncoming) { uniqueIncoming.associateBy { it.fromUserId } }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = onRefresh,
+        modifier = Modifier.fillMaxSize()
     ) {
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Friends & Circles", style = MaterialTheme.typography.headlineMedium)
-                    Text(
-                        text = "${filteredFriends.size} friends • ${uniqueIncoming.size} pending requests",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                OutlinedButton(
-                    onClick = {
-                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(
-                                Intent.EXTRA_TEXT,
-                                "Join me on ANGELRYN — \"$APP_TAGLINE\" Share poems, quote cards, books, and chat with writers: $APP_SHARE_URL"
-                            )
-                        }
-                        context.startActivity(Intent.createChooser(shareIntent, "Invite Friends to ANGELRYN"))
-                    },
-                    modifier = Modifier.testTag("invite_friends_button")
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Invite")
-                }
-            }
-        }
-
-        item {
-            OutlinedTextField(
-                value = search,
-                onValueChange = { search = it },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search friends") },
-                placeholder = { Text("Search friends, @username, or genre...") },
-                singleLine = true,
-                shape = RoundedCornerShape(22.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("friends_search_input")
-            )
-        }
-
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = activeTab == "Friends",
-                    onClick = { activeTab = "Friends" },
-                    label = { Text("My Friends (${friendIds.size})") },
-                    modifier = Modifier.testTag("friends_tab_my")
-                )
-                FilterChip(
-                    selected = activeTab == "Requests",
-                    onClick = {
-                        activeTab = "Requests"
-                        onMarkRequestsSeen()
-                    },
-                    label = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                if (uniqueIncoming.isNotEmpty()) "Requests (${uniqueIncoming.size})"
-                                else "Requests"
-                            )
-                            if (unseenIncomingCount > 0) {
-                                Spacer(Modifier.width(6.dp))
-                                Badge { Text("$unseenIncomingCount") }
-                            }
-                        }
-                    },
-                    modifier = Modifier.testTag("friends_tab_requests")
-                )
-                val addableCount = writers.count { it.userId !in friendIds }
-                FilterChip(
-                    selected = activeTab == "Find",
-                    onClick = { activeTab = "Find" },
-                    label = { Text(if (addableCount > 0) "Add Friends ($addableCount)" else "Add Friends") },
-                    modifier = Modifier.testTag("friends_tab_find")
-                )
-            }
-        }
-
-        when (activeTab) {
-            "Requests" -> {
-                if (incomingRequests.isEmpty() && sentRequests.isEmpty()) {
-                    item {
-                        EmptyLiteraryState(
-                            title = "No Pending Friend Requests",
-                            subtitle = "Browse writers in \"Add Friends\" to connect and start chatting in Chat Sya Ohh.",
-                            actionLabel = "Find Friends",
-                            onAction = { activeTab = "Find" }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Friends & Circles", style = MaterialTheme.typography.headlineMedium)
+                        Text(
+                            text = "${filteredFriends.size} friends • ${uniqueIncoming.size} pending requests",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                } else {
-                    if (uniqueIncoming.isNotEmpty()) {
-                        item {
-                            Text("Incoming Requests", style = MaterialTheme.typography.titleMedium)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(
+                            onClick = onRefresh,
+                            enabled = !isRefreshing,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("friends_refresh_button")
+                        ) {
+                            if (isRefreshing) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Default.Refresh, contentDescription = "Refresh friends")
+                            }
                         }
-                        items(uniqueIncoming, key = { "in_${it.id}" }) { req ->
+                        OutlinedButton(
+                            onClick = {
+                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(
+                                        Intent.EXTRA_TEXT,
+                                        "Join me on ANGELRYN — \"$APP_TAGLINE\" Share poems, quote cards, books, and chat with writers: $APP_SHARE_URL"
+                                    )
+                                }
+                                context.startActivity(Intent.createChooser(shareIntent, "Invite Friends to ANGELRYN"))
+                            },
+                            modifier = Modifier.testTag("invite_friends_button")
+                        ) {
+                            Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Invite")
+                        }
+                    }
+                }
+            }
+
+            if (!syncError.isNullOrBlank()) {
+                item {
+                    ErrorLiteraryCard(
+                        message = syncError,
+                        onRetry = onRefresh
+                    )
+                }
+            }
+
+            item {
+                OutlinedTextField(
+                    value = search,
+                    onValueChange = { search = it },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search friends") },
+                    placeholder = { Text("Search friends, @username, or genre...") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(22.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("friends_search_input")
+                )
+            }
+
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = activeTab == "Friends",
+                        onClick = { activeTab = "Friends" },
+                        label = { Text("My Friends (${friendIds.size})") },
+                        modifier = Modifier.testTag("friends_tab_my")
+                    )
+                    FilterChip(
+                        selected = activeTab == "Requests",
+                        onClick = {
+                            activeTab = "Requests"
+                            onMarkRequestsSeen()
+                        },
+                        label = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    if (uniqueIncoming.isNotEmpty()) "Requests (${uniqueIncoming.size})"
+                                    else "Requests"
+                                )
+                                if (unseenIncomingCount > 0) {
+                                    Spacer(Modifier.width(6.dp))
+                                    Badge { Text("$unseenIncomingCount") }
+                                }
+                            }
+                        },
+                        modifier = Modifier.testTag("friends_tab_requests")
+                    )
+                    val addableCount = writers.count { it.userId !in friendIds }
+                    FilterChip(
+                        selected = activeTab == "Find",
+                        onClick = { activeTab = "Find" },
+                        label = { Text(if (addableCount > 0) "Add Friends ($addableCount)" else "Add Friends") },
+                        modifier = Modifier.testTag("friends_tab_find")
+                    )
+                }
+            }
+
+            when (activeTab) {
+                "Requests" -> {
+                    if (filteredIncoming.isEmpty() && filteredSent.isEmpty()) {
+                        item {
+                            EmptyLiteraryState(
+                                title = if (q.isNotEmpty()) "No Matching Requests" else "No Pending Friend Requests",
+                                subtitle = if (q.isNotEmpty()) {
+                                    "Try another name or clear your search filter."
+                                } else {
+                                    "Browse writers in \"Add Friends\" to connect and start chatting in Chat Sya Ohh."
+                                },
+                                actionLabel = if (q.isNotEmpty()) "Clear Search" else "Find Friends",
+                                onAction = {
+                                    if (q.isNotEmpty()) search = "" else activeTab = "Find"
+                                }
+                            )
+                        }
+                    } else {
+                        if (filteredIncoming.isNotEmpty()) {
+                            item {
+                                Text("Incoming Requests", style = MaterialTheme.typography.titleMedium)
+                            }
+                            items(filteredIncoming, key = { "in_${it.id}" }) { req ->
                             val senderProfile = writersById[req.fromUserId]
                             val isOnline = req.fromUserId in onlineWriterIds || (senderProfile?.isCurrentlyOnline() == true)
                             Card(
@@ -327,11 +387,11 @@ fun FriendsScreen(
                         }
                     }
 
-                    if (uniqueSent.isNotEmpty()) {
+                    if (filteredSent.isNotEmpty()) {
                         item {
                             Text("Sent Requests", style = MaterialTheme.typography.titleMedium)
                         }
-                        items(uniqueSent, key = { "out_${it.id}" }) { req ->
+                        items(filteredSent, key = { "out_${it.id}" }) { req ->
                             val targetProfile = writersById[req.toUserId]
                             Card(shape = RoundedCornerShape(16.dp)) {
                                 Row(
@@ -480,15 +540,41 @@ fun FriendsScreen(
             }
 
             else -> {
-                if (discoverCandidates.isEmpty()) {
-                    item {
-                        EmptyLiteraryState(
-                            title = "No Writers Found",
-                            subtitle = "Try another name, handle, or poetry category."
-                        )
+                when (writersState) {
+                    is UiState.Loading -> {
+                        item {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(32.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator()
+                            }
+                        }
                     }
-                } else {
-                    items(discoverCandidates, key = { "find_${it.userId}" }) { writer ->
+                    is UiState.Error -> {
+                        item {
+                            ErrorLiteraryCard(
+                                message = writersState.message,
+                                onRetry = onRefresh
+                            )
+                        }
+                    }
+                    is UiState.Success -> {
+                        if (discoverCandidates.isEmpty()) {
+                            item {
+                                EmptyLiteraryState(
+                                    title = "No Writers Found",
+                                    subtitle = "Try another name, handle, or poetry category, or pull down to refresh.",
+                                    actionLabel = if (q.isNotEmpty()) "Clear Search" else "Refresh",
+                                    onAction = {
+                                        if (q.isNotEmpty()) search = "" else onRefresh()
+                                    }
+                                )
+                            }
+                        } else {
+                            items(discoverCandidates, key = { "find_${it.userId}" }) { writer ->
                         val isOnline = writer.userId in onlineWriterIds || writer.isCurrentlyOnline()
                         val isFriend = writer.userId in friendIds
                         val outgoingReq = outgoingMap[writer.userId]
@@ -573,6 +659,9 @@ fun FriendsScreen(
                 }
             }
         }
+    }
+        }
+    }
     }
 
     unfriendTarget?.let { target ->

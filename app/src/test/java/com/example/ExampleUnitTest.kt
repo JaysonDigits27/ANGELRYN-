@@ -1806,4 +1806,84 @@ class ExampleUnitTest {
     assertTrue(svc.isPlayableMusicId("it_1440857781"))
     assertFalse(svc.isPlayableMusicId("bad"))
   }
+
+  @Test
+  fun feedRankingWithFriendsAndVisibility_worksCorrectly() {
+    val friendFollowersPost = com.example.data.Post(
+      id = "fp1",
+      authorId = "friend_1",
+      visibility = "FOLLOWERS",
+      createdAt = com.google.firebase.Timestamp(2000L, 0)
+    )
+    val strangerFollowersPost = com.example.data.Post(
+      id = "sp1",
+      authorId = "stranger_1",
+      visibility = "FOLLOWERS",
+      createdAt = com.google.firebase.Timestamp(3000L, 0)
+    )
+    val publicOtherPost = com.example.data.Post(
+      id = "pp1",
+      authorId = "stranger_2",
+      visibility = "PUBLIC",
+      createdAt = com.google.firebase.Timestamp(1000L, 0)
+    )
+
+    // Friends' FOLLOWERS posts are visible to friends in BOTH For You and Following tabs,
+    // while strangers' FOLLOWERS posts remain hidden.
+    val followingRanked = com.example.ui.screens.rankFeedPosts(
+      posts = listOf(friendFollowersPost, strangerFollowersPost, publicOtherPost),
+      tab = com.example.ui.screens.FeedDiscoveryTab.FOLLOWING,
+      followingIds = emptySet(),
+      currentUserId = "me",
+      blockedUserIds = emptyList(),
+      contentFilter = "All",
+      refreshSeed = 0,
+      friendIds = setOf("friend_1")
+    )
+    assertEquals(listOf("fp1"), followingRanked.map { it.id })
+
+    val latestRanked = com.example.ui.screens.rankFeedPosts(
+      posts = listOf(friendFollowersPost, strangerFollowersPost, publicOtherPost),
+      tab = com.example.ui.screens.FeedDiscoveryTab.LATEST,
+      followingIds = emptySet(),
+      currentUserId = "me",
+      blockedUserIds = emptyList(),
+      contentFilter = "All",
+      refreshSeed = 0,
+      friendIds = setOf("friend_1")
+    )
+    assertEquals(listOf("fp1", "pp1"), latestRanked.map { it.id })
+
+    // Refresh seed rotates For You ordering when multiple posts exist
+    val manyPublic = (1..6).map { i ->
+      com.example.data.Post(
+        id = "pub_$i",
+        authorId = "u_$i",
+        visibility = "PUBLIC",
+        createdAt = com.google.firebase.Timestamp(1000L + i, 0)
+      )
+    }
+    val initialForYou = com.example.ui.screens.rankFeedPosts(
+      posts = manyPublic,
+      tab = com.example.ui.screens.FeedDiscoveryTab.FOR_YOU,
+      followingIds = emptySet(),
+      currentUserId = "me",
+      blockedUserIds = emptyList(),
+      contentFilter = "All",
+      refreshSeed = 0,
+      friendIds = setOf("friend_1")
+    )
+    val refreshedForYou = com.example.ui.screens.rankFeedPosts(
+      posts = manyPublic,
+      tab = com.example.ui.screens.FeedDiscoveryTab.FOR_YOU,
+      followingIds = emptySet(),
+      currentUserId = "me",
+      blockedUserIds = emptyList(),
+      contentFilter = "All",
+      refreshSeed = 1,
+      friendIds = setOf("friend_1")
+    )
+    assertEquals(initialForYou.size, refreshedForYou.size)
+    assertNotEquals(initialForYou.map { it.id }, refreshedForYou.map { it.id })
+  }
 }

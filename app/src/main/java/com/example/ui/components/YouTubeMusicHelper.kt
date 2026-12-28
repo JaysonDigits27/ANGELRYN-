@@ -102,9 +102,12 @@ import com.example.ui.theme.LiteraryGold
 import com.example.ui.theme.PureWhite
 import com.example.util.AngelrynAudioCoordinator
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.OutputStreamWriter
@@ -113,6 +116,17 @@ import java.net.URL
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
+
+private const val MOBILE_BROWSER_UA =
+    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+
+private val AUDIO_STREAM_HEADERS: Map<String, String> = mapOf(
+    "User-Agent" to MOBILE_BROWSER_UA,
+    "Accept" to "*/*",
+    "Accept-Language" to "en-US,en;q=0.9",
+    "Origin" to "https://www.youtube.com",
+    "Referer" to "https://www.youtube.com/"
+)
 
 data class YouTubeMusicTrack(
     val videoId: String,
@@ -519,22 +533,18 @@ object YouTubeMusicService {
             return@withContext null
         }
 
-        // 1. Try Piped audioStreams (often proxy-friendly & reliable in MediaPlayer)
-        resolveAudioFromPiped(cleanId)?.let {
-            streamCache[cleanId] = it
-            return@withContext it
+        // Run InnerTube, Piped, and Invidious concurrently with a tight ceiling so playback starts fast
+        val fastDirect = withTimeoutOrNull(7500L) {
+            coroutineScope {
+                val innerTubeJob = async { resolveAudioFromInnerTube(cleanId) }
+                val pipedJob = async { resolveAudioFromPiped(cleanId) }
+                val invidiousJob = async { resolveAudioFromInvidious(cleanId) }
+                innerTubeJob.await() ?: pipedJob.await() ?: invidiousJob.await()
+            }
         }
-
-        // 2. Try Invidious adaptive audio formats
-        resolveAudioFromInvidious(cleanId)?.let {
-            streamCache[cleanId] = it
-            return@withContext it
-        }
-
-        // 3. Try YouTube InnerTube ANDROID / IOS audio stream
-        resolveAudioFromInnerTube(cleanId)?.let {
-            streamCache[cleanId] = it
-            return@withContext it
+        if (fastDirect != null) {
+            streamCache[cleanId] = fastDirect
+            return@withContext fastDirect
         }
 
         // Keep fallback preview resolution separate so WebView can try before 30s preview fallback,
@@ -646,59 +656,75 @@ object YouTubeMusicService {
             .trim()
     }
 
-    private fun resolveAudioFromPiped(videoId: String): ResolvedAudioStream? {
-        for (host in PIPED_HOSTS) {
-            val res = runCatching {
-                val obj = JSONObject(httpGet("$host/streams/$videoId", false))
-                val streams = obj.optJSONArray("audioStreams") ?: return@runCatching null
-                var bestUrl: String? = null
-                var bestScore = -1
-                for (i in 0 until streams.length()) {
-                    val st = streams.optJSONObject(i) ?: continue
-                    val url = st.optString("url")
-                    if (!url.startsWith("https://")) continue
-                    val mime = st.optString("mimeType").lowercase()
-                    val bitrate = st.optInt("bitrate", 0)
-                    val formatBonus = if (mime.contains("mp4") || mime.contains("m4a")) 100_000 else 0
-                    val score = formatBonus + bitrate.coerceAtMost(192_000)
-                    if (score > bestScore) {
-                        bestScore = score
-                        bestUrl = url
+    private suspend fun resolveAudioFromPiped(videoId: String): ResolvedAudioStream? = coroutineScope {
+        val jobs = PIPED_HOSTS.map { host ->
+            async(Dispatchers.IO) {
+                runCatching {
+                    val obj = JSONObject(httpGet("$host/streams/$videoId", acceptLanguage = false, connectMs = 3500, readMs = 4500))
+                    val streams = obj.optJSONArray("audioStreams") ?: return@runCatching null
+                    var bestUrl: String? = null
+                    var bestScore = -1
+                    for (i in 0 until streams.length()) {
+                        val st = streams.optJSONObject(i) ?: continue
+                        val url = st.optString("url")
+                        if (!url.startsWith("https://")) continue
+                        val mime = st.optString("mimeType").lowercase()
+                        val bitrate = st.optInt("bitrate", 0)
+                        val formatBonus = if (mime.contains("mp4") || mime.contains("m4a")) 100_000 else 0
+                        val score = formatBonus + bitrate.coerceAtMost(192_000)
+                        if (score > bestScore) {
+                            bestScore = score
+                            bestUrl = url
+                        }
                     }
-                }
-                bestUrl?.let { ResolvedAudioStream(url = it, isPreviewClip = false, sourceLabel = "YouTube Audio") }
-            }.getOrNull()
-            if (res != null) return res
+                    bestUrl?.let { ResolvedAudioStream(url = it, isPreviewClip = false, sourceLabel = "YouTube Audio") }
+                }.getOrNull()
+            }
         }
-        return null
+        for (job in jobs) {
+            val found = job.await()
+            if (found != null) {
+                jobs.forEach { if (it !== job) it.cancel() }
+                return@coroutineScope found
+            }
+        }
+        null
     }
 
-    private fun resolveAudioFromInvidious(videoId: String): ResolvedAudioStream? {
-        for (host in INVIDIOUS_HOSTS) {
-            val res = runCatching {
-                val obj = JSONObject(httpGet("$host/api/v1/videos/$videoId", false))
-                val formats = obj.optJSONArray("adaptiveFormats") ?: return@runCatching null
-                var bestUrl: String? = null
-                var bestScore = -1
-                for (i in 0 until formats.length()) {
-                    val fmt = formats.optJSONObject(i) ?: continue
-                    val type = fmt.optString("type").lowercase()
-                    if (!type.startsWith("audio/")) continue
-                    val url = fmt.optString("url")
-                    if (!url.startsWith("https://")) continue
-                    val bitrate = fmt.optInt("bitrate", 0)
-                    val bonus = if (type.contains("mp4")) 100_000 else 0
-                    val score = bonus + bitrate.coerceAtMost(192_000)
-                    if (score > bestScore) {
-                        bestScore = score
-                        bestUrl = url
+    private suspend fun resolveAudioFromInvidious(videoId: String): ResolvedAudioStream? = coroutineScope {
+        val jobs = INVIDIOUS_HOSTS.map { host ->
+            async(Dispatchers.IO) {
+                runCatching {
+                    val obj = JSONObject(httpGet("$host/api/v1/videos/$videoId", acceptLanguage = false, connectMs = 3500, readMs = 4500))
+                    val formats = obj.optJSONArray("adaptiveFormats") ?: return@runCatching null
+                    var bestUrl: String? = null
+                    var bestScore = -1
+                    for (i in 0 until formats.length()) {
+                        val fmt = formats.optJSONObject(i) ?: continue
+                        val type = fmt.optString("type").lowercase()
+                        if (!type.startsWith("audio/")) continue
+                        val url = fmt.optString("url")
+                        if (!url.startsWith("https://")) continue
+                        val bitrate = fmt.optInt("bitrate", 0)
+                        val bonus = if (type.contains("mp4")) 100_000 else 0
+                        val score = bonus + bitrate.coerceAtMost(192_000)
+                        if (score > bestScore) {
+                            bestScore = score
+                            bestUrl = url
+                        }
                     }
-                }
-                bestUrl?.let { ResolvedAudioStream(url = it, isPreviewClip = false, sourceLabel = "YouTube Audio") }
-            }.getOrNull()
-            if (res != null) return res
+                    bestUrl?.let { ResolvedAudioStream(url = it, isPreviewClip = false, sourceLabel = "YouTube Audio") }
+                }.getOrNull()
+            }
         }
-        return null
+        for (job in jobs) {
+            val found = job.await()
+            if (found != null) {
+                jobs.forEach { if (it !== job) it.cancel() }
+                return@coroutineScope found
+            }
+        }
+        null
     }
 
     private fun resolveAudioFromInnerTube(videoId: String): ResolvedAudioStream? {
@@ -754,15 +780,17 @@ object YouTubeMusicService {
         return null
     }
 
-    private fun httpGet(urlString: String, acceptLanguage: Boolean = true): String {
+    private fun httpGet(
+        urlString: String,
+        acceptLanguage: Boolean = true,
+        connectMs: Int = 5500,
+        readMs: Int = 6500
+    ): String {
         val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            connectTimeout = 7000
-            readTimeout = 8000
-            setRequestProperty(
-                "User-Agent",
-                "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
-            )
+            connectTimeout = connectMs
+            readTimeout = readMs
+            setRequestProperty("User-Agent", MOBILE_BROWSER_UA)
             if (acceptLanguage) {
                 setRequestProperty("Accept-Language", "en-US,en;q=0.9")
             }
@@ -1100,6 +1128,17 @@ private fun buildYouTubeEmbedHtml(videoId: String, startSec: Int, autoPlay: Bool
                       try {
                         e.target.seekTo($startSec, true);
                         e.target.playVideo();
+                        setTimeout(function() {
+                          try {
+                            if (wantPlay && ytPlayer && ytPlayer.getPlayerState && ytPlayer.getPlayerState() !== 1) {
+                              ytPlayer.mute();
+                              ytPlayer.playVideo();
+                              setTimeout(function() {
+                                try { ytPlayer.unMute(); ytPlayer.setVolume(100); } catch(err){}
+                              }, 300);
+                            }
+                          } catch(err){}
+                        }, 1200);
                       } catch(err){}
                     }
                     if (window.AngelrynYT) window.AngelrynYT.onReady();
@@ -1269,7 +1308,11 @@ fun YouTubeAudioWebView(
                         .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                         .build()
                 )
-                mp.setDataSource(url)
+                runCatching {
+                    mp.setDataSource(context, Uri.parse(url), AUDIO_STREAM_HEADERS)
+                }.onFailure {
+                    mp.setDataSource(url)
+                }
                 mp.setOnPreparedListener { prepared ->
                     if (disposed) {
                         runCatching { prepared.release() }
@@ -1345,16 +1388,23 @@ fun YouTubeAudioWebView(
         }
     }
 
-    // Stage 3 fallback: If WebView doesn't report playback within 8s, try native preview fallback automatically
+    // Stage 3 fallback: If WebView doesn't report playback within 4.5s, try native preview fallback or fail cleanly
     LaunchedEffect(stage, webViewPlaying, isPlaying, cleanId) {
         if (stage == MusicPlaybackStage.YOUTUBE_WEBVIEW && isPlaying && !webViewPlaying) {
             latestOnStatus("Loading YouTube player...")
-            delay(8500L)
+            delay(4500L)
             if (!webViewPlaying && stage == MusicPlaybackStage.YOUTUBE_WEBVIEW) {
                 val preview = YouTubeMusicService.resolvePreviewAudioFallback(cleanId, title, artist)
                 if (preview != null) {
                     resolvedStream = preview
                     stage = MusicPlaybackStage.NATIVE_PREVIEW_FALLBACK
+                } else {
+                    delay(3500L)
+                    if (!webViewPlaying && stage == MusicPlaybackStage.YOUTUBE_WEBVIEW) {
+                        stage = MusicPlaybackStage.FAILED
+                        latestOnStatus(null)
+                        latestOnError("Audio stream unavailable right now. Tap to retry.")
+                    }
                 }
             }
         }
@@ -1542,6 +1592,14 @@ fun ProfileMusicBar(
     var isPlaying by remember(videoId, autoPlayOnSelect) { mutableStateOf(autoPlayOnSelect && videoId.isNotBlank()) }
     var audioStatus by remember(videoId) { mutableStateOf<String?>(null) }
     var audioError by remember(videoId) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(videoId) {
+        if (videoId.isBlank()) {
+            isPlaying = false
+            audioError = null
+            audioStatus = null
+        }
+    }
 
     if (videoId.isBlank()) {
         if (isOwner && onEditClick != null) {

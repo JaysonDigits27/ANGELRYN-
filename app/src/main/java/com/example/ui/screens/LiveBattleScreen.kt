@@ -579,16 +579,61 @@ private fun ActiveLiveStageView(
     var tts by remember { mutableStateOf<TextToSpeech?>(null) }
     var ttsInitialized by remember { mutableStateOf(false) }
     var pendingSpeakTarget by remember { mutableStateOf<Triple<String, String, String>?>(null) }
+    val ttsFocusToken = remember(room.id) { "live_tts_${room.id}" }
+
+    fun configureTtsEngine(engine: TextToSpeech) {
+        val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+        engine.language = Locale.US
+        engine.setAudioAttributes(
+            android.media.AudioAttributes.Builder()
+                .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build()
+        )
+        engine.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) = Unit
+            override fun onDone(utteranceId: String?) {
+                mainHandler.post {
+                    com.example.util.AngelrynAudioCoordinator.releaseMediaFocus(context, ttsFocusToken)
+                    speakingSide = null
+                }
+            }
+            @Deprecated("Deprecated in Java")
+            override fun onError(utteranceId: String?) {
+                mainHandler.post {
+                    com.example.util.AngelrynAudioCoordinator.releaseMediaFocus(context, ttsFocusToken)
+                    speakingSide = null
+                }
+            }
+            override fun onError(utteranceId: String?, errorCode: Int) {
+                mainHandler.post {
+                    com.example.util.AngelrynAudioCoordinator.releaseMediaFocus(context, ttsFocusToken)
+                    speakingSide = null
+                }
+            }
+            override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                mainHandler.post {
+                    com.example.util.AngelrynAudioCoordinator.releaseMediaFocus(context, ttsFocusToken)
+                    if (!interrupted) speakingSide = null
+                }
+            }
+        })
+    }
+
     LaunchedEffect(Unit) {
         kotlinx.coroutines.delay(150L)
         var engine: TextToSpeech? = null
         engine = TextToSpeech(context.applicationContext) { status ->
             if (status == TextToSpeech.SUCCESS) {
-                engine?.language = Locale.US
+                engine?.let { configureTtsEngine(it) }
                 ttsInitialized = true
                 val pending = pendingSpeakTarget
                 if (pending != null) {
                     pendingSpeakTarget = null
+                    com.example.util.AngelrynAudioCoordinator.requestMediaFocus(context, ttsFocusToken) {
+                        engine?.stop()
+                        speakingSide = null
+                    }
                     speakingSide = pending.first
                     engine?.speak(pending.second, TextToSpeech.QUEUE_FLUSH, null, pending.third)
                 }
@@ -600,6 +645,7 @@ private fun ActiveLiveStageView(
         onDispose {
             pendingSpeakTarget = null
             ttsInitialized = false
+            com.example.util.AngelrynAudioCoordinator.releaseMediaFocus(context, ttsFocusToken)
             tts?.stop()
             tts?.shutdown()
             tts = null
@@ -849,8 +895,13 @@ private fun ActiveLiveStageView(
                     if (speakingSide == "HOST") {
                         pendingSpeakTarget = null
                         tts?.stop()
+                        com.example.util.AngelrynAudioCoordinator.releaseMediaFocus(context, ttsFocusToken)
                         speakingSide = null
                     } else if (tts != null && ttsInitialized) {
+                        com.example.util.AngelrynAudioCoordinator.requestMediaFocus(context, ttsFocusToken) {
+                            tts?.stop()
+                            speakingSide = null
+                        }
                         speakingSide = "HOST"
                         tts?.speak(verse, TextToSpeech.QUEUE_FLUSH, null, "live_host")
                     } else {
@@ -860,11 +911,15 @@ private fun ActiveLiveStageView(
                             var engine: TextToSpeech? = null
                             engine = TextToSpeech(context.applicationContext) { status ->
                                 if (status == TextToSpeech.SUCCESS) {
-                                    engine?.language = Locale.US
+                                    engine?.let { configureTtsEngine(it) }
                                     ttsInitialized = true
                                     val pending = pendingSpeakTarget
                                     if (pending != null) {
                                         pendingSpeakTarget = null
+                                        com.example.util.AngelrynAudioCoordinator.requestMediaFocus(context, ttsFocusToken) {
+                                            engine?.stop()
+                                            speakingSide = null
+                                        }
                                         speakingSide = pending.first
                                         engine?.speak(pending.second, TextToSpeech.QUEUE_FLUSH, null, pending.third)
                                     }
@@ -940,8 +995,13 @@ private fun ActiveLiveStageView(
                             if (speakingSide == "OPPONENT") {
                                 pendingSpeakTarget = null
                                 tts?.stop()
+                                com.example.util.AngelrynAudioCoordinator.releaseMediaFocus(context, ttsFocusToken)
                                 speakingSide = null
                             } else if (tts != null && ttsInitialized) {
+                                com.example.util.AngelrynAudioCoordinator.requestMediaFocus(context, ttsFocusToken) {
+                                    tts?.stop()
+                                    speakingSide = null
+                                }
                                 speakingSide = "OPPONENT"
                                 tts?.speak(verse, TextToSpeech.QUEUE_FLUSH, null, "live_opp")
                             } else {
@@ -951,11 +1011,15 @@ private fun ActiveLiveStageView(
                                     var engine: TextToSpeech? = null
                                     engine = TextToSpeech(context.applicationContext) { status ->
                                         if (status == TextToSpeech.SUCCESS) {
-                                            engine?.language = Locale.US
+                                            engine?.let { configureTtsEngine(it) }
                                             ttsInitialized = true
                                             val pending = pendingSpeakTarget
                                             if (pending != null) {
                                                 pendingSpeakTarget = null
+                                                com.example.util.AngelrynAudioCoordinator.requestMediaFocus(context, ttsFocusToken) {
+                                                    engine?.stop()
+                                                    speakingSide = null
+                                                }
                                                 speakingSide = pending.first
                                                 engine?.speak(pending.second, TextToSpeech.QUEUE_FLUSH, null, pending.third)
                                             }
