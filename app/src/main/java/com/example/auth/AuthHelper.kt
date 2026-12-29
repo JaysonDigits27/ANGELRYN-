@@ -33,6 +33,7 @@ import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import com.example.R
+import com.example.data.friendlyAuthErrorMessage
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -209,7 +210,7 @@ fun onGoogleSignInClicked(
             throw e
         } catch (e: Exception) {
             Log.e(AUTH_TAG, "Google Sign-In failed", e)
-            onAuthError(e.localizedMessage ?: "Sign in failed")
+            onAuthError(friendlyAuthErrorMessage(e, "Sign in failed. Please try again."))
         }
     }
 }
@@ -270,7 +271,7 @@ fun verifyCurrentUserWithGoogle(
             throw e
         } catch (e: Exception) {
             Log.e(AUTH_TAG, "Google re-auth failed", e)
-            onError(e.localizedMessage ?: "Google verification failed. Try again.")
+            onError(friendlyAuthErrorMessage(e, "Google verification failed. Try again."))
         }
     }
 }

@@ -640,7 +640,7 @@ class ExampleUnitTest {
   }
 
   @Test
-  fun postMeta_languageAndDate_andAllTenBrickGames_workCleanly() {
+  fun postMeta_languageAndDate_workCleanly() {
     // Language detection
     assertEquals("tl", com.example.data.detectPostLanguage("Mahal ko ang gabi at ang mga bituin sa puso ko").code)
     assertEquals("en", com.example.data.detectPostLanguage("The quiet night brings peace and light into my heart").code)
@@ -660,79 +660,6 @@ class ExampleUnitTest {
       nowMillis = cal.timeInMillis + 10L * 86_400_000L
     )
     assertTrue("Expected year in date label: $dateLabel", dateLabel.contains("2025"))
-
-    // All 30 Brick Game classics instantiate, reset, scale Levels 1..300, handle inputs/taps, and snapshot cleanly
-    assertEquals(30, com.example.games.BrickGameType.entries.size)
-    assertEquals(300, com.example.games.MAX_BRICK_LEVEL)
-    com.example.games.BrickGameType.entries.forEach { type ->
-      val engine = com.example.games.createBrickGameEngine(type)
-      val intervals = mutableMapOf<Int, Long>()
-      listOf(1, 3, 300).forEach { lvl ->
-        engine.setStartLevel(lvl)
-        val initial = engine.snapshot()
-        assertEquals("Level mismatch for $type at Lv $lvl", lvl, initial.level)
-        assertEquals(10, initial.cols)
-        assertEquals(20, initial.rows)
-        assertEquals(200, initial.grid.size)
-        val interval = engine.tickIntervalMs()
-        assertTrue("Unplayable interval $interval ms for $type at Lv $lvl", interval >= 50L)
-        intervals[lvl] = interval
-        repeat(5) {
-          engine.input(com.example.games.BrickInput.RIGHT)
-          engine.input(com.example.games.BrickInput.ACTION)
-          engine.onGridTap(4, 10)
-          engine.tick()
-        }
-        val after = engine.snapshot()
-        assertEquals(200, after.grid.size)
-      }
-      // Speed-scaling games must be faster at Level 3 and Level 300 than Level 1
-      val isTurnBased = type in setOf(
-        com.example.games.BrickGameType.BOX_PUSHER,
-        com.example.games.BrickGameType.COLOR_FLOOD,
-        com.example.games.BrickGameType.LASER_DEFLECTOR,
-        com.example.games.BrickGameType.MINE_SWEEPER,
-        com.example.games.BrickGameType.CONNECT_FOUR
-      )
-      if (!isTurnBased) {
-        assertTrue(
-          "$type Lv3 (${intervals[3]}) should be faster than Lv1 (${intervals[1]})",
-          intervals[3]!! < intervals[1]!!
-        )
-        assertTrue(
-          "$type Lv300 (${intervals[300]}) should be faster than Lv3 (${intervals[3]})",
-          intervals[300]!! < intervals[3]!!
-        )
-      }
-    }
-
-    // Frame recorder captures replay frames & builds replay object
-    val recorder = com.example.games.BrickFrameRecorder()
-    recorder.start()
-    val sampleSnap = com.example.games.createBrickGameEngine(com.example.games.BrickGameType.SNAKE).snapshot()
-    recorder.capture(sampleSnap)
-    recorder.capture(sampleSnap.copy(gameOver = true))
-    val replay = recorder.buildReplay(
-      type = com.example.games.BrickGameType.SNAKE,
-      mode = com.example.games.BrickGameMode.SOLO,
-      finalScore = 120L
-    )
-    assertNotNull(replay)
-    assertTrue(replay!!.frames.isNotEmpty())
-    assertEquals(120L, replay.finalScore)
-
-    val postBody = com.example.games.buildBrickScorePostBody(
-      game = com.example.games.BrickGameType.BLOCK_DROP,
-      score = 450L,
-      bestScore = 600L,
-      level = 3,
-      mode = com.example.games.BrickGameMode.VS_BOT,
-      opponentName = "Bot",
-      opponentScore = 300L,
-      recordedFrames = replay.frames.size
-    )
-    assertTrue(postBody.contains("450"))
-    assertTrue(postBody.contains("Block Drop"))
   }
 
   @Test
@@ -778,250 +705,6 @@ class ExampleUnitTest {
     assertEquals("5m", com.example.data.formatPyramidDurationLabel(300L))
     assertEquals("1h", com.example.data.formatPyramidDurationLabel(3600L))
     assertEquals("5h", com.example.data.formatPyramidDurationLabel(18000L))
-  }
-
-  @Test
-  fun brickGames_tetrisGravityHardDrop_snakeDoubleInput_boxPusherUndo_work() {
-    // 1. BlockDrop moves down steadily over ticks & hard-drop locks and scores
-    val tetris = com.example.games.BlockDropGame()
-    fun activeMinRow(snap: com.example.games.BrickSnapshot): Int {
-      var minY = Int.MAX_VALUE
-      for (y in 0 until snap.rows) for (x in 0 until snap.cols) {
-        if (snap.cellAt(x, y) == 2 && y < minY) minY = y
-      }
-      return minY
-    }
-    val startMinY = activeMinRow(tetris.snapshot())
-    repeat(5) { tetris.tick() }
-    val afterFallMinY = activeMinRow(tetris.snapshot())
-    assertTrue("Piece should fall downward ($startMinY -> $afterFallMinY)", afterFallMinY > startMinY)
-    tetris.hardDrop()
-    assertTrue("Hard drop should increase score", tetris.snapshot().score > 0L)
-
-    // 2. Snake rapid UP + LEFT before tick must NOT reverse into its neck & die
-    val snake = com.example.games.SnakeGame()
-    snake.input(com.example.games.BrickInput.UP)
-    snake.input(com.example.games.BrickInput.LEFT) // Opposite of lastMovedDx=1, must be ignored
-    snake.tick()
-    assertFalse("Snake must survive rapid UP+LEFT before tick", snake.snapshot().gameOver)
-
-    // 3. BoxPusher undo restores previous move count
-    val pusher = com.example.games.BoxPusherGame()
-    val beforeSnap = pusher.snapshot()
-    pusher.input(com.example.games.BrickInput.UP)
-    val movedSnap = pusher.snapshot()
-    assertEquals(beforeSnap.lines + 1, movedSnap.lines)
-    pusher.input(com.example.games.BrickInput.ACTION) // UNDO
-    assertEquals(beforeSnap.lines, pusher.snapshot().lines)
-
-    // 4. BoxPusher Level 300 loads with valid goals (3) and unplaced boxes (4)
-    pusher.setStartLevel(300)
-    val p300 = pusher.snapshot()
-    assertEquals(300, p300.level)
-    val goalOrPlacedCount = p300.grid.count { it == 3 || it == 6 }
-    val boxCount = p300.grid.count { it == 4 || it == 6 }
-    assertTrue("Expected 4 goals at Lv300, got $goalOrPlacedCount", goalOrPlacedCount == 4)
-    assertTrue("Expected 4 boxes at Lv300, got $boxCount", boxCount == 4)
-    assertTrue("At least one box should start off its goal at Lv300", p300.grid.any { it == 4 })
-
-    // 5. ConnectFour column drop places player piece (2) and bot responds (4)
-    val c4 = com.example.games.ConnectFourGame()
-    c4.input(com.example.games.BrickInput.ACTION)
-    val c4Snap = c4.snapshot()
-    assertTrue("Player piece (2) missing", c4Snap.grid.any { it == 2 })
-    assertTrue("Bot response (4) missing", c4Snap.grid.any { it == 4 })
-
-    // 6. MineSweeper reveal & flag toggle work cleanly
-    val mines = com.example.games.MineSweeperGame()
-    mines.toggleFlag()
-    val flaggedSnap = mines.snapshot()
-    assertTrue("Flag label 'F' missing after toggleFlag", flaggedSnap.cellLabels.values.contains("F"))
-    mines.toggleFlag() // unflag safe starting cell (3, 4)
-    mines.input(com.example.games.BrickInput.ACTION)
-    val revealedSnap = mines.snapshot()
-    assertTrue("Expected positive score after revealing safe cell", revealedSnap.score > 0L)
-
-    // 7. LaserDeflector mirror rotation changes label safely
-    val laser = com.example.games.LaserDeflectorGame()
-    val beforeLabels = laser.snapshot().cellLabels
-    laser.input(com.example.games.BrickInput.ACTION)
-    val afterLabels = laser.snapshot().cellLabels
-    assertTrue("Laser mirror should rotate on ACTION", beforeLabels != afterLabels)
-
-    // 8. TowerStacker starts narrower (width 4) at Level 300
-    val stacker = com.example.games.TowerStackerGame()
-    stacker.setStartLevel(300)
-    val stackSnap = stacker.snapshot()
-    assertEquals(300, stackSnap.level)
-    assertEquals(4, stackSnap.grid.count { it == 2 })
-
-    // 9. SimonSays ignores onGridTap while showing sequence
-    val simon = com.example.games.SimonSaysGame()
-    val simonTapResult = simon.onGridTap(5, 2)
-    assertNull("SimonSays must ignore taps while showing", simonTapResult)
-    assertFalse("SimonSays must not gameOver on tap during showing", simon.snapshot().gameOver)
-  }
-
-  @Test
-  fun brickGameFeedCards_previewGridCodec_andVoiceReplayFields_work() {
-    // Preview grid encode/decode round-trip (200 cells clamped to 0..6)
-    val rawGrid = IntArray(200) { idx ->
-      when {
-        idx == 0 -> -2 // should clamp to 0
-        idx == 1 -> 99 // should clamp to 6
-        else -> idx % 7
-      }
-    }
-    val encoded = com.example.games.encodeBrickPreviewGrid(rawGrid)
-    assertEquals(200, encoded.length)
-    val decoded = com.example.games.decodeBrickPreviewGrid(encoded)
-    assertEquals(200, decoded.size)
-    assertEquals(0, decoded[0])
-    assertEquals(6, decoded[1])
-    for (i in 2 until 200) {
-      assertEquals(rawGrid[i], decoded[i])
-    }
-
-    // Legacy title matching & structured gameType resolution
-    assertEquals(
-      com.example.games.BrickGameType.FLAPPY_BRICK,
-      com.example.games.BrickGameType.findByTitleOrRaw("New High Score in Flappy Brick!")
-    )
-    val structuredPost = com.example.data.Post(
-      id = "gp_1",
-      title = "Played a retro match",
-      gameType = com.example.games.BrickGameType.SUBMARINE_ATTACK.name,
-      gameScore = 500L
-    )
-    assertEquals(
-      com.example.games.BrickGameType.SUBMARINE_ATTACK,
-      com.example.ui.screens.resolvePostBrickGame(structuredPost)
-    )
-    val legacyPost = com.example.data.Post(
-      id = "gp_2",
-      category = "Brick Games",
-      title = "Brick Game 9999 • Road Racer",
-      body = "Final score: 340"
-    )
-    assertEquals(
-      com.example.games.BrickGameType.ROAD_RACER,
-      com.example.ui.screens.resolvePostBrickGame(legacyPost)
-    )
-    val normalPoem = com.example.data.Post(
-      id = "poem_1",
-      category = "Poetry",
-      title = "Midnight Verse",
-      body = "Stars above the bay."
-    )
-    assertNull(com.example.ui.screens.resolvePostBrickGame(normalPoem))
-
-    // Replay preserves optional voice commentary fields
-    val recorder = com.example.games.BrickFrameRecorder()
-    recorder.start()
-    recorder.capture(com.example.games.createBrickGameEngine(com.example.games.BrickGameType.BLOCK_DROP).snapshot())
-    val replay = recorder.buildReplay(
-      type = com.example.games.BrickGameType.BLOCK_DROP,
-      mode = com.example.games.BrickGameMode.VS_PLAYER,
-      finalScore = 880L,
-      voiceAudioBase64 = "ZmFrZV9hYWM=",
-      voiceDurationSec = 12
-    )
-    assertNotNull(replay)
-    assertEquals("ZmFrZV9hYWM=", replay!!.voiceAudioBase64)
-    assertEquals(12, replay.voiceDurationSec)
-
-    // Score post body mentions voice commentary duration when provided
-    val voiceBody = com.example.games.buildBrickScorePostBody(
-      game = com.example.games.BrickGameType.BLOCK_DROP,
-      score = 880L,
-      bestScore = 880L,
-      level = 5,
-      mode = com.example.games.BrickGameMode.VS_PLAYER,
-      opponentName = "Angel",
-      opponentScore = 620L,
-      recordedFrames = 24,
-      voiceDurationSec = 12
-    )
-    assertTrue("Expected voice duration mention in: $voiceBody", voiceBody.contains("12s"))
-  }
-
-  @Test
-  fun brickMatchAndInviteMirrorMatch_areValid() {
-    // 1. Seeded rows at Level 3 & Level 300 have no floating gems and no pre-existing 3-in-a-row matches
-    listOf(3, 120, 300).forEach { lvl ->
-      val gem = com.example.games.BrickMatchGame()
-      gem.setStartLevel(lvl)
-      val snap = gem.snapshot()
-      assertEquals(lvl, snap.level)
-      // Distinct gem labels (A..E) exist for every non-empty cell
-      for (i in snap.grid.indices) {
-        if (snap.grid[i] != 0) {
-          val lbl = snap.cellLabels[i]
-          assertNotNull("Missing gem label at index $i (Lv $lvl)", lbl)
-          assertTrue("Unexpected gem label '$lbl'", lbl in setOf("A", "B", "C", "D", "E"))
-        }
-      }
-      // Check board rows 4..19 (skip top spawning stack at cols=4, rows=0..2)
-      val dirs = listOf(1 to 0, 0 to 1, 1 to 1, 1 to -1)
-      for (x in 0 until snap.cols) {
-        var seenEmptyBelow = false
-        for (y in snap.rows - 1 downTo 4) {
-          val cell = snap.cellAt(x, y)
-          if (cell == 0) {
-            seenEmptyBelow = true
-          } else {
-            assertFalse("Floating gem at ($x,$y) Lv $lvl", seenEmptyBelow)
-            for ((dx, dy) in dirs) {
-              var run = 1
-              var nx = x + dx
-              var ny = y + dy
-              while (nx in 0 until snap.cols && ny in 4 until snap.rows && snap.cellAt(nx, ny) == cell) {
-                run++
-                nx += dx
-                ny += dy
-              }
-              assertTrue("Pre-existing $run-in-a-row at ($x,$y) dir ($dx,$dy) Lv $lvl", run < 3)
-            }
-          }
-        }
-      }
-    }
-
-    // 2. Smart tap moves left, moves right, cycles stack, and hard-drops near bottom
-    val tapGame = com.example.games.BrickMatchGame()
-    tapGame.setStartLevel(1)
-    assertEquals(com.example.games.BrickSoundEffect.MOVE, tapGame.onGridTap(1, 5)) // left of col 4 -> col 3
-    assertEquals(com.example.games.BrickSoundEffect.MOVE, tapGame.onGridTap(8, 5)) // right of col 3 -> col 4
-    assertEquals(com.example.games.BrickSoundEffect.ROTATE, tapGame.onGridTap(4, 5)) // same col, mid row -> cycle
-    val dropEffect = tapGame.onGridTap(4, 18) // same col, bottom 4 rows -> hard drop
-    assertNotNull(dropEffect)
-    assertTrue("Expected hard-drop score bonus > 0", tapGame.snapshot().score > 0L)
-
-    // 3. BrickMatchRoom invite-first & live mirror fields work cleanly
-    val gridStr = "1".repeat(200)
-    val room = com.example.games.BrickMatchRoom(
-      id = "match_1",
-      gameType = com.example.games.BrickGameType.BRICK_MATCH.name,
-      status = "WAITING",
-      invitedFriendId = "friend_42",
-      invitedFriendName = "Angel",
-      hostId = "host_1",
-      hostName = "Jayson",
-      hostGrid = gridStr,
-      hostLevel = 3L,
-      guestId = "friend_42",
-      guestName = "Angel",
-      guestGrid = "0".repeat(200),
-      guestLevel = 2L
-    )
-    assertEquals("friend_42", room.invitedFriendId)
-    assertEquals("Angel", room.invitedFriendName)
-    assertEquals(200, room.hostGrid.length)
-    assertEquals(200, room.guestGrid.length)
-    assertEquals(3L, room.hostLevel)
-    assertEquals(2L, room.guestLevel)
-    val declined = room.copy(status = "DECLINED")
-    assertEquals("DECLINED", declined.status)
   }
 
   @Test
@@ -1885,5 +1568,118 @@ class ExampleUnitTest {
     )
     assertEquals(initialForYou.size, refreshedForYou.size)
     assertNotEquals(initialForYou.map { it.id }, refreshedForYou.map { it.id })
+  }
+
+  @Test
+  fun errorCode9FriendlyMapping_hidesRawCodesAndExplainsFixes() {
+    val rawIndexErrorMsg = com.example.data.friendlyAppErrorMessage(
+      IllegalStateException("FAILED_PRECONDITION: The query requires an index."),
+      fallback = "Could not load data."
+    )
+    assertTrue(rawIndexErrorMsg.contains("index", ignoreCase = true))
+    assertFalse(rawIndexErrorMsg.trim() == "9")
+
+    val nestedPreconditionMsg = com.example.data.friendlyAppErrorMessage(
+      RuntimeException("Query failed", IllegalStateException("Error 9: failed_precondition")),
+      fallback = "Could not load data."
+    )
+    assertTrue(nestedPreconditionMsg.contains("index", ignoreCase = true))
+
+    assertEquals(
+      "Could not load data.",
+      com.example.data.friendlyAppErrorMessage(RuntimeException("9"), fallback = "Could not load data.")
+    )
+    assertEquals(
+      "Audio failed.",
+      com.example.data.friendlyAppErrorMessage(RuntimeException("-9"), fallback = "Audio failed.")
+    )
+    assertEquals(
+      "Action failed.",
+      com.example.data.friendlyAppErrorMessage(RuntimeException("Code 9"), fallback = "Action failed.")
+    )
+
+    val playServicesErr = com.example.data.friendlyAuthErrorMessage(
+      RuntimeException("9: SERVICE_INVALID")
+    )
+    assertTrue(playServicesErr.contains("Google Play services", ignoreCase = true))
+    assertTrue(playServicesErr.contains("Error 9", ignoreCase = true))
+
+    val noAccountErr = com.example.data.friendlyAuthErrorMessage(
+      androidx.credentials.exceptions.NoCredentialException("No credential available")
+    )
+    assertTrue(noAccountErr.contains("Google account", ignoreCase = true))
+  }
+
+  @Test
+  fun pyramidConnectedFriendSummaries_resolveNonMutualAndPrivateFriends() {
+    val ownerId = "owner_1"
+    val publicFriend = UserProfile(
+      id = "pub_f1",
+      userId = "pub_f1",
+      username = "marialive",
+      displayName = "Maria Live",
+      avatarKey = "rose_violet",
+      publicAccount = true
+    )
+    val privateNonMutualFriend = UserProfile(
+      id = "priv_f2",
+      userId = "priv_f2",
+      username = "hiddenpoet",
+      displayName = "Hidden Poet",
+      avatarKey = "animal_owl",
+      publicAccount = false
+    )
+
+    // Encode/decode compact summary
+    val encodedPrivate = com.example.data.encodePyramidFriendSummary(privateNonMutualFriend)
+    val decodedPrivate = com.example.data.decodePyramidFriendSummary("priv_f2", encodedPrivate)
+    assertNotNull(decodedPrivate)
+    assertEquals("Hidden Poet", decodedPrivate!!.displayName)
+    assertEquals("hiddenpoet", decodedPrivate.username)
+    assertEquals("animal_owl", decodedPrivate.avatarKey)
+
+    // Owner syncs both public and private friends' summaries
+    val summaryMap = com.example.data.buildConnectedFriendSummariesMap(
+      friendIds = listOf("pub_f1", "priv_f2", ownerId),
+      writersById = mapOf("pub_f1" to publicFriend, "priv_f2" to privateNonMutualFriend),
+      excludeUserId = ownerId
+    )
+    assertEquals(setOf("pub_f1", "priv_f2"), summaryMap.keys)
+
+    // Simulate a visitor who only sees public users in writersById (priv_f2 is private/non-mutual)
+    val stalePublicCopyInSummary = publicFriend.copy(displayName = "Maria Old")
+    val config = com.example.data.ProfilePyramidConfig(
+      ownerId = ownerId,
+      connectedFriendIds = listOf("pub_f1", "priv_f2"),
+      connectedFriendSummaries = mapOf(
+        "pub_f1" to com.example.data.encodePyramidFriendSummary(stalePublicCopyInSummary),
+        "priv_f2" to encodedPrivate
+      )
+    )
+    val visitorWritersById = mapOf("pub_f1" to publicFriend)
+    val resolved = com.example.data.resolvePyramidWritersMap(visitorWritersById, config)
+
+    // Live writersById data wins for public friends; summary resolves private/non-mutual friends
+    assertEquals("Maria Live", resolved["pub_f1"]?.displayName)
+    assertEquals("Hidden Poet", resolved["priv_f2"]?.displayName)
+    assertEquals("hiddenpoet", resolved["priv_f2"]?.username)
+
+    val rows = com.example.data.buildProfilePyramidRows(
+      ownerUserId = ownerId,
+      config = config,
+      writersById = visitorWritersById,
+      fallbackFriendIds = config.connectedFriendIds.toSet()
+    )
+    val renderedIds = rows.flatten().map { it.userId }.toSet()
+    assertEquals(setOf("pub_f1", "priv_f2"), renderedIds)
+    assertEquals(
+      2,
+      com.example.data.countTotalPyramidFriends(
+        ownerUserId = ownerId,
+        config = config,
+        writersById = visitorWritersById,
+        fallbackFriendIds = config.connectedFriendIds.toSet()
+      )
+    )
   }
 }

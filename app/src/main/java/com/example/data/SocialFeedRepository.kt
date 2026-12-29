@@ -679,8 +679,7 @@ class SocialFeedRepository(
         bookTitle: String? = null,
         aiAssisted: Boolean = false,
         visibility: String = "PUBLIC",
-        closeFriendAllowedIds: List<String> = emptyList(),
-        gameMeta: com.example.games.BrickGamePostMeta? = null
+        closeFriendAllowedIds: List<String> = emptyList()
     ): Result<String> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val postId = "post_${UUID.randomUUID().toString().replace("-", "").take(16)}"
@@ -734,27 +733,6 @@ class SocialFeedRepository(
             )
             if (normalizedVisibility == "FOLLOWERS" && closeFriendAllowedIds.isNotEmpty()) {
                 payloadMap["closeFriendAllowedIds"] = closeFriendAllowedIds.distinct().take(100)
-            }
-            if (gameMeta != null) {
-                payloadMap["gameType"] = gameMeta.gameType.name
-                payloadMap["gameScore"] = gameMeta.score.coerceAtLeast(0L)
-                payloadMap["gameBestScore"] = gameMeta.bestScore.coerceAtLeast(0L)
-                payloadMap["gameLevel"] = gameMeta.level.coerceIn(0, com.example.games.MAX_BRICK_LEVEL)
-                payloadMap["gameMode"] = gameMeta.mode.name
-                if (!gameMeta.opponentName.isNullOrBlank()) {
-                    payloadMap["gameOpponentName"] = gameMeta.opponentName.take(80)
-                }
-                if (gameMeta.opponentScore != null) {
-                    payloadMap["gameOpponentScore"] = gameMeta.opponentScore.coerceAtLeast(0L)
-                }
-                payloadMap["gameRecordedFrames"] = gameMeta.recordedFrames.coerceIn(0, 1000)
-                if (gameMeta.previewGrid.isNotBlank()) {
-                    payloadMap["gamePreviewGrid"] = gameMeta.previewGrid.take(256)
-                }
-                if (!gameMeta.voiceAudioBase64.isNullOrBlank() && gameMeta.voiceAudioBase64.length <= 255_000) {
-                    payloadMap["gameVoiceAudio"] = gameMeta.voiceAudioBase64
-                    payloadMap["gameVoiceSec"] = gameMeta.voiceDurationSec.coerceIn(1L, 60L)
-                }
             }
             val payload = payloadMap.filterValues { it != null } as Map<String, Any>
 

@@ -603,7 +603,6 @@ fun PostCard(
     onWatchReelClick: (() -> Unit)? = null,
     onTranslateClick: (() -> Unit)? = null,
     onSaveToCollectionClick: (() -> Unit)? = null,
-    onPlayBrickGame: ((com.example.games.BrickGameType) -> Unit)? = null,
     onOpenQuizRoom: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -1093,18 +1092,6 @@ fun PostCard(
                         Text("Read full piece")
                     }
                 }
-            }
-
-            val brickGame = remember(post.id, post.gameType, post.category, post.title, post.body) {
-                com.example.ui.screens.resolvePostBrickGame(post)
-            }
-            if (brickGame != null && onPlayBrickGame != null) {
-                Spacer(modifier = Modifier.height(12.dp))
-                com.example.ui.screens.BrickFeedResultCard(
-                    post = post,
-                    gameType = brickGame,
-                    onPlayGame = onPlayBrickGame
-                )
             }
 
             val parsedQuizLink = remember(post.id, post.title, post.body) {

@@ -748,10 +748,10 @@ class VoiceNotePlayer {
                         AngelrynAudioCoordinator.releaseMediaFocus(appContext, focusToken)
                         onCompletion()
                     }
-                    setOnErrorListener { _, what, extra ->
+                    setOnErrorListener { _, _, _ ->
                         currentPlayingId = null
                         AngelrynAudioCoordinator.releaseMediaFocus(appContext, focusToken)
-                        onError("Audio playback error ($what/$extra).")
+                        onError("Could not play this voice note. Try again.")
                         true
                     }
                     prepare()
@@ -763,7 +763,7 @@ class VoiceNotePlayer {
             true
         }.getOrElse { err ->
             AngelrynAudioCoordinator.releaseMediaFocus(appContext, focusToken)
-            onError(err.localizedMessage ?: "Audio playback failed.")
+            onError(com.example.data.friendlyAppErrorMessage(err, "Audio playback failed."))
             false
         }
     }
@@ -810,10 +810,10 @@ class VoiceNotePlayer {
                     AngelrynAudioCoordinator.releaseMediaFocus(appContext, focusToken)
                     onCompletion()
                 }
-                setOnErrorListener { _, what, extra ->
+                setOnErrorListener { _, _, _ ->
                     currentPlayingId = null
                     AngelrynAudioCoordinator.releaseMediaFocus(appContext, focusToken)
-                    onError("Audio playback error ($what/$extra).")
+                    onError("Could not play this voice note. Try again.")
                     true
                 }
                 prepare()
@@ -824,7 +824,7 @@ class VoiceNotePlayer {
             true
         }.getOrElse { err ->
             AngelrynAudioCoordinator.releaseMediaFocus(appContext, focusToken)
-            onError(err.localizedMessage ?: "Audio playback failed.")
+            onError(com.example.data.friendlyAppErrorMessage(err, "Audio playback failed."))
             false
         }
     }

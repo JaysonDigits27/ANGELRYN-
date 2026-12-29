@@ -28,12 +28,14 @@ import com.example.data.PyramidQuizRoom
 import com.example.data.QuizAnimal
 import com.example.data.QuizGenerationFormat
 import com.example.data.QuizSourceType
+import com.example.data.buildConnectedFriendSummariesMap
 import com.example.data.buildConnectedPyramidOwnerIds
 import com.example.data.buildQuizFeedSummaryPost
 import com.example.data.buildQuizGroupScoreShareMessage
 import com.example.data.buildQuizInviteFeedPost
 import com.example.data.extractQuizRoomIdFromInput
 import com.example.data.formatQuizShareMessage
+import com.example.data.friendlyAppErrorMessage
 import com.example.data.ShadowCyberRepository
 import com.example.data.StaffAndRecoveryRepository
 import com.example.data.WilmaSearchAssistantRepository
@@ -104,9 +106,6 @@ import com.example.data.PyramidRepository
 import com.example.data.PyramidRoom
 import com.example.data.PyramidSeat
 import com.example.data.ReactionType
-import com.example.games.BrickGameRepository
-import com.example.games.BrickGameType
-import com.example.games.BrickMatchRoom
 import com.example.data.isGroup
 import com.example.data.mentionsAngelAi
 import com.example.data.ReadingProgress
@@ -211,7 +210,6 @@ class AngelrynViewModel(
     private val plusRepo: SocialPlusRepository,
     private val angelAiRepo: AngelAiChatRepository,
     private val pyramidRepo: PyramidRepository? = null,
-    private val brickGameRepo: BrickGameRepository? = null,
     private val profilePyramidRepo: ProfilePyramidRepository? = null,
     private val shadowCyberRepo: ShadowCyberRepository? = null,
     private val merlitaImpostorRepo: MerlitaImpostorRepository? = null,
@@ -315,7 +313,7 @@ class AngelrynViewModel(
                 var errMsg: String? = null
                 Firebase.auth.currentUser?.let { fbUser ->
                     socialRepo.ensureUserProfile(fbUser).onFailure { err ->
-                        errMsg = err.localizedMessage ?: "Profile sync issue"
+                        errMsg = friendlyAppErrorMessage(err, "Profile sync issue. Please retry.")
                     }
                 }
                 litRepo.bootstrapOfficialChallengesIfEmpty()
@@ -336,7 +334,7 @@ class AngelrynViewModel(
                 if (firestoreError == null && error is CancellationException) throw error
                 val root = firestoreError ?: error
                 Log.w(TAG, "Error observing $label", root)
-                emit(UiState.Error(root.message ?: "Failed to load $label"))
+                emit(UiState.Error(friendlyAppErrorMessage(root, "Failed to load $label")))
             }
             .stateIn(
                 scope = viewModelScope,
@@ -356,7 +354,7 @@ class AngelrynViewModel(
                         if (firestoreError == null && error is CancellationException) throw error
                         val root = firestoreError ?: error
                         Log.w(TAG, "Error observing $label", root)
-                        emit(UiState.Error(root.message ?: "Failed to load $label"))
+                        emit(UiState.Error(friendlyAppErrorMessage(root, "Failed to load $label")))
                     }
             }
             .stateIn(
@@ -639,10 +637,6 @@ class AngelrynViewModel(
             else pyramidRepo.observeJoinRequests(roomId)
         }.toSafeState(emptyList(), "pyramidJoinRequests")
 
-    val brickMatchesState: StateFlow<List<BrickMatchRoom>> =
-        (brickGameRepo?.observeMatches() ?: flowOf(emptyList()))
-            .toSafeState(emptyList(), "brickMatches")
-
     val unreadNotificationCount: StateFlow<Int> =
         notificationsState.map { state ->
             when (state) {
@@ -693,7 +687,7 @@ class AngelrynViewModel(
                 .onEach { _friendsSyncError.value = null }
                 .catch { e ->
                     if (e is CancellationException) throw e
-                    _friendsSyncError.value = e.localizedMessage ?: "Could not sync friends list."
+                    _friendsSyncError.value = friendlyAppErrorMessage(e, "Could not sync friends list.")
                     emit(emptyList())
                 }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
@@ -703,7 +697,7 @@ class AngelrynViewModel(
             friendsRepo.observeIncomingFriendRequests()
                 .catch { e ->
                     if (e is CancellationException) throw e
-                    _friendsSyncError.value = e.localizedMessage ?: "Could not sync friend requests."
+                    _friendsSyncError.value = friendlyAppErrorMessage(e, "Could not sync friend requests.")
                     emit(emptyList())
                 }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
@@ -1053,7 +1047,7 @@ class AngelrynViewModel(
                     }
                 } else {
                     publicRes.exceptionOrNull()?.let { err ->
-                        _actionBanner.value = err.localizedMessage ?: "Unable to refresh newsfeed. Check your connection."
+                        _actionBanner.value = friendlyAppErrorMessage(err, "Unable to refresh newsfeed. Check your connection.")
                     }
                 }
                 writersRes.getOrNull()?.takeIf { it.isNotEmpty() }?.let {
@@ -1078,7 +1072,7 @@ class AngelrynViewModel(
                         if (list.isNotEmpty()) _serverWritersOverlay.value = list
                     }
                     .onFailure { err ->
-                        _friendsSyncError.value = err.localizedMessage ?: "Could not refresh writers."
+                        _friendsSyncError.value = friendlyAppErrorMessage(err, "Could not refresh writers.")
                     }
             } finally {
                 kotlinx.coroutines.delay(250L)
@@ -1264,7 +1258,6 @@ class AngelrynViewModel(
         bookTitle: String? = null,
         aiAssisted: Boolean = false,
         visibility: String = "PUBLIC",
-        gameMeta: com.example.games.BrickGamePostMeta? = null,
         onResult: (Result<String>) -> Unit = {}
     ) {
         if (isPublishingPost) {
@@ -1305,8 +1298,7 @@ class AngelrynViewModel(
                     visibility = visibility,
                     closeFriendAllowedIds = if (visibility.uppercase() == "FOLLOWERS") {
                         friendIds.value.toList()
-                    } else emptyList(),
-                    gameMeta = gameMeta
+                    } else emptyList()
                 )
                 res.onSuccess {
                     _actionBanner.value = when (visibility.uppercase()) {
@@ -1447,7 +1439,7 @@ class AngelrynViewModel(
             friendsRepo.sendFriendRequest(me, targetUser).onSuccess {
                 _actionBanner.value = "Friend request sent to ${targetUser.displayName}."
             }.onFailure {
-                _actionBanner.value = it.localizedMessage ?: "Failed to send friend request."
+                _actionBanner.value = friendlyAppErrorMessage(it, "Failed to send friend request.")
             }
         }
     }
@@ -1458,7 +1450,7 @@ class AngelrynViewModel(
             friendsRepo.acceptFriendRequest(request, me).onSuccess {
                 _actionBanner.value = "You and ${request.fromName} are now friends!"
             }.onFailure {
-                _actionBanner.value = it.localizedMessage ?: "Could not accept request."
+                _actionBanner.value = friendlyAppErrorMessage(it, "Could not accept request.")
             }
         }
     }
@@ -1468,7 +1460,7 @@ class AngelrynViewModel(
             friendsRepo.declineFriendRequest(request).onSuccess {
                 _actionBanner.value = "Friend request declined."
             }.onFailure {
-                _actionBanner.value = it.localizedMessage ?: "Could not decline friend request."
+                _actionBanner.value = friendlyAppErrorMessage(it, "Could not decline friend request.")
             }
         }
     }
@@ -1478,7 +1470,7 @@ class AngelrynViewModel(
             friendsRepo.cancelFriendRequest(requestId).onSuccess {
                 _actionBanner.value = "Friend request canceled."
             }.onFailure {
-                _actionBanner.value = it.localizedMessage ?: "Could not cancel friend request."
+                _actionBanner.value = friendlyAppErrorMessage(it, "Could not cancel friend request.")
             }
         }
     }
@@ -1488,7 +1480,7 @@ class AngelrynViewModel(
             friendsRepo.unfriend(targetUser.userId).onSuccess {
                 _actionBanner.value = "Removed ${targetUser.displayName} from friends."
             }.onFailure {
-                _actionBanner.value = it.localizedMessage ?: "Could not remove friend."
+                _actionBanner.value = friendlyAppErrorMessage(it, "Could not remove friend.")
             }
         }
     }
@@ -3752,123 +3744,103 @@ class AngelrynViewModel(
         }
     }
 
-    // --- Classic 30 Brick Games ("Brick Game 9999") ---
-    fun createBrickMatch(
-        gameType: BrickGameType,
-        invitedFriend: UserProfile? = null,
-        onCreated: (String) -> Unit
-    ) {
-        val repo = brickGameRepo ?: return
-        val me = activeUserOrFallback()
-        viewModelScope.launch {
-            repo.createMatch(me, gameType, invitedFriend)
-                .onSuccess { matchId ->
-                    _actionBanner.value = if (invitedFriend != null) {
-                        "1v1 ${gameType.shortTitle} invite sent to ${invitedFriend.displayName}! Waiting for response."
-                    } else {
-                        "1v1 ${gameType.shortTitle} room ready! Waiting for opponent."
-                    }
-                    onCreated(matchId)
-                }
-                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not create 1v1 match." }
-        }
-    }
-
-    fun joinBrickMatch(match: BrickMatchRoom) {
-        val repo = brickGameRepo ?: return
-        val me = activeUserOrFallback()
-        viewModelScope.launch {
-            repo.joinMatch(match.id, me)
-                .onSuccess { _actionBanner.value = "Accepted 1v1 ${BrickGameType.fromRaw(match.gameType).shortTitle}! Let's play!" }
-                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not join match." }
-        }
-    }
-
-    fun declineBrickMatch(match: BrickMatchRoom) {
-        val repo = brickGameRepo ?: return
-        val me = activeUserOrFallback()
-        viewModelScope.launch {
-            repo.declineMatch(match.id, me)
-                .onSuccess { _actionBanner.value = "Declined 1v1 invite from ${match.hostName}." }
-                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not decline invite." }
-        }
-    }
-
-    fun cancelBrickMatch(matchId: String) {
-        val repo = brickGameRepo ?: return
-        viewModelScope.launch {
-            repo.cancelMatch(matchId)
-                .onSuccess { _actionBanner.value = "1v1 invite cancelled." }
-        }
-    }
-
-    fun updateBrickMatchScore(
-        match: BrickMatchRoom,
-        score: Long,
-        alive: Boolean,
-        grid: String = "",
-        level: Int = 1
-    ) {
-        val repo = brickGameRepo ?: return
-        val isHost = match.hostId == currentUserId
-        viewModelScope.launch {
-            repo.updateScore(match, isHost, score, alive, grid, level)
-        }
-    }
-
-    fun inviteFriendToBrickMatch(friend: UserProfile, matchId: String, game: BrickGameType) {
-        val repo = brickGameRepo ?: return
-        val me = activeUserOrFallback()
-        viewModelScope.launch {
-            repo.inviteFriendToMatch(me, friend.userId, matchId, game)
-                .onSuccess { _actionBanner.value = "Challenge sent to ${friend.displayName}!" }
-                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not send challenge." }
-        }
-    }
-
-    fun publishBrickMatchVoiceClip(match: BrickMatchRoom, audioBase64: String, durationSec: Long) {
-        val repo = brickGameRepo ?: return
-        val isHost = match.hostId == currentUserId
-        viewModelScope.launch {
-            repo.publishVoiceClip(match, isHost, audioBase64, durationSec)
-                .onSuccess { _actionBanner.value = "Voice sent (${durationSec}s)!" }
-                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not send voice clip." }
-        }
-    }
-
-    fun setBrickMatchMuted(match: BrickMatchRoom, muted: Boolean) {
-        val repo = brickGameRepo ?: return
-        val isHost = match.hostId == currentUserId
-        viewModelScope.launch {
-            repo.setMuted(match, isHost, muted)
-        }
-    }
-
-    fun postBrickGameScore(
-        title: String,
-        body: String,
-        gameMeta: com.example.games.BrickGamePostMeta? = null,
-        mediaData: String? = null
-    ) {
-        val hasImage = !mediaData.isNullOrBlank()
-        createPost(
-            postType = PostType.THOUGHT,
-            category = "Brick Games",
-            title = title,
-            body = body,
-            mediaType = if (hasImage) "IMAGE" else "NONE",
-            mediaData = mediaData,
-            hashtags = listOf("#BrickGame9999", "#ANGELRYN", "#Games"),
-            gameMeta = gameMeta
-        )
-    }
-
     // =========================================================================
     // Profile Pyramid Friends Connection (Customizable Pyramid + Group Chat)
     // =========================================================================
     val myProfilePyramidConfig: StateFlow<ProfilePyramidConfig> =
         (profilePyramidRepo?.observeConfig(currentUserId) ?: flowOf(ProfilePyramidConfig(ownerId = currentUserId)))
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), ProfilePyramidConfig(ownerId = currentUserId))
+
+    // Placed after myProfilePyramidConfig, writersState, incomingFriendRequests, and sentFriendRequests
+    // so every StateFlow passed to combine() is guaranteed non-null before launch executes.
+    init {
+        if (profilePyramidRepo != null && currentUserId.isNotBlank()) {
+            viewModelScope.launch {
+                val loadedFriendshipsFlow = friendsRepo.observeFriendships()
+                    .map<List<Friendship>, List<Friendship>?> { it }
+                    .catch { emit(null) }
+                combine(
+                    loadedFriendshipsFlow,
+                    myProfilePyramidConfig,
+                    writersState,
+                    incomingFriendRequests,
+                    sentFriendRequests
+                ) { rawFriendships, cfg, writersUi, incomingReqs, sentReqs ->
+                    if (rawFriendships == null || writersUi !is UiState.Success) return@combine null
+                    val liveWriters = writersUi.data.associateBy { it.userId }
+                    val augmentedWriters = LinkedHashMap<String, UserProfile>(liveWriters)
+                    incomingReqs.forEach { r ->
+                        if (r.fromUserId.isNotBlank() && r.fromUserId !in augmentedWriters) {
+                            augmentedWriters[r.fromUserId] = UserProfile(
+                                id = r.fromUserId,
+                                userId = r.fromUserId,
+                                username = r.fromUsername.ifBlank { "writer" },
+                                displayName = r.fromName.ifBlank { "Writer" },
+                                avatarKey = r.fromAvatarKey.ifBlank { "quill_navy" }
+                            )
+                        }
+                    }
+                    sentReqs.forEach { r ->
+                        if (r.toUserId.isNotBlank() && r.toUserId !in augmentedWriters) {
+                            augmentedWriters[r.toUserId] = UserProfile(
+                                id = r.toUserId,
+                                userId = r.toUserId,
+                                username = r.toUsername.ifBlank { "writer" },
+                                displayName = r.toName.ifBlank { "Writer" },
+                                avatarKey = r.toAvatarKey.ifBlank { "quill_navy" }
+                            )
+                        }
+                    }
+                    rawFriendships.forEach { fr ->
+                        val peerId = fr.userIds.firstOrNull { it != currentUserId }?.trim().orEmpty()
+                        if (peerId.isNotBlank() && peerId !in augmentedWriters) {
+                            val peerName = fr.userNames[peerId]?.trim().orEmpty().ifBlank { "ANGELRYN Friend" }
+                            augmentedWriters[peerId] = UserProfile(
+                                id = peerId,
+                                userId = peerId,
+                                username = peerName.lowercase().replace(Regex("[^a-z0-9_]"), "").ifBlank { "friend" },
+                                displayName = peerName,
+                                avatarKey = "quill_navy"
+                            )
+                        }
+                    }
+                    val actualIds = rawFriendships
+                        .mapNotNull { fr -> fr.userIds.firstOrNull { it != currentUserId }?.trim() }
+                        .filter { it.isNotBlank() && it != currentUserId }
+                        .distinct()
+                        .sorted()
+                        .take(300)
+                    val targetSummaries = buildConnectedFriendSummariesMap(
+                        friendIds = actualIds,
+                        writersById = augmentedWriters,
+                        existingSummaries = cfg.connectedFriendSummaries,
+                        excludeUserId = currentUserId,
+                        maxCount = 200
+                    )
+                    if (cfg.ownerId == currentUserId &&
+                        cfg.connectedFriendIds == actualIds &&
+                        cfg.connectedFriendSummaries == targetSummaries
+                    ) {
+                        null
+                    } else {
+                        Triple(actualIds, augmentedWriters, cfg)
+                    }
+                }
+                    .distinctUntilChanged()
+                    .collect { syncPayload ->
+                        if (syncPayload != null) {
+                            val (actualIds, augmentedWriters, cfg) = syncPayload
+                            profilePyramidRepo.syncConnectedFriends(
+                                uid = currentUserId,
+                                friendIds = actualIds,
+                                writersById = augmentedWriters,
+                                currentConfig = cfg
+                            )
+                        }
+                    }
+            }
+        }
+    }
 
     val myProfilePyramidMessages: StateFlow<List<ProfilePyramidMessage>> =
         combine(myProfilePyramidConfig, friendIds) { cfg, friends ->
@@ -3903,10 +3875,11 @@ class AngelrynViewModel(
             if (targetOwner.isBlank()) {
                 emptyList()
             } else {
-                val extraFriends = if (targetOwner in myFriends && currentUserId.isNotBlank()) {
-                    listOf(currentUserId)
-                } else {
-                    emptyList()
+                val extraFriends = buildList {
+                    addAll(cfg.connectedFriendIds)
+                    if (targetOwner in myFriends && currentUserId.isNotBlank()) {
+                        add(currentUserId)
+                    }
                 }
                 buildConnectedPyramidOwnerIds(
                     primaryOwnerId = targetOwner,
@@ -3942,9 +3915,28 @@ class AngelrynViewModel(
     ) {
         val repo = profilePyramidRepo ?: return
         viewModelScope.launch {
-            repo.saveConfig(title, motto, ownerNote, layout, theme, pinnedFriendIds, chatEnabled)
+            val writersMap = (writersState.value as? UiState.Success)?.data?.associateBy { it.userId }.orEmpty()
+            val syncedIds = friendIds.value.filter { it.isNotBlank() && it != currentUserId }.sorted()
+            val syncedSummaries = buildConnectedFriendSummariesMap(
+                friendIds = syncedIds,
+                writersById = writersMap,
+                existingSummaries = myProfilePyramidConfig.value.connectedFriendSummaries,
+                excludeUserId = currentUserId,
+                maxCount = 200
+            )
+            repo.saveConfig(
+                title = title,
+                motto = motto,
+                ownerNote = ownerNote,
+                layout = layout,
+                theme = theme,
+                pinnedFriendIds = pinnedFriendIds,
+                chatEnabled = chatEnabled,
+                connectedFriendIds = syncedIds,
+                connectedFriendSummaries = syncedSummaries
+            )
                 .onSuccess { _actionBanner.value = "Pyramid Connection saved!" }
-                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not save Pyramid settings." }
+                .onFailure { _actionBanner.value = friendlyAppErrorMessage(it, "Could not save Pyramid settings.") }
         }
     }
 
@@ -3956,7 +3948,7 @@ class AngelrynViewModel(
         )
         viewModelScope.launch {
             repo.sendMessage(ownerId, me, text, replyToName)
-                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not send message." }
+                .onFailure { _actionBanner.value = friendlyAppErrorMessage(it, "Could not send message.") }
         }
     }
 
@@ -3972,7 +3964,7 @@ class AngelrynViewModel(
         val repo = profilePyramidRepo ?: return
         viewModelScope.launch {
             repo.deleteMessage(ownerId, message)
-                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not delete message." }
+                .onFailure { _actionBanner.value = friendlyAppErrorMessage(it, "Could not delete message.") }
         }
     }
 
@@ -3980,7 +3972,7 @@ class AngelrynViewModel(
         val repo = profilePyramidRepo ?: return
         viewModelScope.launch {
             repo.deleteMessage(ownerId, messageId)
-                .onFailure { _actionBanner.value = it.localizedMessage ?: "Could not delete message." }
+                .onFailure { _actionBanner.value = friendlyAppErrorMessage(it, "Could not delete message.") }
         }
     }
 

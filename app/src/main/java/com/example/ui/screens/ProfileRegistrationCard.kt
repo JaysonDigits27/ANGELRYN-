@@ -134,7 +134,7 @@ fun ProfileRegistrationContent(
         val res = onCheckUsernameAvailable(clean)
         usernameStatus = res.fold(
             onSuccess = { avail -> if (avail) "available" else "Username @$clean is already taken." },
-            onFailure = { err -> err.localizedMessage ?: "Unable to verify username right now." }
+            onFailure = { err -> com.example.data.friendlyAppErrorMessage(err, "Unable to verify username right now.") }
         )
     }
 

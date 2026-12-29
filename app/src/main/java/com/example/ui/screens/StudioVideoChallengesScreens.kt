@@ -368,8 +368,16 @@ fun VideoHubScreen(
                         speakingPostId = null
                     }
                     speakingPostId = pending.first
-                    engine?.speak(pending.second, TextToSpeech.QUEUE_FLUSH, null, pending.first)
+                    val res = engine?.speak(pending.second, TextToSpeech.QUEUE_FLUSH, null, pending.first)
+                    if (res != TextToSpeech.SUCCESS) {
+                        com.example.util.AngelrynAudioCoordinator.releaseMediaFocus(context, reelsTtsFocusToken)
+                        speakingPostId = null
+                    }
                 }
+            } else {
+                pendingSpeakRequest = null
+                com.example.util.AngelrynAudioCoordinator.releaseMediaFocus(context, reelsTtsFocusToken)
+                speakingPostId = null
             }
         }
         tts = engine
@@ -887,7 +895,11 @@ fun VideoHubScreen(
                                                 speakingPostId = null
                                             }
                                             speakingPostId = post.id
-                                            tts?.speak(speakText, TextToSpeech.QUEUE_FLUSH, null, post.id)
+                                            val res = tts?.speak(speakText, TextToSpeech.QUEUE_FLUSH, null, post.id)
+                                            if (res != TextToSpeech.SUCCESS) {
+                                                com.example.util.AngelrynAudioCoordinator.releaseMediaFocus(context, reelsTtsFocusToken)
+                                                speakingPostId = null
+                                            }
                                         } else {
                                             pendingSpeakRequest = post.id to speakText
                                             speakingPostId = post.id
@@ -905,8 +917,16 @@ fun VideoHubScreen(
                                                                 speakingPostId = null
                                                             }
                                                             speakingPostId = pending.first
-                                                            engine?.speak(pending.second, TextToSpeech.QUEUE_FLUSH, null, pending.first)
+                                                            val res = engine?.speak(pending.second, TextToSpeech.QUEUE_FLUSH, null, pending.first)
+                                                            if (res != TextToSpeech.SUCCESS) {
+                                                                com.example.util.AngelrynAudioCoordinator.releaseMediaFocus(context, reelsTtsFocusToken)
+                                                                speakingPostId = null
+                                                            }
                                                         }
+                                                    } else {
+                                                        pendingSpeakRequest = null
+                                                        com.example.util.AngelrynAudioCoordinator.releaseMediaFocus(context, reelsTtsFocusToken)
+                                                        speakingPostId = null
                                                     }
                                                 }
                                                 tts = engine

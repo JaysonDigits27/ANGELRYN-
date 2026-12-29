@@ -2553,3 +2553,60 @@ test("Pyramid 2D Kahoot Quiz Rooms: invite/link isolation, question_sets, player
   );
 });
 
+test("Profile Pyramid Connection: owner syncs connectedFriendIds + summaries, any signed-in stalker can view, non-owner cannot tamper", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const now = pastDate(2000);
+
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validProfilePayload(ALICE_UID)));
+
+  // Single-field public username query succeeds without composite index (no Error Code 9)
+  await assertSucceeds(
+    bobDb.collection("users").where("publicAccount", "==", true).get()
+  );
+
+  // Owner Alice syncs her Pyramid Connection including non-mutual friend summaries
+  await assertSucceeds(
+    aliceDb.collection("profile_pyramids").doc(ALICE_UID).set({
+      ownerId: ALICE_UID,
+      title: "Alice Circle",
+      motto: "Open to all friends",
+      ownerNote: "Chat",
+      layout: "UNLIMITED",
+      theme: "ROYAL_NAVY",
+      pinnedFriendIds: [BOB_UID],
+      connectedFriendIds: [BOB_UID, "dan_private_1"],
+      connectedFriendSummaries: {
+        [BOB_UID]: "Bob Santos|bob_ink|quill_navy",
+        dan_private_1: "Dan Cruz|dan_cruz|quill_navy",
+      },
+      chatEnabled: true,
+      updatedAt: now,
+    })
+  );
+
+  // Stalker Charlie (who is not friends with Dan) can read Alice's Pyramid config & friend roster
+  const snap = await assertSucceeds(charlieDb.collection("profile_pyramids").doc(ALICE_UID).get());
+  const data = snap.data();
+  if (!data || !Array.isArray(data.connectedFriendIds) || !data.connectedFriendIds.includes("dan_private_1")) {
+    throw new Error("Expected connectedFriendIds to include dan_private_1");
+  }
+
+  // Non-owner Charlie cannot overwrite Alice's Pyramid config
+  await assertFails(
+    charlieDb.collection("profile_pyramids").doc(ALICE_UID).update({
+      connectedFriendIds: [CHARLIE_UID],
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Oversized connectedFriendIds (> 300) is rejected
+  const oversized = Array.from({ length: 301 }, (_, i) => `user_${i}`);
+  await assertFails(
+    aliceDb.collection("profile_pyramids").doc(ALICE_UID).update({
+      connectedFriendIds: oversized,
+      updatedAt: pastDate(1000),
+    })
+  );
+});

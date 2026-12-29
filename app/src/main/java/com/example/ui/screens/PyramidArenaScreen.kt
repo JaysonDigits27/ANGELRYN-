@@ -122,8 +122,8 @@ import com.example.data.formatMmSs
 import com.example.data.pyramidTierLabel
 import com.example.data.rankPyramidSeats
 import com.example.data.formatPyramidDurationLabel
-import com.example.games.BrickSoundEffect
-import com.example.games.BrickSoundEngine
+import com.example.audio.UiSoundEffect
+import com.example.audio.UiSoundEngine
 import com.example.ui.components.WriterAvatar
 import com.example.ui.theme.DeepNavy
 import com.example.ui.theme.EmeraldSuccess
@@ -548,7 +548,7 @@ fun ActivePyramidStageView(
         if (messages.size > lastMsgCount && lastMsgCount > 0L) {
             val newest = messages.lastOrNull()
             if (newest?.messageType == "CHEER" || newest?.messageType == "VOICE") {
-                BrickSoundEngine.play(BrickSoundEffect.UI_CHIME)
+                UiSoundEngine.play(UiSoundEffect.UI_CHIME)
             }
             if (chatDraft.isEmpty()) {
                 val targetIndex = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
@@ -559,7 +559,7 @@ fun ActivePyramidStageView(
     }
     LaunchedEffect(pendingRequests.size) {
         if (isHost && pendingRequests.size > lastPendingCount && lastPendingCount >= 0L && pendingRequests.isNotEmpty()) {
-            BrickSoundEngine.play(BrickSoundEffect.UI_CHIME)
+            UiSoundEngine.play(UiSoundEffect.UI_CHIME)
         }
         lastPendingCount = pendingRequests.size.toLong()
     }
@@ -1473,7 +1473,7 @@ fun ActivePyramidStageView(
                                     Button(
                                         onClick = {
                                             onInviteFriend(friend)
-                                            BrickSoundEngine.play(BrickSoundEffect.UI_CHIME)
+                                            UiSoundEngine.play(UiSoundEffect.UI_CHIME)
                                             showInviteSheet = false
                                         },
                                         modifier = Modifier.testTag("pyramid_send_invite_${friend.userId}")
@@ -1555,7 +1555,7 @@ fun ActivePyramidStageView(
                                     Button(
                                         onClick = {
                                             onRespondJoinRequest(req, true)
-                                            BrickSoundEngine.play(BrickSoundEffect.UI_CHIME)
+                                            UiSoundEngine.play(UiSoundEffect.UI_CHIME)
                                         },
                                         colors = ButtonDefaults.buttonColors(containerColor = EmeraldSuccess),
                                         modifier = Modifier.testTag("pyramid_approve_req_${req.userId}")

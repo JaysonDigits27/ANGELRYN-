@@ -99,10 +99,12 @@ class ProfilePyramidRepository(
         layout: ProfilePyramidLayout,
         theme: ProfilePyramidTheme,
         pinnedFriendIds: List<String>,
-        chatEnabled: Boolean
+        chatEnabled: Boolean,
+        connectedFriendIds: List<String>? = null,
+        connectedFriendSummaries: Map<String, String>? = null
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
-        val payload = mapOf(
+        val payload = mutableMapOf<String, Any>(
             "ownerId" to uid,
             "title" to title.trim().ifBlank { "Pyramid Connection" }.take(60),
             "motto" to motto.trim().take(160),
@@ -113,8 +115,67 @@ class ProfilePyramidRepository(
             "chatEnabled" to chatEnabled,
             "updatedAt" to FieldValue.serverTimestamp()
         )
+        connectedFriendIds?.let { ids ->
+            payload["connectedFriendIds"] = ids.map { it.trim() }
+                .filter { it.isNotBlank() && it != uid }
+                .distinct()
+                .sorted()
+                .take(300)
+        }
+        connectedFriendSummaries?.let { summaries ->
+            payload["connectedFriendSummaries"] = summaries.entries
+                .filter { it.key.isNotBlank() && it.key != uid && it.value.isNotBlank() }
+                .take(200)
+                .associate { it.key.trim() to it.value.trim().take(160) }
+        }
         return try {
-            pyramidDoc(uid).set(payload).await()
+            pyramidDoc(uid).set(payload, com.google.firebase.firestore.SetOptions.merge()).await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            handleFirestoreError(e, OperationType.WRITE, "profile_pyramids/$uid")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun syncConnectedFriends(
+        uid: String,
+        friendIds: Collection<String>,
+        writersById: Map<String, UserProfile>,
+        currentConfig: ProfilePyramidConfig? = null
+    ): Result<Unit> {
+        val authUid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (uid.isBlank() || uid != authUid) return Result.failure(IllegalArgumentException("Cannot sync another user's pyramid"))
+        val cleanIds = friendIds.asSequence()
+            .map { it.trim() }
+            .filter { it.isNotBlank() && it != uid }
+            .distinct()
+            .sorted()
+            .take(300)
+            .toList()
+        val summaries = buildConnectedFriendSummariesMap(
+            friendIds = cleanIds,
+            writersById = writersById,
+            existingSummaries = currentConfig?.connectedFriendSummaries.orEmpty(),
+            excludeUserId = uid,
+            maxCount = 200
+        )
+        val base = currentConfig ?: ProfilePyramidConfig(ownerId = uid)
+        val payload = mapOf(
+            "ownerId" to uid,
+            "title" to base.title.trim().ifBlank { "Pyramid Connection" }.take(60),
+            "motto" to base.motto.trim().take(160),
+            "ownerNote" to base.ownerNote.trim().ifBlank { "Chat" }.take(40),
+            "layout" to base.layoutEnum().name,
+            "theme" to base.themeEnum().name,
+            "pinnedFriendIds" to base.pinnedFriendIds.distinct().filter { it.isNotBlank() && it != uid }.take(50),
+            "connectedFriendIds" to cleanIds,
+            "connectedFriendSummaries" to summaries,
+            "chatEnabled" to base.chatEnabled,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        return try {
+            pyramidDoc(uid).set(payload, com.google.firebase.firestore.SetOptions.merge()).await()
             Result.success(Unit)
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e

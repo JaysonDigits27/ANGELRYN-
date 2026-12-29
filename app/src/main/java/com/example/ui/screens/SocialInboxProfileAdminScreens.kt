@@ -1107,6 +1107,7 @@ fun ProfileScreen(
                 messages = pyramidMessages,
                 writersById = writersById,
                 fallbackFriendIds = friendIds,
+                viewerFriendIds = friendIds,
                 onOpenFriendProfile = onOpenFriendProfile,
                 onMessageFriend = onMessageFriend,
                 onUnfriend = onUnfriendFromPyramid,
@@ -2298,6 +2299,7 @@ fun WriterPortfolioDialog(
     friendIds: Set<String> = emptySet(),
     onOpenFriendProfile: (String) -> Unit = {},
     onMessageFriend: (UserProfile) -> Unit = {},
+    onSendFriendRequest: (UserProfile) -> Unit = {},
     onBlockFromPyramid: (UserProfile) -> Unit = {},
     onSendPyramidMessage: (text: String, replyToName: String) -> Unit = { _, _ -> },
     onMarkPyramidMessagesSeen: (messages: List<com.example.data.ProfilePyramidMessage>) -> Unit = {},
@@ -2673,8 +2675,16 @@ fun WriterPortfolioDialog(
                         }
                     }
 
-                    // Visited User's Pyramid Friends Connection (Stalk Friends + Public Pyramid Chat)
+                    // Visited User's Pyramid Friends Connection (Stalk ALL Friends including non-mutual + Public Pyramid Chat)
                     item {
+                        val ownerFriendSet = remember(writer.userId, pyramidConfig, friendIds, currentUserId) {
+                            (pyramidConfig.connectedFriendIds +
+                                pyramidConfig.pinnedFriendIds +
+                                if (writer.userId in friendIds && currentUserId.isNotBlank()) listOf(currentUserId) else emptyList())
+                                .map { it.trim() }
+                                .filter { it.isNotBlank() && it != writer.userId }
+                                .toSet()
+                        }
                         ProfilePyramidConnectionCard(
                             ownerProfile = writer,
                             currentUserId = currentUserId,
@@ -2682,9 +2692,11 @@ fun WriterPortfolioDialog(
                             config = pyramidConfig,
                             messages = pyramidMessages,
                             writersById = writersById,
-                            fallbackFriendIds = if (writer.userId in friendIds && currentUserId.isNotBlank()) setOf(currentUserId) else emptySet(),
+                            fallbackFriendIds = ownerFriendSet,
+                            viewerFriendIds = friendIds,
                             onOpenFriendProfile = onOpenFriendProfile,
                             onMessageFriend = onMessageFriend,
+                            onSendFriendRequest = onSendFriendRequest,
                             onBlockUser = onBlockFromPyramid,
                             onSendMessage = onSendPyramidMessage,
                             onMarkMessagesSeen = onMarkPyramidMessagesSeen,

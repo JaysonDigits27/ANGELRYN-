@@ -1340,56 +1340,50 @@ service cloud.firestore {
                        ]) &&
                        isValidConversation(incoming());
 
-      // Founder featuring/unfeaturing a group
-      allow update: if isAdmin() && isValidId(conversationId) &&
-                       existing().get('conversationType', 'DIRECT') == 'GROUP' &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['featuredGroup', 'updatedAt']) &&
-                       isValidConversation(incoming());
-
-      // Participant message / pin / archive / mute / typing / unread / group avatar updates
+      // Founder featuring, participant updates, and group membership/staff updates
       allow update: if isSignedIn() && isValidId(conversationId) &&
-                       request.auth.uid in existing().participantIds &&
-                       incoming().createdAt == existing().createdAt &&
-                       incoming().get('conversationType', 'DIRECT') == existing().get('conversationType', 'DIRECT') &&
-                       incoming().participantIds == existing().participantIds &&
-                       incoming().get('featuredGroup', false) == existing().get('featuredGroup', false) &&
-                       (
-                         incoming().diff(existing()).affectedKeys().hasOnly([
-                           'lastMessageText', 'lastSenderId', 'blockedBy', 'unreadBy',
-                           'typingBy', 'pinnedBy', 'archivedBy', 'mutedBy', 'pinnedMessageId',
-                           'memberNicknames', 'updatedAt'
-                         ]) ||
-                         (existing().get('conversationType', 'DIRECT') == 'GROUP' &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['groupAvatarData', 'updatedAt']))
-                       ) &&
-                       isValidConversation(incoming());
-
-      // Group membership changes (leave / join by inviteCode) and staff management
-      allow update: if isSignedIn() && isValidId(conversationId) &&
-                       existing().get('conversationType', 'DIRECT') == 'GROUP' &&
-                       incoming().get('conversationType', 'DIRECT') == 'GROUP' &&
-                       incoming().createdAt == existing().createdAt &&
-                       incoming().get('featuredGroup', false) == existing().get('featuredGroup', false) && (
+                       isValidConversation(incoming()) && (
+                         (isAdmin() &&
+                          existing().get('conversationType', 'DIRECT') == 'GROUP' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['featuredGroup', 'updatedAt'])) ||
                          (request.auth.uid in existing().participantIds &&
-                          !(request.auth.uid in incoming().participantIds) &&
-                          existing().participantIds.hasAll(incoming().participantIds) &&
-                          incoming().participantIds.size() == existing().participantIds.size() - 1 &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['participantIds', 'participantNames', 'moderatorIds', 'adminIds', 'updatedAt'])) ||
-                         (existing().get('inviteCode', '') != '' &&
-                          !(request.auth.uid in existing().participantIds) &&
-                          request.auth.uid in incoming().participantIds &&
-                          incoming().participantIds.hasAll(existing().participantIds) &&
-                          incoming().participantIds.size() == existing().participantIds.size() + 1 &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['participantIds', 'participantNames', 'updatedAt'])) ||
-                         (isGroupStaff(existing()) &&
-                          (isGroupAdmin(existing()) || !incoming().diff(existing()).affectedKeys().hasAny(['adminIds', 'moderatorIds', 'inviteCode'])) &&
-                          incoming().diff(existing()).affectedKeys().hasOnly([
-                            'participantIds', 'participantNames', 'memberNicknames', 'groupName', 'groupDescription',
-                            'groupAnnouncement', 'groupAvatarData', 'inviteCode', 'adminIds',
-                            'moderatorIds', 'pinnedMessageId', 'lastMessageText', 'lastSenderId', 'updatedAt'
-                          ]))
-                       ) &&
-                       isValidConversation(incoming());
+                          incoming().createdAt == existing().createdAt &&
+                          incoming().get('conversationType', 'DIRECT') == existing().get('conversationType', 'DIRECT') &&
+                          incoming().participantIds == existing().participantIds &&
+                          incoming().get('featuredGroup', false) == existing().get('featuredGroup', false) &&
+                          (
+                            incoming().diff(existing()).affectedKeys().hasOnly([
+                              'lastMessageText', 'lastSenderId', 'blockedBy', 'unreadBy',
+                              'typingBy', 'pinnedBy', 'archivedBy', 'mutedBy', 'pinnedMessageId',
+                              'memberNicknames', 'updatedAt'
+                            ]) ||
+                            (existing().get('conversationType', 'DIRECT') == 'GROUP' &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['groupAvatarData', 'updatedAt']))
+                          )) ||
+                         (existing().get('conversationType', 'DIRECT') == 'GROUP' &&
+                          incoming().get('conversationType', 'DIRECT') == 'GROUP' &&
+                          incoming().createdAt == existing().createdAt &&
+                          incoming().get('featuredGroup', false) == existing().get('featuredGroup', false) && (
+                            (request.auth.uid in existing().participantIds &&
+                             !(request.auth.uid in incoming().participantIds) &&
+                             existing().participantIds.hasAll(incoming().participantIds) &&
+                             incoming().participantIds.size() == existing().participantIds.size() - 1 &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['participantIds', 'participantNames', 'moderatorIds', 'adminIds', 'updatedAt'])) ||
+                            (existing().get('inviteCode', '') != '' &&
+                             !(request.auth.uid in existing().participantIds) &&
+                             request.auth.uid in incoming().participantIds &&
+                             incoming().participantIds.hasAll(existing().participantIds) &&
+                             incoming().participantIds.size() == existing().participantIds.size() + 1 &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['participantIds', 'participantNames', 'updatedAt'])) ||
+                            (isGroupStaff(existing()) &&
+                             (isGroupAdmin(existing()) || !incoming().diff(existing()).affectedKeys().hasAny(['adminIds', 'moderatorIds', 'inviteCode'])) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'participantIds', 'participantNames', 'memberNicknames', 'groupName', 'groupDescription',
+                               'groupAnnouncement', 'groupAvatarData', 'inviteCode', 'adminIds',
+                               'moderatorIds', 'pinnedMessageId', 'lastMessageText', 'lastSenderId', 'updatedAt'
+                             ]))
+                          ))
+                       );
       allow delete: if isAdmin() || (
         isSignedIn() &&
         existing().get('conversationType', 'DIRECT') == 'GROUP' && (
@@ -2592,6 +2586,11 @@ service cloud.firestore {
              data.layout in ['UNLIMITED', 'COMPACT_123', 'ROYAL_1234', 'CLASSIC_12345'] &&
              data.theme in ['ROYAL_NAVY', 'LAVENDER_DREAM', 'GOLDEN_CROWN', 'CYBER_NEON'] &&
              isValidStringList(data.pinnedFriendIds, 50) &&
+             (!('connectedFriendIds' in data) || isValidStringList(data.connectedFriendIds, 300)) &&
+             (!('connectedFriendSummaries' in data) || (
+               data.connectedFriendSummaries is map &&
+               data.connectedFriendSummaries.size() <= 200
+             )) &&
              data.chatEnabled is bool &&
              isValidTimestamp(data.updatedAt);
     }
@@ -2617,7 +2616,8 @@ service cloud.firestore {
                                ]) &&
                                incoming().keys().hasOnly([
                                  'ownerId', 'title', 'motto', 'ownerNote', 'layout', 'theme',
-                                 'pinnedFriendIds', 'chatEnabled', 'updatedAt'
+                                 'pinnedFriendIds', 'connectedFriendIds', 'connectedFriendSummaries',
+                                 'chatEnabled', 'updatedAt'
                                ]) &&
                                isValidProfilePyramidConfig(incoming(), ownerId);
       allow delete: if isOwner(ownerId);
@@ -2938,11 +2938,14 @@ service cloud.firestore {
       }
 
       match /players/{playerId} {
+        function isQuizRoomHost() {
+          return get(/databases/$(database)/documents/pyramid_quiz_rooms/$(roomId)).data.hostId == request.auth.uid;
+        }
         allow get, list: if isSignedIn();
         allow create, update: if isSignedIn() && incoming().roomId == roomId &&
                                  incoming().nickname is string && incoming().nickname.size() <= 24 &&
-                                 (isOwner(playerId) || get(/databases/$(database)/documents/pyramid_quiz_rooms/$(roomId)).data.hostId == request.auth.uid);
-        allow delete: if isSignedIn() && (isOwner(playerId) || isAdmin() || get(/databases/$(database)/documents/pyramid_quiz_rooms/$(roomId)).data.hostId == request.auth.uid);
+                                 (isOwner(playerId) || isQuizRoomHost());
+        allow delete: if isSignedIn() && (isOwner(playerId) || isAdmin() || isQuizRoomHost());
       }
     }
   }

@@ -286,7 +286,7 @@ fun AuthScreen(
             }.onFailure { err ->
                 step = AuthFlowStep.LOGIN_HOME
                 disableLockAfterUnlock = false
-                errorMessage = err.localizedMessage ?: "Failed to check your ANGELRYN account. Please try again."
+                errorMessage = com.example.data.friendlyAppErrorMessage(err, "Failed to check your ANGELRYN account. Please try again.")
             }
         }
     }
@@ -953,7 +953,7 @@ fun AuthScreen(
                                                 }
                                                 .onFailure { err ->
                                                     isBusy = false
-                                                    errorMessage = err.localizedMessage ?: "Could not save security settings."
+                                                    errorMessage = com.example.data.friendlyAppErrorMessage(err, "Could not save security settings.")
                                                 }
                                         }
                                     },
@@ -1017,7 +1017,7 @@ fun AuthScreen(
                                                 onAuthUnlocked(fb.uid)
                                             }.onFailure { err ->
                                                 isBusy = false
-                                                errorMessage = err.localizedMessage ?: "Registration failed. Please try again."
+                                                errorMessage = com.example.data.friendlyAppErrorMessage(err, "Registration failed. Please try again.")
                                             }
                                         }
                                     },
@@ -1060,7 +1060,7 @@ fun AuthScreen(
                                                 }
                                                 .onFailure { err ->
                                                     isBusy = false
-                                                    errorMessage = err.localizedMessage ?: "Could not reset credentials."
+                                                    errorMessage = com.example.data.friendlyAppErrorMessage(err, "Could not reset credentials.")
                                                 }
                                         }
                                     },

@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -383,6 +384,7 @@ fun LimitedStaffDeskScreen(
     onStaffReply: (inquiryId: String, staffName: String, reply: String, escalate: Boolean) -> Unit,
     onBack: () -> Unit
 ) {
+    BackHandler { onBack() }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),

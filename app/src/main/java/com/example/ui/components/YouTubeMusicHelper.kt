@@ -1858,7 +1858,7 @@ fun YouTubeMusicPickerDialog(
                 }
                 .onFailure { err ->
                     results = emptyList()
-                    errorMessage = err.localizedMessage ?: "Search failed. Try again."
+                    errorMessage = com.example.data.friendlyAppErrorMessage(err, "Search failed. Try again.")
                 }
             isLoading = false
         }

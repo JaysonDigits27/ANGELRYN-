@@ -44,11 +44,94 @@ data class ProfilePyramidConfig(
     val layout: String = ProfilePyramidLayout.UNLIMITED.name,
     val theme: String = ProfilePyramidTheme.ROYAL_NAVY.name,
     val pinnedFriendIds: List<String> = emptyList(),
+    val connectedFriendIds: List<String> = emptyList(),
+    val connectedFriendSummaries: Map<String, String> = emptyMap(),
     val chatEnabled: Boolean = true,
     val updatedAt: Timestamp? = null
 ) {
     fun layoutEnum(): ProfilePyramidLayout = ProfilePyramidLayout.fromRaw(layout)
     fun themeEnum(): ProfilePyramidTheme = ProfilePyramidTheme.fromRaw(theme)
+}
+
+fun encodePyramidFriendSummary(profile: UserProfile): String {
+    val name = profile.displayName.replace("|", " ").trim().ifBlank { "Writer" }.take(64)
+    val handle = profile.username.replace("|", "").trim().ifBlank { "writer" }.take(40)
+    val avatar = profile.avatarKey.replace("|", "").trim().ifBlank { "quill_navy" }.take(40)
+    return "$name|$handle|$avatar".take(160)
+}
+
+fun decodePyramidFriendSummary(userId: String, encoded: String): UserProfile? {
+    val cleanId = userId.trim()
+    if (cleanId.isBlank() || encoded.isBlank()) return null
+    val parts = encoded.split("|")
+    val name = parts.getOrNull(0)?.trim().orEmpty().ifBlank { "Writer" }
+    val handle = parts.getOrNull(1)?.trim().orEmpty().ifBlank { "writer" }
+    val avatarKey = parts.getOrNull(2)?.trim().orEmpty().ifBlank { "quill_navy" }
+    return UserProfile(
+        id = cleanId,
+        userId = cleanId,
+        username = handle,
+        displayName = name,
+        avatarKey = avatarKey,
+        publicAccount = false
+    )
+}
+
+fun buildConnectedFriendSummariesMap(
+    friendIds: Collection<String>,
+    writersById: Map<String, UserProfile>,
+    existingSummaries: Map<String, String> = emptyMap(),
+    excludeUserId: String = "",
+    maxCount: Int = 200
+): Map<String, String> {
+    val out = LinkedHashMap<String, String>()
+    friendIds.asSequence()
+        .map { it.trim() }
+        .filter { it.isNotBlank() && it != excludeUserId }
+        .distinct()
+        .sorted()
+        .take(maxCount)
+        .forEach { fid ->
+            val live = writersById[fid]
+            val summary = when {
+                live != null -> encodePyramidFriendSummary(live)
+                !existingSummaries[fid].isNullOrBlank() -> existingSummaries[fid]!!.take(160)
+                else -> "ANGELRYN Friend|writer|quill_navy"
+            }
+            out[fid] = summary
+        }
+    return out
+}
+
+fun resolvePyramidWritersMap(
+    writersById: Map<String, UserProfile>,
+    config: ProfilePyramidConfig
+): Map<String, UserProfile> {
+    if (config.connectedFriendSummaries.isEmpty() && config.connectedFriendIds.isEmpty()) {
+        return writersById
+    }
+    val resolved = LinkedHashMap<String, UserProfile>(writersById.size + config.connectedFriendIds.size)
+    config.connectedFriendSummaries.forEach { (uid, encoded) ->
+        val clean = uid.trim()
+        if (clean.isNotBlank() && clean !in writersById) {
+            decodePyramidFriendSummary(clean, encoded)?.let { resolved[clean] = it }
+        }
+    }
+    config.connectedFriendIds.forEach { uid ->
+        val clean = uid.trim()
+        if (clean.isNotBlank() && clean !in writersById && clean !in resolved) {
+            resolved[clean] = UserProfile(
+                id = clean,
+                userId = clean,
+                username = "writer",
+                displayName = "ANGELRYN Friend",
+                avatarKey = "quill_navy",
+                publicAccount = false
+            )
+        }
+    }
+    resolved.putAll(writersById)
+    return resolved
 }
 
 @Keep
@@ -144,6 +227,7 @@ fun buildProfilePyramidRows(
     val maxCap = minOf(layout.totalSlots, visibleLimit.coerceAtLeast(1))
     val orderedIds = LinkedHashSet<String>()
     val cleanQuery = searchQuery.trim().lowercase()
+    val effectiveWriters = resolvePyramidWritersMap(writersById, config)
 
     fun matchesQuery(u: UserProfile): Boolean {
         if (cleanQuery.isBlank()) return true
@@ -154,7 +238,7 @@ fun buildProfilePyramidRows(
 
     // 1. Pinned custom order first
     config.pinnedFriendIds.forEach { id ->
-        val u = writersById[id]
+        val u = effectiveWriters[id]
         if (id.isNotBlank() && id != ownerUserId && u != null && matchesQuery(u)) {
             orderedIds.add(id)
         }
@@ -162,7 +246,7 @@ fun buildProfilePyramidRows(
     // 2. All remaining friends (online first, then offline) — NO LIMIT!
     fallbackFriendIds
         .filter { it.isNotBlank() && it != ownerUserId && it !in orderedIds }
-        .mapNotNull { writersById[it] }
+        .mapNotNull { effectiveWriters[it] }
         .filter(::matchesQuery)
         .sortedWith(
             compareByDescending<UserProfile> { it.isCurrentlyOnline() }
@@ -172,7 +256,7 @@ fun buildProfilePyramidRows(
             if (orderedIds.size < maxCap) orderedIds.add(u.userId)
         }
 
-    val orderedUsers = orderedIds.mapNotNull { writersById[it] }.take(maxCap)
+    val orderedUsers = orderedIds.mapNotNull { effectiveWriters[it] }.take(maxCap)
     if (orderedUsers.isEmpty()) return emptyList()
 
     val rows = mutableListOf<List<UserProfile>>()
@@ -201,12 +285,13 @@ fun countTotalPyramidFriends(
     writersById: Map<String, UserProfile>,
     fallbackFriendIds: Set<String>
 ): Int {
+    val effectiveWriters = resolvePyramidWritersMap(writersById, config)
     val all = LinkedHashSet<String>()
     config.pinnedFriendIds.forEach { id ->
-        if (id.isNotBlank() && id != ownerUserId && writersById.containsKey(id)) all.add(id)
+        if (id.isNotBlank() && id != ownerUserId && effectiveWriters.containsKey(id)) all.add(id)
     }
     fallbackFriendIds.forEach { id ->
-        if (id.isNotBlank() && id != ownerUserId && writersById.containsKey(id)) all.add(id)
+        if (id.isNotBlank() && id != ownerUserId && effectiveWriters.containsKey(id)) all.add(id)
     }
     return all.size
 }

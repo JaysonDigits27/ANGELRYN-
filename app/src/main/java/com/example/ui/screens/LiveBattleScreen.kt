@@ -635,8 +635,16 @@ private fun ActiveLiveStageView(
                         speakingSide = null
                     }
                     speakingSide = pending.first
-                    engine?.speak(pending.second, TextToSpeech.QUEUE_FLUSH, null, pending.third)
+                    val res = engine?.speak(pending.second, TextToSpeech.QUEUE_FLUSH, null, pending.third)
+                    if (res != TextToSpeech.SUCCESS) {
+                        com.example.util.AngelrynAudioCoordinator.releaseMediaFocus(context, ttsFocusToken)
+                        speakingSide = null
+                    }
                 }
+            } else {
+                pendingSpeakTarget = null
+                com.example.util.AngelrynAudioCoordinator.releaseMediaFocus(context, ttsFocusToken)
+                speakingSide = null
             }
         }
         tts = engine
@@ -903,7 +911,11 @@ private fun ActiveLiveStageView(
                             speakingSide = null
                         }
                         speakingSide = "HOST"
-                        tts?.speak(verse, TextToSpeech.QUEUE_FLUSH, null, "live_host")
+                        val res = tts?.speak(verse, TextToSpeech.QUEUE_FLUSH, null, "live_host")
+                        if (res != TextToSpeech.SUCCESS) {
+                            com.example.util.AngelrynAudioCoordinator.releaseMediaFocus(context, ttsFocusToken)
+                            speakingSide = null
+                        }
                     } else {
                         pendingSpeakTarget = Triple("HOST", verse, "live_host")
                         speakingSide = "HOST"
@@ -921,8 +933,16 @@ private fun ActiveLiveStageView(
                                             speakingSide = null
                                         }
                                         speakingSide = pending.first
-                                        engine?.speak(pending.second, TextToSpeech.QUEUE_FLUSH, null, pending.third)
+                                        val res = engine?.speak(pending.second, TextToSpeech.QUEUE_FLUSH, null, pending.third)
+                                        if (res != TextToSpeech.SUCCESS) {
+                                            com.example.util.AngelrynAudioCoordinator.releaseMediaFocus(context, ttsFocusToken)
+                                            speakingSide = null
+                                        }
                                     }
+                                } else {
+                                    pendingSpeakTarget = null
+                                    com.example.util.AngelrynAudioCoordinator.releaseMediaFocus(context, ttsFocusToken)
+                                    speakingSide = null
                                 }
                             }
                             tts = engine
@@ -1003,7 +1023,11 @@ private fun ActiveLiveStageView(
                                     speakingSide = null
                                 }
                                 speakingSide = "OPPONENT"
-                                tts?.speak(verse, TextToSpeech.QUEUE_FLUSH, null, "live_opp")
+                                val res = tts?.speak(verse, TextToSpeech.QUEUE_FLUSH, null, "live_opp")
+                                if (res != TextToSpeech.SUCCESS) {
+                                    com.example.util.AngelrynAudioCoordinator.releaseMediaFocus(context, ttsFocusToken)
+                                    speakingSide = null
+                                }
                             } else {
                                 pendingSpeakTarget = Triple("OPPONENT", verse, "live_opp")
                                 speakingSide = "OPPONENT"
@@ -1021,8 +1045,16 @@ private fun ActiveLiveStageView(
                                                     speakingSide = null
                                                 }
                                                 speakingSide = pending.first
-                                                engine?.speak(pending.second, TextToSpeech.QUEUE_FLUSH, null, pending.third)
+                                                val res = engine?.speak(pending.second, TextToSpeech.QUEUE_FLUSH, null, pending.third)
+                                                if (res != TextToSpeech.SUCCESS) {
+                                                    com.example.util.AngelrynAudioCoordinator.releaseMediaFocus(context, ttsFocusToken)
+                                                    speakingSide = null
+                                                }
                                             }
+                                        } else {
+                                            pendingSpeakTarget = null
+                                            com.example.util.AngelrynAudioCoordinator.releaseMediaFocus(context, ttsFocusToken)
+                                            speakingSide = null
                                         }
                                     }
                                     tts = engine

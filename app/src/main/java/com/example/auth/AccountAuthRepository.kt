@@ -5,6 +5,7 @@ import com.example.data.OperationType
 import com.example.data.PrivateAccount
 import com.example.data.UserProfile
 import com.example.data.VerifiedBadgeTier
+import com.example.data.friendlyAppErrorMessage
 import com.example.data.handleFirestoreError
 import com.example.data.isFounderAdminEmail
 import com.google.firebase.auth.FirebaseUser
@@ -119,14 +120,15 @@ class AccountAuthRepository(private val db: FirebaseFirestore) {
                 val owner = reservation.getString("userId").orEmpty()
                 return Result.success(owner == currentUserId)
             }
-            // Also verify against public user profiles so legacy handles cannot be duplicated.
+            // Also verify against public user profiles using a single-field query (avoids composite index FAILED_PRECONDITION / code 9).
             val existingUsers = db.collection("users")
                 .whereEqualTo("publicAccount", true)
-                .whereEqualTo("username", clean)
-                .limit(2)
                 .get()
                 .await()
-            val takenByOther = existingUsers.documents.any { it.id != currentUserId }
+            val takenByOther = existingUsers.documents.any { doc ->
+                doc.id != currentUserId &&
+                    doc.getString("username")?.trim()?.lowercase() == clean
+            }
             Result.success(!takenByOther)
         } catch (e: CancellationException) {
             throw e
@@ -311,7 +313,7 @@ class AccountAuthRepository(private val db: FirebaseFirestore) {
             val msg = when {
                 e.message?.contains("USERNAME_TAKEN") == true -> "@$cleanUsername is already taken. Please pick another."
                 e.message?.contains("PROFILE_ALREADY_EXISTS") == true -> "An ANGELRYN profile already exists for this Google account."
-                else -> e.localizedMessage ?: "Failed to create profile."
+                else -> friendlyAppErrorMessage(e, "Failed to create profile.")
             }
             handleFirestoreError(e, OperationType.WRITE, "users/$uid")
             Result.failure(IllegalStateException(msg, e))
@@ -482,7 +484,7 @@ class AccountAuthRepository(private val db: FirebaseFirestore) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.GET, "users/$uid/private/account")
-            VerifySecretResult.Error(e.localizedMessage ?: "Unable to verify credentials.")
+            VerifySecretResult.Error(friendlyAppErrorMessage(e, "Unable to verify credentials."))
         }
     }
 }

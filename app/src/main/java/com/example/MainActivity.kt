@@ -41,7 +41,6 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.Badge
@@ -197,7 +196,6 @@ const val ROUTE_COLLAB = "collab"
 const val ROUTE_COLLECTIONS = "collections"
 const val ROUTE_ANALYTICS = "analytics"
 const val ROUTE_MEMORIES = "memories"
-const val ROUTE_GAMES = "games"
 const val ROUTE_STAFF_DESK = "staff_desk"
 const val ROUTE_PRIVATE_NOTES = "private_notes"
 
@@ -264,7 +262,6 @@ private fun AppContent() {
                         plusRepo = com.example.data.SocialPlusRepository(db),
                         angelAiRepo = AngelAiChatRepository(db),
                         pyramidRepo = com.example.data.PyramidRepository(db),
-                        brickGameRepo = com.example.games.BrickGameRepository(db),
                         profilePyramidRepo = com.example.data.ProfilePyramidRepository(db, Firebase.auth),
                         shadowCyberRepo = com.example.data.ShadowCyberRepository(db, Firebase.auth),
                         merlitaImpostorRepo = com.example.data.MerlitaImpostorRepository(db, Firebase.auth),
@@ -385,6 +382,7 @@ private fun AngelrynAppShell(
     var repostTarget by remember { mutableStateOf<Post?>(null) }
     var reportTarget by remember { mutableStateOf<ReportTarget?>(null) }
     var inspectWriterId by remember { mutableStateOf<String?>(null) }
+    var writerBackStack by remember { mutableStateOf<List<String>>(emptyList()) }
     var highlightedCommentId by remember { mutableStateOf<String?>(null) }
     var highlightedNglMessageId by remember { mutableStateOf<String?>(null) }
     var notificationPostOverlay by remember { mutableStateOf<Post?>(null) }
@@ -467,7 +465,6 @@ private fun AngelrynAppShell(
     val pyramidSeats by vm.selectedPyramidSeats.collectAsStateWithLifecycle()
     val pyramidMessages by vm.selectedPyramidMessages.collectAsStateWithLifecycle()
     val pyramidJoinRequests by vm.selectedPyramidJoinRequests.collectAsStateWithLifecycle()
-    val brickMatches by vm.brickMatchesState.collectAsStateWithLifecycle()
     val bookChapters by vm.selectedBookChapters.collectAsStateWithLifecycle()
     val bookReviews by vm.selectedBookReviews.collectAsStateWithLifecycle()
     val directMessages by vm.selectedMessages.collectAsStateWithLifecycle()
@@ -566,8 +563,10 @@ private fun AngelrynAppShell(
     val openQuizRoomFromLink: (String) -> Unit = { roomId ->
         vm.openDeepLinkedQuizRoom(roomId)
         deepLinkQuizTriggerNonce++
+        writerBackStack = emptyList()
         inspectWriterId = null
         vm.selectWriter(null)
+        vm.selectProfilePyramidOwner(null)
         currentRoute = ROUTE_PROFILE
     }
     val livePyramidRooms = remember(pyramidRoomsState) {
@@ -633,12 +632,18 @@ private fun AngelrynAppShell(
         }
     }
 
-    var pendingBrickGame by remember { mutableStateOf<com.example.games.BrickGameType?>(null) }
-
     val openWriterProfile: (String) -> Unit = { writerId ->
         if (writerId == vm.currentUserId) {
+            writerBackStack = emptyList()
+            inspectWriterId = null
+            vm.selectWriter(null)
+            vm.selectProfilePyramidOwner(null)
             currentRoute = ROUTE_PROFILE
         } else {
+            val current = inspectWriterId
+            if (current != null && current != writerId) {
+                writerBackStack = (writerBackStack + current).takeLast(12)
+            }
             vm.selectWriter(writerId)
             inspectWriterId = writerId
         }
@@ -767,12 +772,6 @@ private fun AngelrynAppShell(
                         label = { Text("Alerts") }
                     )
                     NavigationRailItem(
-                        selected = currentRoute == ROUTE_GAMES,
-                        onClick = { currentRoute = ROUTE_GAMES },
-                        icon = { Icon(Icons.Default.SportsEsports, contentDescription = "Brick Games") },
-                        label = { Text("Games") }
-                    )
-                    NavigationRailItem(
                         selected = currentRoute == ROUTE_MESSAGES,
                         onClick = { currentRoute = ROUTE_MESSAGES },
                         icon = {
@@ -882,19 +881,6 @@ private fun AngelrynAppShell(
                             }
                             if (!isWideScreen) {
                                 IconButton(
-                                    onClick = { currentRoute = ROUTE_GAMES },
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("topbar_games_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.SportsEsports,
-                                        contentDescription = "Classic 10 Brick Games",
-                                        tint = if (currentRoute == ROUTE_GAMES) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(21.dp)
-                                    )
-                                }
-                                IconButton(
                                     onClick = { currentRoute = ROUTE_MESSAGES },
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()
@@ -955,7 +941,7 @@ private fun AngelrynAppShell(
                     )
                 },
                 bottomBar = {
-                    if (!isWideScreen && currentRoute != ROUTE_GAMES) {
+                    if (!isWideScreen) {
                         NavigationBar(
                             containerColor = MaterialTheme.colorScheme.surface,
                             tonalElevation = 2.dp
@@ -1044,10 +1030,6 @@ private fun AngelrynAppShell(
                                     showComposer = true
                                 },
                                 onNavigate = { currentRoute = it },
-                                onPlayBrickGame = { game ->
-                                    pendingBrickGame = game
-                                    currentRoute = ROUTE_GAMES
-                                },
                                 onOpenReactions = { post ->
                                     vm.selectPostForReactions(post.id)
                                     reactionsPost = post
@@ -1929,27 +1911,6 @@ private fun AngelrynAppShell(
                                 onBack = { currentRoute = ROUTE_HOME }
                             )
 
-                            ROUTE_GAMES -> com.example.ui.screens.BrickGamesScreen(
-                                currentUser = currentUser,
-                                friends = inviteCandidateProfiles,
-                                matches = brickMatches,
-                                initialGameToLaunch = pendingBrickGame,
-                                onConsumeInitialGame = { pendingBrickGame = null },
-                                onCreateMatch = vm::createBrickMatch,
-                                onJoinMatch = vm::joinBrickMatch,
-                                onDeclineMatch = vm::declineBrickMatch,
-                                onCancelMatch = vm::cancelBrickMatch,
-                                onUpdateMatchScore = vm::updateBrickMatchScore,
-                                onPublishMatchVoiceClip = vm::publishBrickMatchVoiceClip,
-                                onSetMatchMuted = vm::setBrickMatchMuted,
-                                onInviteFriendToMatch = vm::inviteFriendToBrickMatch,
-                                onPostScoreToFeed = { title, body, meta, mediaData ->
-                                    vm.postBrickGameScore(title, body, meta, mediaData)
-                                    currentRoute = ROUTE_HOME
-                                },
-                                onBack = { currentRoute = ROUTE_HOME }
-                            )
-
                             ROUTE_ADMIN -> if (vm.isAdmin) {
                                 FounderPanelRoute(
                                     vm = vm,
@@ -1962,6 +1923,11 @@ private fun AngelrynAppShell(
                                     }
                                 )
                             } else {
+                                LaunchedEffect(Unit) {
+                                    currentRoute = ROUTE_HOME
+                                }
+                            }
+                            else -> LaunchedEffect(Unit) {
                                 currentRoute = ROUTE_HOME
                             }
                         }
@@ -1971,28 +1937,50 @@ private fun AngelrynAppShell(
         }
     }
 
+    var pyramidFriendHints by remember { mutableStateOf<Map<String, com.example.data.UserProfile>>(emptyMap()) }
     inspectWriterId?.let { writerId ->
         LaunchedEffect(writerId) {
             vm.recordProfileView(writerId)
         }
+        val viewedPyramidConfig by vm.viewedProfilePyramidConfig.collectAsStateWithLifecycle()
+        LaunchedEffect(viewedPyramidConfig.connectedFriendSummaries) {
+            if (viewedPyramidConfig.connectedFriendSummaries.isNotEmpty()) {
+                val decoded = viewedPyramidConfig.connectedFriendSummaries.mapNotNull { (uid, enc) ->
+                    com.example.data.decodePyramidFriendSummary(uid, enc)?.let { uid to it }
+                }.toMap()
+                if (decoded.isNotEmpty()) {
+                    pyramidFriendHints = pyramidFriendHints + decoded
+                }
+            }
+        }
+        val viewedPyramidMessages by vm.viewedProfilePyramidMessages.collectAsStateWithLifecycle()
+        val viewedImpostorGames by vm.viewedImpostorGames.collectAsStateWithLifecycle()
+        val viewedImpostorMessages by vm.viewedImpostorMessages.collectAsStateWithLifecycle()
+        val selImpostorId by vm.selectedImpostorGameId.collectAsStateWithLifecycle()
         val writer = writersById[writerId] ?: run {
             val fromPost = allPosts.firstOrNull { it.authorId == writerId }
             val fromBook = allBooks.firstOrNull { it.authorId == writerId }
             val fromIncoming = incomingFriendRequests.firstOrNull { it.fromUserId == writerId }
             val fromOutgoing = sentFriendRequests.firstOrNull { it.toUserId == writerId }
+            val fromPyramidSummary = viewedPyramidConfig.connectedFriendSummaries[writerId]?.let { encoded ->
+                com.example.data.decodePyramidFriendSummary(writerId, encoded)
+            } ?: pyramidFriendHints[writerId]
             val fallbackName = fromPost?.authorName
                 ?: fromBook?.authorName
                 ?: fromIncoming?.fromName
                 ?: fromOutgoing?.toName
+                ?: fromPyramidSummary?.displayName
                 ?: "ANGELRYN Writer"
             val fallbackUsername = fromPost?.authorUsername
                 ?: fromBook?.authorUsername
                 ?: fromIncoming?.fromUsername
                 ?: fromOutgoing?.toUsername
+                ?: fromPyramidSummary?.username
                 ?: "writer"
             val fallbackAvatar = fromPost?.authorAvatarKey
                 ?: fromIncoming?.fromAvatarKey
                 ?: fromOutgoing?.toAvatarKey
+                ?: fromPyramidSummary?.avatarKey
                 ?: "quill_navy"
             com.example.data.UserProfile(
                 id = writerId,
@@ -2012,14 +2000,10 @@ private fun AngelrynAppShell(
             outgoingReq != null -> FriendStatus.OUTGOING_PENDING
             else -> FriendStatus.NONE
         }
-        val viewedPyramidConfig by vm.viewedProfilePyramidConfig.collectAsStateWithLifecycle()
-        val viewedPyramidMessages by vm.viewedProfilePyramidMessages.collectAsStateWithLifecycle()
-        val viewedImpostorGames by vm.viewedImpostorGames.collectAsStateWithLifecycle()
-        val viewedImpostorMessages by vm.viewedImpostorMessages.collectAsStateWithLifecycle()
-        val selImpostorId by vm.selectedImpostorGameId.collectAsStateWithLifecycle()
         LaunchedEffect(writer.userId) {
             vm.selectProfilePyramidOwner(writer.userId)
         }
+        key(writerId) {
         WriterPortfolioDialog(
             writer = writer,
             currentUserId = vm.currentUserId,
@@ -2033,9 +2017,17 @@ private fun AngelrynAppShell(
             isOnline = writer.userId in onlineWriterIds,
             friendStatus = friendStatus,
             onDismiss = {
-                inspectWriterId = null
-                vm.selectWriter(null)
-                vm.selectProfilePyramidOwner(null)
+                val previous = writerBackStack.lastOrNull()
+                if (previous != null) {
+                    writerBackStack = writerBackStack.dropLast(1)
+                    inspectWriterId = previous
+                    vm.selectWriter(previous)
+                    vm.selectProfilePyramidOwner(previous)
+                } else {
+                    inspectWriterId = null
+                    vm.selectWriter(null)
+                    vm.selectProfilePyramidOwner(null)
+                }
             },
             onToggleFollow = { vm.toggleFollow(writer) },
             onFriendAction = {
@@ -2047,8 +2039,10 @@ private fun AngelrynAppShell(
                 }
             },
             onMessageClick = {
+                writerBackStack = emptyList()
                 inspectWriterId = null
                 vm.selectWriter(null)
+                vm.selectProfilePyramidOwner(null)
                 vm.startConversationWith(writer) { convId ->
                     val existing = (conversationsState as? UiState.Success)?.data?.firstOrNull { it.id == convId }
                     selectedConversation = existing ?: Conversation(
@@ -2063,13 +2057,18 @@ private fun AngelrynAppShell(
                 }
             },
             onOpenBook = { book ->
+                writerBackStack = emptyList()
                 inspectWriterId = null
                 vm.selectWriter(null)
+                vm.selectProfilePyramidOwner(null)
                 openBookReader(book)
             },
             onToggleBlock = { vm.toggleBlockUser(writer.userId) },
             onReportUser = {
+                writerBackStack = emptyList()
                 inspectWriterId = null
+                vm.selectWriter(null)
+                vm.selectProfilePyramidOwner(null)
                 reportTarget = ReportTarget(
                     targetType = "USER",
                     targetId = writer.userId,
@@ -2092,13 +2091,27 @@ private fun AngelrynAppShell(
             writersById = writersById,
             friendIds = friendIds,
             onOpenFriendProfile = { uid ->
-                inspectWriterId = uid
-                vm.selectWriter(uid)
-                vm.selectProfilePyramidOwner(uid)
+                if (uid == vm.currentUserId) {
+                    writerBackStack = emptyList()
+                    inspectWriterId = null
+                    vm.selectWriter(null)
+                    vm.selectProfilePyramidOwner(null)
+                    currentRoute = ROUTE_PROFILE
+                } else {
+                    if (uid != writerId) {
+                        writerBackStack = (writerBackStack + writerId).takeLast(12)
+                    }
+                    inspectWriterId = uid
+                    vm.selectWriter(uid)
+                    vm.selectProfilePyramidOwner(uid)
+                }
             },
+            onSendFriendRequest = vm::sendFriendRequest,
             onMessageFriend = { friend ->
+                writerBackStack = emptyList()
                 inspectWriterId = null
                 vm.selectWriter(null)
+                vm.selectProfilePyramidOwner(null)
                 vm.startConversationWith(friend) { convId ->
                     val existing = (conversationsState as? UiState.Success)?.data?.firstOrNull { it.id == convId }
                     selectedConversation = existing ?: Conversation(
@@ -2197,8 +2210,10 @@ private fun AngelrynAppShell(
             onOpenQuizResultInPrivateNotes = { room, ranked ->
                 notesVm.saveQuizResultNote(room, ranked, showBannerOnSaved = true)
                 pendingQuizNoteId = "note_quiz_${room.id}"
+                writerBackStack = emptyList()
                 inspectWriterId = null
                 vm.selectWriter(null)
+                vm.selectProfilePyramidOwner(null)
                 currentRoute = ROUTE_PRIVATE_NOTES
             },
             onBookmarkClick = vm::toggleBookmark,
@@ -2214,8 +2229,10 @@ private fun AngelrynAppShell(
             },
             onCopyFeedback = { vm.showBanner("Verse copied to clipboard.") },
             onWatchReel = {
+                writerBackStack = emptyList()
                 inspectWriterId = null
                 vm.selectWriter(null)
+                vm.selectProfilePyramidOwner(null)
                 currentRoute = ROUTE_VIDEOS
             },
             onBadgeClick = { tier, owner -> handleBadgeClick(tier, owner) },
@@ -2223,6 +2240,7 @@ private fun AngelrynAppShell(
                 nglRecipientTarget = target
             }
         )
+        }
     }
 
     if (showComposer) {
@@ -2924,7 +2942,6 @@ private fun HomeTabRoute(
     onOpenGlobalSearch: () -> Unit,
     onOpenComposer: (PostType) -> Unit,
     onNavigate: (String) -> Unit,
-    onPlayBrickGame: (com.example.games.BrickGameType) -> Unit,
     onOpenReactions: (Post) -> Unit,
     onOpenComments: (Post) -> Unit,
     onOpenRepost: (Post) -> Unit,
@@ -2994,7 +3011,6 @@ private fun HomeTabRoute(
         onOpenChallenges = { onNavigate(ROUTE_CHALLENGES) },
         onOpenAiStudio = { onNavigate(ROUTE_AI_STUDIO) },
         onOpenQuizGame = { onNavigate(ROUTE_QUIZ) },
-        onPlayBrickGame = onPlayBrickGame,
         onOpenFriends = { onNavigate(ROUTE_FRIENDS) },
         onOpenMessages = { onNavigate(ROUTE_MESSAGES) },
         onOpenNglInbox = { onNavigate(ROUTE_NGL) },

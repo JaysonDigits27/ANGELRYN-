@@ -259,7 +259,6 @@ fun HomeFeedScreen(
     livePyramidRooms: List<PyramidRoom> = emptyList(),
     onEnterPyramidRoom: (String) -> Unit = {},
     onRequestJoinPyramid: (String) -> Unit = {},
-    onPlayBrickGame: (com.example.games.BrickGameType) -> Unit = {},
     onOpenQuizRoom: (String) -> Unit = {}
 ) {
     val refreshScope = rememberCoroutineScope()
@@ -816,7 +815,6 @@ fun HomeFeedScreen(
                                 onDeleteClick = if (post.authorId == currentUid) ({ onDeletePost(post) }) else null,
                                 onReadFullClick = { readingPost = post },
                                 onWatchReelClick = if (post.postType == PostType.VIDEO.name || post.mediaType == "VIDEO") ({ onOpenVideos() }) else null,
-                                onPlayBrickGame = onPlayBrickGame,
                                 onOpenQuizRoom = onOpenQuizRoom
                             )
                             if (activePyramidInFeed != null && index == insertPyramidAfterIdx) {

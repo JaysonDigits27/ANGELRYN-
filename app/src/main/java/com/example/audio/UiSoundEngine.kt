@@ -1,4 +1,4 @@
-package com.example.games
+package com.example.audio
 
 import android.media.AudioAttributes
 import android.media.AudioFormat
@@ -12,30 +12,21 @@ import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.sin
 
-enum class BrickSoundEffect {
-    MOVE,
-    ROTATE,
-    FIRE,
+enum class UiSoundEffect {
     SCORE,
-    LINE_CLEAR,
     HIT,
-    LEVEL_UP,
     WIN,
-    GAME_OVER,
     START,
     UI_CHIME
 }
 
 /**
- * Lag-free retro handheld 9999 Brick Game chiptune sound synthesizer.
- * Pre-synthesizes PCM square-wave buffers once and streams them through a single
- * reusable AudioTrack worker coroutine so rapid inputs never cause stutter, crackle,
- * or AudioTrack pool exhaustion.
+ * Lightweight PCM chime synthesizer used for Pyramid Quiz and Arena alerts.
  */
-object BrickSoundEngine {
+object UiSoundEngine {
     private const val SAMPLE_RATE = 22050
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val queue = Channel<BrickSoundEffect>(
+    private val queue = Channel<UiSoundEffect>(
         capacity = 6,
         onBufferOverflow = BufferOverflow.DROP_OLDEST
     )
@@ -43,29 +34,19 @@ object BrickSoundEngine {
     @Volatile
     var soundEnabled: Boolean = true
 
-    @Volatile
-    var reducedVolumeForVoice: Boolean = false
-
-    private val toneDefs: Map<BrickSoundEffect, List<Pair<Double, Int>>> = mapOf(
-        BrickSoundEffect.MOVE to listOf(520.0 to 20),
-        BrickSoundEffect.ROTATE to listOf(660.0 to 24, 880.0 to 24),
-        BrickSoundEffect.FIRE to listOf(980.0 to 24, 520.0 to 30),
-        BrickSoundEffect.SCORE to listOf(784.0 to 36, 1046.0 to 48),
-        BrickSoundEffect.LINE_CLEAR to listOf(523.0 to 40, 659.0 to 40, 784.0 to 48, 1046.0 to 70),
-        BrickSoundEffect.HIT to listOf(190.0 to 55, 120.0 to 60),
-        BrickSoundEffect.LEVEL_UP to listOf(440.0 to 48, 554.0 to 48, 659.0 to 48, 880.0 to 90),
-        BrickSoundEffect.WIN to listOf(523.0 to 60, 659.0 to 60, 784.0 to 60, 1046.0 to 135),
-        BrickSoundEffect.GAME_OVER to listOf(440.0 to 95, 392.0 to 95, 330.0 to 95, 220.0 to 190),
-        BrickSoundEffect.START to listOf(330.0 to 45, 440.0 to 45, 659.0 to 75),
-        BrickSoundEffect.UI_CHIME to listOf(740.0 to 40, 988.0 to 70)
+    private val toneDefs: Map<UiSoundEffect, List<Pair<Double, Int>>> = mapOf(
+        UiSoundEffect.SCORE to listOf(784.0 to 36, 1046.0 to 48),
+        UiSoundEffect.HIT to listOf(190.0 to 55, 120.0 to 60),
+        UiSoundEffect.WIN to listOf(523.0 to 60, 659.0 to 60, 784.0 to 60, 1046.0 to 135),
+        UiSoundEffect.START to listOf(330.0 to 45, 440.0 to 45, 659.0 to 75),
+        UiSoundEffect.UI_CHIME to listOf(740.0 to 40, 988.0 to 70)
     )
 
-    private val precomputedPcm: Map<BrickSoundEffect, ShortArray> by lazy {
+    private val precomputedPcm: Map<UiSoundEffect, ShortArray> by lazy {
         toneDefs.mapValues { (_, tones) -> synthesize(tones) }
     }
 
     private var workerTrack: AudioTrack? = null
-    private var lastPlayedMs: Long = 0L
 
     init {
         scope.launch {
@@ -76,12 +57,8 @@ object BrickSoundEngine {
         }
     }
 
-    fun play(effect: BrickSoundEffect) {
+    fun play(effect: UiSoundEffect) {
         if (!soundEnabled) return
-        val now = System.currentTimeMillis()
-        // Throttle rapid MOVE ticks to keep audio snappy and avoid CPU spikes
-        if (effect == BrickSoundEffect.MOVE && (now - lastPlayedMs) < 38L) return
-        lastPlayedMs = now
         queue.trySend(effect)
     }
 
@@ -127,7 +104,7 @@ object BrickSoundEngine {
             AudioTrack.Builder()
                 .setAudioAttributes(
                     AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_GAME)
+                        .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                         .build()
                 )
@@ -148,22 +125,17 @@ object BrickSoundEngine {
         }.getOrNull()
     }
 
-    private fun playBuffered(effect: BrickSoundEffect) {
+    private fun playBuffered(effect: UiSoundEffect) {
         val pcm = precomputedPcm[effect] ?: return
         if (pcm.isEmpty()) return
         runCatching {
             val track = ensureTrack() ?: return
-            val vol = if (reducedVolumeForVoice) 0.25f else 1.0f
-            track.setVolume(vol)
             if (track.playState != AudioTrack.PLAYSTATE_PLAYING) track.play()
             val written = track.write(pcm, 0, pcm.size, AudioTrack.WRITE_BLOCKING)
             if (written < 0) {
                 runCatching { workerTrack?.release() }
                 workerTrack = null
-                ensureTrack()?.let { fresh ->
-                    fresh.setVolume(vol)
-                    fresh.write(pcm, 0, pcm.size, AudioTrack.WRITE_BLOCKING)
-                }
+                ensureTrack()?.write(pcm, 0, pcm.size, AudioTrack.WRITE_BLOCKING)
             }
         }.onFailure {
             runCatching { workerTrack?.release() }

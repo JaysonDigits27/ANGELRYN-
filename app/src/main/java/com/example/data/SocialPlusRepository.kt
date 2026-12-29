@@ -444,6 +444,7 @@ class SocialPlusRepository(
             val ref = db.collection("users").document(targetUserId)
             db.runTransaction { tx ->
                 val snap = tx.get(ref)
+                if (!snap.exists()) return@runTransaction
                 val curr = snap.getLong("profileViewsCount") ?: 0L
                 tx.update(
                     ref,
@@ -463,6 +464,7 @@ class SocialPlusRepository(
             val ref = db.collection("posts").document(postId)
             db.runTransaction { tx ->
                 val snap = tx.get(ref)
+                if (!snap.exists()) return@runTransaction
                 val curr = snap.getLong("viewsCount") ?: 0L
                 tx.update(
                     ref,

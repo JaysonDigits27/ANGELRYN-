@@ -82,8 +82,8 @@ import com.example.data.buildPyramidQuizInviteLink
 import com.example.data.computeQuizCountdownSeconds
 import com.example.data.displayTitle
 import com.example.data.extractQuizRoomIdFromInput
-import com.example.games.BrickSoundEffect
-import com.example.games.BrickSoundEngine
+import com.example.audio.UiSoundEffect
+import com.example.audio.UiSoundEngine
 import com.example.ui.theme.DeepNavy
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.LiteraryGold
@@ -685,7 +685,7 @@ fun PyramidQuizSection(
                 val isRankingNow = selectedRoom.isRankingPhase()
 
                 LaunchedEffect(selectedRoom.id, qIdx, isRankingNow) {
-                    BrickSoundEngine.play(if (isRankingNow) BrickSoundEffect.UI_CHIME else BrickSoundEffect.START)
+                    UiSoundEngine.play(if (isRankingNow) UiSoundEffect.UI_CHIME else UiSoundEffect.START)
                 }
 
                 if (isRankingNow) {
@@ -901,7 +901,7 @@ fun PyramidQuizSection(
                                 if (alreadyAnsweredThis) {
                                     val right = myPlayer.lastAnswerCorrect == true
                                     LaunchedEffect(selectedRoom.id, qIdx, right) {
-                                        BrickSoundEngine.play(if (right) BrickSoundEffect.SCORE else BrickSoundEffect.HIT)
+                                        UiSoundEngine.play(if (right) UiSoundEffect.SCORE else UiSoundEffect.HIT)
                                     }
                                     Surface(
                                         shape = RoundedCornerShape(12.dp),
@@ -1010,7 +1010,7 @@ fun PyramidQuizSection(
             // FINISHED STATE: Auto-save to Private Notes, Group Scoreboard Share, & Public Feed Share
             if (selectedRoom.status == "FINISHED") {
                 LaunchedEffect(selectedRoom.id, selectedRoom.status, selectedPlayers) {
-                    BrickSoundEngine.play(BrickSoundEffect.WIN)
+                    UiSoundEngine.play(UiSoundEffect.WIN)
                     onAutoSaveResultToPrivateNote(selectedRoom, selectedPlayers)
                 }
                 val topWinner = selectedPlayers.firstOrNull()

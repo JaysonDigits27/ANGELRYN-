@@ -108,6 +108,7 @@ import com.example.data.formatPostDateLabel
 import com.example.data.isCurrentlyOnline
 import com.example.data.resolveLiveAvatarData
 import com.example.data.resolveLiveAvatarKey
+import com.example.data.resolvePyramidWritersMap
 import com.example.ui.components.WriterAvatar
 import com.example.ui.theme.DeepNavy
 import com.example.ui.theme.EmeraldSuccess
@@ -169,8 +170,10 @@ fun ProfilePyramidConnectionCard(
     messages: List<ProfilePyramidMessage>,
     writersById: Map<String, UserProfile>,
     fallbackFriendIds: Set<String>,
+    viewerFriendIds: Set<String> = emptySet(),
     onOpenFriendProfile: (String) -> Unit,
     onMessageFriend: (UserProfile) -> Unit = {},
+    onSendFriendRequest: (UserProfile) -> Unit = {},
     onUnfriend: (UserProfile) -> Unit = {},
     onBlockUser: (UserProfile) -> Unit = {},
     onSaveConfig: (
@@ -247,14 +250,17 @@ fun ProfilePyramidConnectionCard(
         }
     }
 
-    val totalFriendsCount = remember(ownerProfile.userId, config, writersById, fallbackFriendIds) {
-        countTotalPyramidFriends(ownerProfile.userId, config, writersById, fallbackFriendIds)
+    val effectiveWritersById = remember(writersById, config) {
+        resolvePyramidWritersMap(writersById, config)
     }
-    val candidateFriendList = remember(ownerProfile.userId, config, writersById, fallbackFriendIds) {
+    val totalFriendsCount = remember(ownerProfile.userId, config, effectiveWritersById, fallbackFriendIds) {
+        countTotalPyramidFriends(ownerProfile.userId, config, effectiveWritersById, fallbackFriendIds)
+    }
+    val candidateFriendList = remember(ownerProfile.userId, config, effectiveWritersById, fallbackFriendIds) {
         val ids = LinkedHashSet<String>()
         config.pinnedFriendIds.filter { it.isNotBlank() && it != ownerProfile.userId }.forEach(ids::add)
         fallbackFriendIds.filter { it.isNotBlank() && it != ownerProfile.userId }.forEach(ids::add)
-        ids.mapNotNull { writersById[it] }
+        ids.mapNotNull { effectiveWritersById[it] }
             .sortedByDescending { it.isCurrentlyOnline() }
     }
     val onlineFriendsCount = remember(candidateFriendList) {
@@ -886,7 +892,7 @@ fun ProfilePyramidConnectionCard(
                         currentUserId = currentUserId,
                         currentUserDisplayName = currentUserDisplayName,
                         candidateFriends = candidateFriendList,
-                        writersById = writersById,
+                        writersById = effectiveWritersById,
                         groupConversations = groupConversations,
                         quizRooms = quizRooms,
                         selectedRoomId = selectedQuizRoomId,
@@ -926,7 +932,7 @@ fun ProfilePyramidConnectionCard(
                         currentUserId = currentUserId,
                         ownerName = ownerProfile.displayName,
                         candidateFriends = candidateFriendList,
-                        writersById = writersById,
+                        writersById = effectiveWritersById,
                         activeGames = impostorGames,
                         selectedGameId = selectedImpostorGameId,
                         gameMessages = impostorMessages,
@@ -1375,7 +1381,7 @@ fun ProfilePyramidConnectionCard(
                                     currentUserId = currentUserId,
                                     currentUserDisplayName = currentUserDisplayName,
                                     candidateFriends = candidateFriendList,
-                                    writersById = writersById,
+                                    writersById = effectiveWritersById,
                                     groupConversations = groupConversations,
                                     quizRooms = quizRooms,
                                     selectedRoomId = selectedQuizRoomId,
@@ -1401,7 +1407,12 @@ fun ProfilePyramidConnectionCard(
                                     onShareResultToPublicFeed = onShareQuizResultToFeed,
                                     onDeleteQuizRoom = onDeleteQuizRoom,
                                     onCopyFeedback = onQuizCopyFeedback,
-                                    onClearError = onClearQuizError
+                                    onClearError = onClearQuizError,
+                                    onStartQuestionRanking = onStartQuestionRanking,
+                                    onShareInviteToPublicFeed = onShareQuizInviteToFeed,
+                                    onShareScoresToGroupChat = onShareQuizScoresToGroupChat,
+                                    onAutoSaveResultToPrivateNote = onAutoSaveQuizResultToPrivateNote,
+                                    onOpenQuizResultInPrivateNotes = onOpenQuizResultInPrivateNotes
                                 )
                             }
                             "IMPOSTOR" -> {
@@ -1409,7 +1420,7 @@ fun ProfilePyramidConnectionCard(
                                     currentUserId = currentUserId,
                                     ownerName = ownerProfile.displayName,
                                     candidateFriends = candidateFriendList,
-                                    writersById = writersById,
+                                    writersById = effectiveWritersById,
                                     activeGames = impostorGames,
                                     selectedGameId = selectedImpostorGameId,
                                     gameMessages = impostorMessages,
@@ -1673,6 +1684,7 @@ fun ProfilePyramidConnectionCard(
                                     .clip(RoundedCornerShape(10.dp))
                                     .clickable {
                                         seenByDialogMsg = null
+                                        showFullPyramidDialog = false
                                         onOpenFriendProfile(viewerUid)
                                     }
                                     .padding(vertical = 4.dp, horizontal = 4.dp),
@@ -1721,10 +1733,11 @@ fun ProfilePyramidConnectionCard(
         )
     }
 
-    // Friend Action Sheet Dialog (Visit, Message, Pin #1, Unfriend, Block)
+    // Friend Action Sheet Dialog (Visit, Message, Add Friend if not mutual, Pin #1, Unfriend, Block)
     selectedFriendForActions?.let { friend ->
         val online = friend.isCurrentlyOnline()
-        val isFriend = friend.userId in fallbackFriendIds
+        val isOwnerFriend = friend.userId in fallbackFriendIds
+        val isMutualWithViewer = friend.userId in viewerFriendIds || friend.userId == currentUserId
         AlertDialog(
             onDismissRequest = { selectedFriendForActions = null },
             title = {
@@ -1742,7 +1755,12 @@ fun ProfilePyramidConnectionCard(
                     Column {
                         Text(friend.displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Text(
-                            text = "@${friend.username} • ${if (online) "Online now" else "Offline"}",
+                            text = buildString {
+                                append("@${friend.username} • ${if (online) "Online now" else "Offline"}")
+                                if (!isOwner && friend.userId != currentUserId) {
+                                    append(if (isMutualWithViewer) " • Mutual friend" else " • Friend of ${ownerProfile.displayName}")
+                                }
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = if (online) EmeraldSuccess else MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1761,6 +1779,7 @@ fun ProfilePyramidConnectionCard(
                     Button(
                         onClick = {
                             selectedFriendForActions = null
+                            showFullPyramidDialog = false
                             onOpenFriendProfile(friend.userId)
                         },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -1769,16 +1788,32 @@ fun ProfilePyramidConnectionCard(
                         Spacer(Modifier.width(8.dp))
                         Text("Visit / Stalk Profile")
                     }
-                    OutlinedButton(
-                        onClick = {
-                            selectedFriendForActions = null
-                            onMessageFriend(friend)
-                        },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.Message, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Send Direct Message")
+                    if (!isOwner && friend.userId != currentUserId && !isMutualWithViewer) {
+                        OutlinedButton(
+                            onClick = {
+                                selectedFriendForActions = null
+                                onSendFriendRequest(friend)
+                            },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        ) {
+                            Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Add Friend")
+                        }
+                    }
+                    if (friend.userId != currentUserId) {
+                        OutlinedButton(
+                            onClick = {
+                                selectedFriendForActions = null
+                                showFullPyramidDialog = false
+                                onMessageFriend(friend)
+                            },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Message, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Send Direct Message")
+                        }
                     }
                     if (isOwner) {
                         OutlinedButton(
@@ -1802,7 +1837,7 @@ fun ProfilePyramidConnectionCard(
                             Text("Pin to Top (#1 Apex)")
                         }
                     }
-                    if (isOwner && isFriend) {
+                    if (isOwner && isOwnerFriend) {
                         OutlinedButton(
                             onClick = {
                                 selectedFriendForActions = null
@@ -1843,7 +1878,7 @@ fun ProfilePyramidConnectionCard(
         ProfilePyramidCustomizeDialog(
             ownerUserId = ownerProfile.userId,
             initialConfig = config,
-            writersById = writersById,
+            writersById = effectiveWritersById,
             friendIds = fallbackFriendIds,
             onDismiss = { showCustomize = false },
             onSave = { title, motto, ownerNote, layout, theme, pinnedIds, chatEnabled ->

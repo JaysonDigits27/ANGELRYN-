@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -86,6 +87,8 @@ fun QuizGameScreen(
     var topicInput by remember { mutableStateOf("Filipino Poetry & Makata") }
     var difficulty by remember { mutableStateOf("Medium") }
     var questionCount by remember { mutableIntStateOf(5) }
+
+    BackHandler { onBack() }
 
     Column(
         modifier = Modifier
